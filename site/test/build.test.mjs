@@ -50,8 +50,62 @@ test('everything the pages load is on the site, under a name that carries its co
     const file = path.endsWith('/') ? `${path}index.html` : path;
     assert.ok(existsSync(join(out, file)), `${url} is not in the output`);
     const hash = createHash('sha256').update(readFileSync(join(out, file))).digest('hex').slice(0, 8);
-    assert.equal(query ?? path.match(/\.([0-9a-f]{8})\.\w+$/)?.[1], hash, `${url} does not carry its content`);
+    // the two frames add what they show after the version
+    assert.equal(query?.split('&')[0] ?? path.match(/\.([0-9a-f]{8})\.\w+$/)?.[1], hash, `${url} does not carry its content`);
   }
+});
+
+const HEADLINE = 'Task tracker and decision inbox for humans and their agents';
+const WHOLE = `${HEADLINE} that doesn’t try to be a harness.`;
+// What a reader gets with no script: the markup's text, without scripts and without what is only decoration.
+const readable = (markup) => markup
+  .replace(/<(script|svg)[\s\S]*?<\/\1>/g, '')
+  .replace(/<(\w+)[^>]*\saria-hidden="true"[^>]*>(?:<b[^>]*>[^<]*<\/b>)?<\/\1>/g, '')
+  .replace(/<[^>]+>/g, '')
+  .replace(/\s+/g, ' ')
+  .trim();
+const headline = () => html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)[1];
+const headlineButtons = () => headline().match(/<button[^>]*>/g) ?? [];
+
+test('the two names in the headline are buttons, each for a page the window has', () => {
+  const targets = headlineButtons().map((b) => b.match(/\sdata-open="([^"]*)"/)?.[1]);
+  assert.deepEqual(targets, ['board', 'inbox']);
+  for (const view of targets) assert.ok(attrs(html, 'data-view').includes(view), `no tab for ${view}`);
+  assert.deepEqual(attrs(html, 'data-view'), ['board', 'inbox', 'pulse']);
+});
+
+test('a phone on the Inbox stands beside the window', () => {
+  const frames = attrs(html, 'data-src');
+  assert.equal(frames.length, 2);
+  assert.match(frames[1], /^\/app\/\?v=[0-9a-f]{8}&amp;pane=inbox&amp;auto=0$/);
+  assert.equal(attrs(html, 'data-frame-title').length, 2);
+});
+
+test('without scripts the headline is one sentence with no live control, and the text is all there', () => {
+  assert.equal(readable(headline()), WHOLE);
+  // a script enables them: until then they are no control
+  for (const button of headlineButtons()) assert.match(button, /\sdisabled\b/);
+  const text = readable(html);
+  for (const sentence of [
+    'When one needs a decision, it lands in your inbox.',
+    'When an agent needs a decision, it lands in your inbox.',
+    'The same Zirkular, hosted for you.',
+    'The phone and the window are the same workspace.',
+  ]) assert.ok(text.includes(sentence), sentence);
+});
+
+test('the link preview follows the headline', () => {
+  assert.ok(html.includes(`<title>Zirkular · ${HEADLINE}</title>`));
+  assert.ok(html.includes(`<meta name="description" content="${WHOLE}">`));
+});
+
+test('the copy says no sentence twice', () => {
+  const copy = JSON.parse(readFileSync(new URL('../src/copy.json', import.meta.url)));
+  // subShort is the same paragraph on a narrow screen: only one of the two shows
+  const { subShort, ...rest } = copy;
+  const strings = (value) => (typeof value === 'string' ? [value] : Object.values(value).flatMap(strings));
+  const sentences = strings(rest).flatMap((s) => s.match(/[^.!?]+[.!?](?=\s|$)/g) ?? []).map((s) => s.trim());
+  assert.deepEqual(sentences.filter((s, i) => sentences.indexOf(s) !== i), []);
 });
 
 test('the pages are revalidated on every load, the hashed files are kept', () => {

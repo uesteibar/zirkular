@@ -26,9 +26,12 @@ const script = (src) => `<script src="${esc(src)}"></script>`;
 const data = (id, value) => `<script type="application/json" id="${id}">${json(value)}</script>`;
 const meta = (key, name, content) => `<meta ${key}="${name}" content="${esc(content)}">`;
 
+// The headline's first line, and the whole of it: the page's title and its link preview follow it.
+const firstLine = (h) => `${h.board} ${h.and} ${h.inbox} ${h.audience}`;
+
 function head(copy, urls, origin) {
-  const title = `${copy.name} · ${copy.punchline[0]}`;
-  const description = copy.punchline.join(' ');
+  const title = `${copy.name} · ${firstLine(copy.headline)}`;
+  const description = `${firstLine(copy.headline)} ${copy.headline.rest}`;
   const image = origin ? origin + urls.og : '';
   return [
     '<meta charset="utf-8">',
@@ -68,6 +71,16 @@ function nav(copy) {
 </header>`;
 }
 
+// The requests the mock starts with (app/mock.js REQS): the number on "decision inbox" until the window tells it.
+const WAITING = 3;
+
+// The two names in the headline open their page in the window. They are buttons only once a script enables them
+// (js/hero.js): until then the headline is a sentence.
+function headline(h) {
+  const word = (view, text, badge = '') => `<button class="hw" type="button" data-open="${view}" disabled><span class="hw-t" aria-hidden="true">${icon(view)}${badge}</span>${esc(text)}</button>`;
+  return `<h1><span class="h1-a"><span class="h1-l">${word('board', h.board)} ${esc(h.and)} ${word('inbox', h.inbox, `<b class="hw-n" id="hwN">${WAITING}</b>`)}</span> <span class="h1-l">${esc(h.audience)}</span></span> <span class="h1-b">${esc(h.rest)}</span></h1>`;
+}
+
 function hero(copy, urls) {
   const { primary, secondary } = copy.cta;
   return `<section class="hero">
@@ -78,7 +91,7 @@ function hero(copy, urls) {
           <canvas class="summit" id="summit" aria-hidden="true"></canvas>
           <span class="hero-z" id="heroZ" data-icon="${esc(urls.icon640)}" data-label="${esc(copy.labels.mark)}"></span>
         </div>
-        <h1><span class="h1-a">${esc(copy.punchline[0])}</span> <span class="h1-b">${esc(copy.punchline[1])}</span></h1>
+        ${headline(copy.headline)}
       </div>
       <div class="hero-b" id="heroB">
         <p class="sub sub-long">${esc(copy.sub)}</p>
@@ -104,7 +117,10 @@ function demo(copy, urls) {
         </button>`);
   return `<section class="try" id="try" aria-label="${esc(copy.labels.demo)}">
     <div class="wrap">
-      <div class="board-host" id="board" data-src="${esc(urls.app)}" data-frame-title="${esc(copy.labels.demoFrame)}" data-title="${esc(copy.name)}"></div>
+      <div class="duo" id="duo">
+        <div class="board-host" id="board" data-src="${esc(`${urls.app}&slim=1`)}" data-frame-title="${esc(copy.labels.demoFrame)}" data-title="${esc(copy.name)}"></div>
+        <div class="ph" id="ph" data-src="${esc(`${urls.app}&pane=inbox&auto=0`)}" data-frame-title="${esc(copy.labels.phoneFrame)}"></div>
+      </div>
       <div class="feats" id="feats" role="group" aria-label="${esc(copy.labels.demoPages)}">
         ${tabs.join('\n        ')}
       </div>
@@ -221,8 +237,9 @@ export function renderPage({ copy, releases, urls, origin }) {
 <html lang="en">
 <head>
 ${head(copy, urls, origin)}
-<!-- Without scripts nothing picks a tab, so on a phone all three descriptions show. -->
-<noscript><style>.feat-d{display:block}.feat-now{display:none}</style></noscript>
+<!-- Without scripts nothing picks a tab, so on a phone all three descriptions show. The headline's names are then
+     plain words, and there is no phone to fill. -->
+<noscript><style>.feat-d{display:block}.feat-now{display:none}.hw{cursor:auto}.hw-t,.ph{display:none}.duo{padding:0}</style></noscript>
 </head>
 <body>
 

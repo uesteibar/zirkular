@@ -43,9 +43,19 @@ a:focus-visible,button:focus-visible,pre:focus-visible{outline:2px solid #8e8e98
 .hero-z{display:block;width:100%}
 .hero-z .zm-icon{box-shadow:0 0 0 1px rgba(24,24,27,.9),0 2px 3px rgba(24,24,27,.2),0 14px 22px -10px rgba(24,24,27,.35),0 34px 60px -22px rgba(24,24,27,.5);transition:transform .5s var(--ease),box-shadow .5s var(--ease)}
 @media (hover:hover){.hero-z:hover .zm-icon{transform:translateY(-2px) scale(1.015)}}
-.hero h1{font-size:clamp(40px,5.4vw,76px);line-height:1.02;letter-spacing:-.035em;margin:0 auto;color:var(--t1);text-wrap:balance}
-.h1-a{display:block;max-width:12em;margin:0 auto}
-.h1-b{display:block;color:var(--dim)}
+.hero h1{font-size:clamp(38px,4.75vw,68px);line-height:1.06;letter-spacing:-.035em;margin:0 auto;color:var(--t1);text-wrap:balance}
+.h1-a,.h1-l,.h1-b{display:block}
+.h1-b{color:var(--dim)}
+/* The two names in the headline are the switch of the window: each carries the icon of its page, and the inbox the
+   number of decisions that wait in it. */
+.hw{position:relative;display:inline-block;padding:0;border:0;background:none;font:inherit;letter-spacing:inherit;color:inherit;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.hw-t{position:relative;display:inline-grid;place-items:center;width:.84em;height:.84em;margin-right:.2em;vertical-align:middle;top:-.095em;border-radius:24%;background:#fff;color:var(--t1);box-shadow:0 0 0 1px var(--hair),0 1px 2px rgba(24,24,27,.05),0 12px 26px -14px rgba(24,24,27,.28);transition:background-color .25s ease,color .25s ease,box-shadow .25s ease,transform .45s var(--ease)}
+.hw-t .i{width:52%;height:52%;stroke-width:1.6}
+.hw.on .hw-t{background:var(--t1);color:#fff;box-shadow:0 0 0 1px var(--t1),0 14px 26px -12px rgba(24,24,27,.5)}
+@media (hover:hover){.hw:hover .hw-t{transform:translateY(-3px)}}
+.hw-n{position:absolute;top:-.7em;right:-.35em;min-width:1.65em;height:1.65em;padding:0 .4em;border-radius:1em;background:var(--t1);color:#fff;font:600 max(11px,.21em)/1.65em var(--font);letter-spacing:0;text-align:center;box-shadow:0 0 0 2px #fff}
+.hw.on .hw-n{background:#fff;color:var(--t1);box-shadow:0 0 0 1.5px var(--t1)}
+.hw-n.off{opacity:0}
 .hero .sub{max-width:36.5em;margin:22px auto 0;font-size:18px;line-height:1.55;color:var(--t3);text-wrap:pretty}
 .hero .sub-short{display:none}
 .cta{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:28px}
@@ -75,10 +85,29 @@ a:focus-visible,button:focus-visible,pre:focus-visible{outline:2px solid #8e8e98
 .board-host{position:relative;min-height:120px}
 .board-host .zkw{--zkw-border:#d6d6db;--zkw-shadow:0 1px 2px rgba(24,24,27,.05),0 28px 70px -28px rgba(24,24,27,.26)}
 .board-host{scroll-margin-top:16px}
+/* The phone beside the window: the same workspace, on its Inbox. It overlaps the window's corner, and stands under
+   the window where the page is narrow. */
+.duo{position:relative;padding-right:104px;padding-bottom:64px}
+.ph{position:absolute;right:-64px;bottom:0;z-index:2;width:340px;height:684px;padding:9px;border-radius:50px;background:var(--t1);box-shadow:0 0 0 1px #000,inset 0 0 0 1.5px #3f3f46,0 2px 6px rgba(24,24,27,.12),0 40px 70px -26px rgba(24,24,27,.5)}
+.ph-in{height:100%;border-radius:41px;overflow:hidden;background:#fff}
+/* The screen is 375 px wide, as a real phone, and drawn smaller: at its drawn width the app's buttons do not fit. */
+.ph .pane{display:block;width:375px;height:calc(100% / .85867);border:0;background:#fff;color-scheme:light;transform:scale(.85867);transform-origin:0 0}
+@media (max-width:1340px){.ph{right:0}}
+@media (max-width:1000px){
+  .duo{padding:0}
+  .ph{position:relative;margin:32px auto 0}
+}
+/* On a wide page the window's own Inbox and Pulse need the width the phone stands on: the phone steps aside
+   (.solo, set by js/phone.js). */
+@media (min-width:1001px){
+  .board-host,.ph{transition:transform .55s cubic-bezier(.77,0,.175,1),opacity .3s ease,visibility 0s}
+  .duo.solo .board-host{transform:translateX(52px)}
+  .duo.solo .ph{transform:translateX(70px);opacity:0;visibility:hidden;pointer-events:none;transition-delay:0s,0s,.3s}
+}
 /* The features under the window: three plain tabs. The one that is on is the page the window shows.
    Its top hairline fills with ink from the left. */
 .feats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 40px;margin-top:36px;padding:0 2px}
-.feat{position:relative;display:block;padding:18px 0 4px;border:0;border-top:1px solid var(--hair);border-radius:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.feat{position:relative;display:block;padding:18px 0 4px;border:0;border-top:1px solid var(--hair);border-radius:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;align-self:start}
 .feat::before{content:"";position:absolute;left:0;right:0;top:-1px;height:1px;background:var(--t1);transform:scaleX(0);transform-origin:left;transition:transform .55s var(--ease)}
 .feat.on::before{transform:scaleX(1)}
 .feat:focus-visible{outline-offset:6px}
@@ -297,13 +326,16 @@ a:focus-visible,button:focus-visible,pre:focus-visible{outline:2px solid #8e8e98
   .hero h1{animation-delay:.05s}
   .hero .sub{animation-delay:.11s}
   .hero .cta{animation-delay:.17s}
-  .board-host{animation:rise 1s var(--ease) .28s both}
+  /* backwards, not both: a held last frame would override the transform with which these two step aside */
+  .board-host{animation:rise 1s var(--ease) .28s backwards}
+  .ph{animation:rise 1s var(--ease) .45s backwards}
+  .hw-n.pop{animation:badge .5s var(--ease)}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   .rule svg,.soon::before,.with-tiles.in .wt-in,.lx-caret,.dk.me.hop > *,.ph-me .badge.pop{animation:none}
   .wall,.lay,.scene,.lx-pane,.ph-note{transition:none}
-  .field{transition:none}
+  .field,.hw-t,.board-host,.ph{transition:none}
 }
 
 /* phone */
@@ -335,7 +367,9 @@ a:focus-visible,button:focus-visible,pre:focus-visible{outline:2px solid #8e8e98
   .cloud-lead::after{content:none}
   .field{bottom:-150px;height:500px}
 
-  .hero h1{line-height:1.05;letter-spacing:-.032em}
+  .hero h1{font-size:min(9.7vw,40px);line-height:1.08;letter-spacing:-.032em}
+  .duo .zkw.is-phone{--zkw-h:min(480px,62vh)}
+  .ph{height:640px}
   .hero .sub{font-size:16.5px;margin-top:20px}
   .hero .sub-long{display:none}
   .hero .sub-short{display:block}

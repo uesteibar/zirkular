@@ -170,14 +170,16 @@
     api.summit = { state: function () { return { frames: frames, swell: +swell.toFixed(3), twist: +twist[0].toFixed(3), size: S, running: !!raf }; } };
   })();
 
-  /* 3. The product window, and the features under it. A feature opens its page in the window.
-        The window tells us when the visitor changes the page inside it, so the features follow. */
+  /* 3. The product window, and the features under it. A feature opens its page in the window, and so do the two
+        names in the headline. The window tells us when the visitor changes the page inside it, so both follow. */
   (function () {
     var host = $('board'), feats = [].slice.call(document.querySelectorAll('.feat')), now = $('featNow');
+    var words = [].slice.call(document.querySelectorAll('.hw'));
     function show(view) {
       var hit = feats.filter(function (b) { return b.getAttribute('data-view') === view; })[0];
       if (!hit) return;
       feats.forEach(function (b) { var on = b === hit; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      words.forEach(function (w) { w.classList.toggle('on', w.getAttribute('data-open') === view); });
       if (now) now.textContent = hit.querySelector('.feat-d').textContent;   // phones show the text of the open page only
       api.feature = view;
     }
@@ -196,6 +198,7 @@
       }
     }
     feats.forEach(function (b) { b.addEventListener('click', function () { open(b.getAttribute('data-view')); }); });
+    words.forEach(function (w) { w.disabled = false; w.addEventListener('click', function () { open(w.getAttribute('data-open')); }); });
   })();
 
   /* 4. The line field in the hero. The copy is kept clear: two soft boxes, measured from the text itself. */
@@ -225,6 +228,7 @@
     if (win) { var wr = win.getBoundingClientRect(); if (wr.top < c.bottom) boxes.push(union([{ left: wr.left + 14, right: wr.right - 14, top: wr.top + 14, bottom: c.bottom + 40 }], [0, 0], c)); }
     if (hero) hero.redraw();
   }
+  api.measure = measureBoxes;   // for a window that moves (js/phone.js)
   if (fieldEl && window.ZkField) {
     measureBoxes();
     hero = window.ZkField.mount(fieldEl, {

@@ -11,7 +11,7 @@ import { resolveReleases } from './releases.mjs';
 const at = (path) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
 const HOST = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/;
 const PAGE_CSS = ['base.css', 'board.css', 'style.css'];
-const PAGE_JS = ['zmark.js', 'board.js', 'logos.js', 'field.js', 'hero.js', 'releases.js'];
+const PAGE_JS = ['zmark.js', 'board.js', 'logos.js', 'field.js', 'hero.js', 'phone.js', 'releases.js'];
 const APP_JS = ['icons.js', 'mock.js'];
 const HEADERS = `/
   Cache-Control: no-cache
