@@ -250,13 +250,26 @@ same and have no property test.
     held or not.
 
 28. **Pushes.** A push reaches a human only for what their Inbox (law 25) or
-    Needs you shows: the unread notifications on an issue and the requests to
-    them still pending there. They get one push per issue, replaced in place,
-    and it counts exactly those items, less any kind the human switched off.
+    Needs you shows (the unread notifications on an issue and the requests to
+    them still pending there), and for the due time (law 38) of an open issue
+    assigned to them: its reminder. They get one push per issue, replaced in
+    place, and it counts exactly those, less any kind the human switched off.
     A tap opens what the newest of them is: the request itself, else the issue.
-    Something new from someone else shows. Their own actions never do, and
-    agents get no pushes. Quiet hours hold a push and never drop it: when the
-    window ends, every issue that still has something new open shows once.
+    Something new from someone else shows. Their own actions never do, except
+    that a due time they set reminds them too, and agents get no pushes. Quiet
+    hours hold a push and never drop it: when the window ends, every issue that
+    still has something new open shows once.
+    A reminder shows when the due time comes, once for each due time, with a
+    sound, quiet hours or not. It is up until the issue is done, canceled,
+    deleted or out of their sight, its assignee or due time changes, or
+    something newer shows there. An issue with only a day has none, and none
+    shows for what is true only after the time: a time set already past, an
+    issue assigned, reopened or restored later, due times switched on later. A
+    move (law 37) clears it under the old key and does not repeat it under the
+    new one. A time that came while the server was down shows when it is back;
+    an upgrade shows none of the past ones. In quiet
+    hours a reminder leaves what is held where it is: it does not count it, and
+    that shows when the window ends, with a sound, in the reminder's place.
     A notification already up says how many items there are, which is the
     newest and which workspace they are in. When that stops being true, its
     push is replaced without a sound; during quiet hours it waits for them to
@@ -264,17 +277,19 @@ same and have no property test.
     when only their own doing is left, and a kind switched on or off says
     nothing by itself.
     Once nothing is open on an issue, because it was read, answered or
-    archived anywhere, the last push there is a `clear`, quiet hours or not.
-    When its project goes to another workspace (law 34), whoever still sees the
-    issue gets its push again, silent, with the new workspace; whoever does not
-    gets the `clear`, which names only the workspace it left.
+    archived anywhere and no reminder is up, the last push there is a `clear`,
+    quiet hours or not. When its project goes to another workspace (law 34),
+    whoever still sees the issue gets its push again, silent, with the new
+    workspace; whoever does not gets the `clear`, which names only the
+    workspace it left.
     An app that pushes do not reach gets the same messages on a stream while it
     is open, after first being told which issues have a notification up. It
     resumes after a break with a `show` again for each of those shown since,
-    silent in quiet hours.
-    The notifier reads the log after its own cursor, so a restart loses
-    nothing it held. Push settings are a private event (as in law 25). Push
-    subscriptions are kept beside the log, never in it.
+    silent in quiet hours unless it is a reminder.
+    The notifier reads the log after its own cursor and remembers up to when
+    it has rung due times, so a restart loses nothing. Push settings are a
+    private event (as in law 25). Push subscriptions are kept beside the log,
+    never in it.
 
 29. **Recurrences.** A recurrence's copies are made by the server alone, one
     `issue.created` per period, in its maker's name, and only when none of

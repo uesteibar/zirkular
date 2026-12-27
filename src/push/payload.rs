@@ -375,6 +375,18 @@ mod tests {
                    "alert": true, "newest": {"kind": "reply", "actor": "Tenex",
                    "actor_id": "m_tenex", "text": "Looks good"}, "open": {"issue": "ZIR-12"}})
         );
+        let mut due = show("Push", "Due now · 15:00");
+        if let Message::Show(s) = &mut due {
+            s.newest.kind = Kind::Due;
+            (s.newest.actor, s.newest.actor_id) = (String::new(), String::new());
+            s.newest.due_at = Some(4_117_352_400_000);
+        }
+        assert_eq!(
+            parsed(&due),
+            json!({"v": 1, "type": "show", "issue": "ZIR-12", "workspace": "home", "title": "Push", "count": 3,
+                   "alert": true, "newest": {"kind": "due", "actor": "", "actor_id": "",
+                   "text": "Due now · 15:00", "due_at": 4_117_352_400_000_i64}, "open": {"issue": "ZIR-12"}})
+        );
         assert_eq!(
             parsed(&Message::Clear {
                 issue: IssueId::new("p_1", "ZIR-12"),

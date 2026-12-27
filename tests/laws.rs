@@ -1035,11 +1035,12 @@ fn notifications_patch() -> impl Strategy<Value = NotificationsPatch> {
         1 => Just(Some("23:00".to_string())),
         1 => Just(Some("7:00".to_string())),
     ];
-    (toggle(), toggle(), toggle(), toggle(), time).prop_map(
-        |(requests, mentions, replies, enabled, from)| NotificationsPatch {
+    (toggle(), toggle(), toggle(), toggle(), toggle(), time).prop_map(
+        |(requests, mentions, replies, due, enabled, from)| NotificationsPatch {
             requests,
             mentions,
             replies,
+            due,
             quiet: (enabled.is_some() || from.is_some()).then(|| QuietPatch {
                 enabled,
                 from,

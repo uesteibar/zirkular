@@ -3,7 +3,9 @@
 //! have open there, exactly what their Inbox and Needs you show: something new
 //! from someone else since the last time is a `show`, so is a notification up
 //! that no longer says what is open, and nothing left is a `clear`. Quiet
-//! hours hold a `show` until their window ends; a `clear` always goes.
+//! hours hold a `show` until their window ends; a `clear` always goes. An open
+//! issue's due time adds a reminder for its assignee, which comes from the
+//! clock and not from the log, and which quiet hours do not hold.
 
 use std::collections::HashMap;
 

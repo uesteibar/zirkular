@@ -484,6 +484,7 @@ fn defaults() -> Value {
         "requests": true,
         "mentions": true,
         "replies": true,
+        "due": true,
         "quiet": {
             "enabled": false,
             "from": "22:00",
@@ -503,12 +504,13 @@ async fn notification_settings_start_on_and_take_any_subset() {
     let (status, body) = phone
         .patch(
             NOTIFICATIONS,
-            json!({"replies": false, "quiet": {"enabled": true, "tz": "America/New_York"}}),
+            json!({"replies": false, "due": false, "quiet": {"enabled": true, "tz": "America/New_York"}}),
         )
         .await;
 
     let mut expected = defaults();
     expected["replies"] = json!(false);
+    expected["due"] = json!(false);
     expected["quiet"]["enabled"] = json!(true);
     expected["quiet"]["tz"] = json!("America/New_York");
     assert_eq!((status, body), (StatusCode::OK, expected.clone()));

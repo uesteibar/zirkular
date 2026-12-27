@@ -456,4 +456,20 @@ mod due_migration_tests {
             .collect();
         assert_eq!(rang, ["To come"]);
     }
+
+    #[test]
+    fn settings_saved_before_due_times_read_as_on() {
+        let mut conn = SqliteStore::before_version(DUE_VERSION);
+        conn.execute_batch(
+            r#"INSERT INTO notification_settings (member_id, settings) VALUES ('m_1',
+                 '{"requests":false,"mentions":true,"replies":true,"quiet":{"enabled":false,
+                   "from":"22:00","to":"08:00","weekend":false,"tz":"Europe/Madrid"}}');"#,
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let settings = super::settings(&conn, "m_1").unwrap();
+        assert_eq!((settings.requests, settings.due), (false, true));
+    }
 }
