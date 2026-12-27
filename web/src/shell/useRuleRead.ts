@@ -41,13 +41,14 @@ function createReader(onRead: (read: ReadRule | null) => void) {
   return {
     ask,
     latest: () => read,
-    /** Answers once the rule now wanted is read, however it goes. */
+    /** Answers once the rule now wanted is read, however it goes: false when the reader was stopped first. */
     async settle(wanted: () => Asked | null, today: string) {
       for (;;) {
         const next = wanted()
         ask(next, today)
         const said = await previewer.now()
-        if (stopped || (!said.reading && said.text === (wanted()?.rule ?? ''))) return
+        if (stopped) return false
+        if (!said.reading && said.text === (wanted()?.rule ?? '')) return true
       }
     },
     stop() {

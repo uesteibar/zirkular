@@ -177,14 +177,14 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   const lastNote = useRef('')
   // A create that waits for the server to read a repeat: a second press adds nothing.
   const reading = useRef(false)
-  /** Resolves to whether the dialog is still here once the words that set a repeat are read. */
+  /** Resolves once the words that set a repeat are read, to false when the dialog was closed first. */
   const read = async () => {
     reading.current = true
     setBusy(true)
-    await words.read()
+    const here = await words.read()
     reading.current = false
     setBusy(false)
-    return !!editorNow.current && !editorNow.current.isDestroyed
+    return here
   }
   const sendable = () => !!words.sending().title && !uploadingNow.current
   const create = async () => {

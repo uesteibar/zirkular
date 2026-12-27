@@ -426,6 +426,61 @@ describe('a repeat in the words of a new issue', () => {
     expect(made()).toEqual({ text: 'every sunday', title: 'Water the plants' })
   })
 
+  /** Reads that are answered only when the test says so. */
+  const slowReads = () => {
+    const waiting: (() => void)[] = []
+    previewed.mockImplementation(({ text }) => new Promise((read) => waiting.push(() => read(previewOf(text)))))
+    return () => act(async () => waiting.splice(0).forEach((answer) => answer()))
+  }
+
+  it('is read again by a waiting create when the words change under it', async () => {
+    const answerReads = slowReads()
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await cmdEnter()
+    await typeTitle('Water the plants every monday')
+    await answerReads()
+    expect(recurring).not.toHaveBeenCalled()
+    await answered()
+    await answerReads()
+    await answered()
+    expect(recurring).toHaveBeenCalledTimes(1)
+    expect(made()).toEqual({ text: 'every monday', title: 'Water the plants' })
+  })
+
+  it('makes nothing when the dialog is closed while a create waits for it', async () => {
+    const answerReads = slowReads()
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await cmdEnter()
+    await click('Cancel')
+    await answerReads()
+    await answered()
+    expect(recurring).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('is read again after a failed read, at the next change', async () => {
+    previewed.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    expect(shownRepeat()).toEqual(['Repeat'])
+    await typeTitle('Water all the plants every sunday')
+    await answered()
+    expect(shownRepeat()).toEqual(['Every Sunday (blue)'])
+  })
+
+  it('takes other words for the same rule without another read', async () => {
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    await typeTitle('Water the plants each sunday')
+    expect([marks(), shownRepeat()]).toEqual([['each sunday'], ['Every Sunday (blue)']])
+    await answered()
+    expect(previewed).toHaveBeenCalledTimes(1)
+  })
+
   it.each([
     ['there is no connection', new TypeError('Failed to fetch')],
     ['the server refuses the rule', new ApiError(400, 'invalid', 'not a rule')],
