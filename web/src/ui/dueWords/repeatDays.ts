@@ -54,17 +54,30 @@ function nthAt(line: Token[], i: number): { nth: number; end: number } | undefin
 const isDayWord = (line: Token[], i: number) => phraseAt(line, i, SPANS)?.means === 'day'
 const isWeekdayOfMonth = (nth: number) => nth >= -1 && nth <= 5 && nth !== 0
 
-/** "The last friday", "the 1st", "el día 15", "the last day". */
-function monthDayAt(line: Token[], i: number): { item: string; end: number } | undefined {
-  const at = ['the', 'el'].includes(wordAt(line, i) ?? '') ? i + 1 : i
-  const nth = nthAt(line, at)
-  const weekday = nth && REPEATED_WEEKDAYS.get(wordAt(line, nth.end) ?? '')
-  if (weekday !== undefined) return isWeekdayOfMonth(nth!.nth) ? { item: `${nth!.nth < 0 ? 'last' : ordinalOf(nth!.nth)} ${WEEKDAY_NAMES[weekday]}`, end: nth!.end + 1 } : undefined
-  if (nth?.nth === -1) return isDayWord(line, nth.end) ? { item: 'last day', end: nth.end + 1 } : undefined
+const pastArticle = (line: Token[], i: number) => (['the', 'el'].includes(wordAt(line, i) ?? '') ? i + 1 : i)
+
+/** "Last friday", "2nd tuesday": a weekday counted in its month. */
+function countedWeekday({ nth, end }: { nth: number; end: number }, weekday: number) {
+  if (!isWeekdayOfMonth(nth)) return undefined
+  return { item: `${nth < 0 ? 'last' : ordinalOf(nth)} ${WEEKDAY_NAMES[weekday]}`, end: end + 1 }
+}
+
+/** "1st", "día 15". */
+function numberedDayAt(line: Token[], at: number) {
   const said = isDayWord(line, at) ? at + 1 : at
   const number = nthAt(line, said) ?? bareNumber(line, said)
   if (!number || number.nth < 1 || number.nth > LAST_OF_MONTH) return undefined
   return { item: ordinalOf(number.nth), end: isDayWord(line, number.end) ? number.end + 1 : number.end }
+}
+
+/** "The last friday", "the 1st", "el día 15", "the last day". */
+function monthDayAt(line: Token[], i: number): { item: string; end: number } | undefined {
+  const at = pastArticle(line, i)
+  const nth = nthAt(line, at)
+  const weekday = nth && REPEATED_WEEKDAYS.get(wordAt(line, nth.end) ?? '')
+  if (weekday !== undefined) return countedWeekday(nth!, weekday)
+  if (nth?.nth === -1) return isDayWord(line, nth.end) ? { item: 'last day', end: nth.end + 1 } : undefined
+  return numberedDayAt(line, at)
 }
 
 const bareNumber = (line: Token[], i: number) => {
@@ -78,7 +91,7 @@ const isMonth = (line: Token[], i: number) => MONTHS.has(wordAt(line, i) ?? '')
 
 /** "5 january", "april 15th", "el 5 de enero": a day of every year. */
 export function yearDayAt(line: Token[], i: number, today: string): SaidDays | undefined {
-  const at = ['the', 'el'].includes(wordAt(line, i) ?? '') ? i + 1 : i
+  const at = pastArticle(line, i)
   const number = numberAt(line, at) !== undefined
   if (!number && !isMonth(line, at)) return undefined
   const found = dayAt(line, at, today)

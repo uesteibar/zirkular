@@ -6,6 +6,16 @@ import type { ReadRule } from './newIssueRepeat'
 /** A rule to read, and the words it came from. */
 export type Asked = Omit<ReadRule, 'preview'>
 
+/** Answers once the rule now wanted is read, however it goes: false when the reader was stopped first. */
+async function readWanted(previewer: ReturnType<typeof createPreviewer>, wanted: () => Asked | null, ask: (next: Asked | null) => void, stopped: () => boolean) {
+  for (;;) {
+    ask(wanted())
+    const said = await previewer.now()
+    if (stopped()) return false
+    if (!said.reading && said.text === (wanted()?.rule ?? '')) return true
+  }
+}
+
 /**
  * The server's reading of one rule at a time. The last answer stays while a newer rule is read; a rule that is refused,
  * or that cannot be read, leaves none.
@@ -41,16 +51,7 @@ function createReader(onRead: (read: ReadRule | null) => void) {
   return {
     ask,
     latest: () => read,
-    /** Answers once the rule now wanted is read, however it goes: false when the reader was stopped first. */
-    async settle(wanted: () => Asked | null, today: string) {
-      for (;;) {
-        const next = wanted()
-        ask(next, today)
-        const said = await previewer.now()
-        if (stopped) return false
-        if (!said.reading && said.text === (wanted()?.rule ?? '')) return true
-      }
-    },
+    settle: (wanted: () => Asked | null, today: string) => readWanted(previewer, wanted, (next) => ask(next, today), () => stopped),
     stop() {
       stopped = true
       key = ''
