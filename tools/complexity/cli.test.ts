@@ -155,6 +155,7 @@ describe("the command", () => {
     repo.write("web/vite.config.ts", script);
     repo.write("web/dist/a.js", script);
     repo.write("web/made.js", `// Generated: do not edit.\n${script}`);
+    repo.write("web/marks.js", `/* The marks.\n   Generated: do not edit. */\n${script}`);
     repo.write("prototype/a.js", script);
     repo.write("tool.py", script);
     assert.deepEqual(failures(repo.root), []);

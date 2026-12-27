@@ -30,7 +30,7 @@ const stateDensity = (node: Node): number =>
 
 /** A capitalised function with JSX in it. */
 export const isComponent = (name: string, node: Node): boolean =>
-  /^\p{Lu}/u.test(name.split(" > ").at(-1)!) && all(node, ...ELEMENTS, "jsx_fragment").length > 0;
+  /^\p{Lu}/u.test(name.split(" > ").at(-1)!) && all(node, ...ELEMENTS).length > 0;
 
 export type Shape = { metrics: Partial<Record<Metric, number>>; types: string };
 

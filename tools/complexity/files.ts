@@ -17,11 +17,12 @@ export function isSource(path: string): boolean {
 }
 
 const HEADER_LINES = 5;
-const COMMENT = /^\s*(\/\/|\/\*|\*)/;
+/** The comments a file starts with. */
+const HEADER = /^(?:\s*(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/))*/;
 
 /** Says so in the comment it starts with. */
 export function isGenerated(source: string): boolean {
-  const header = source.split("\n", HEADER_LINES).filter((line) => COMMENT.test(line)).join("\n").toLowerCase();
+  const header = HEADER.exec(source)![0].split("\n", HEADER_LINES).join("\n").toLowerCase();
   return header.includes("@generated") || (header.includes("generated") && header.includes("do not edit"));
 }
 
