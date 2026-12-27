@@ -13,6 +13,7 @@ import com.uesteibar.zirkular.replica.RecurrenceTemplate
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.newMember
+import com.uesteibar.zirkular.ui.newissue.DueChoice
 import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
 import com.uesteibar.zirkular.ui.newissue.PendingFile
 import com.uesteibar.zirkular.ui.repeat.RepeatDraft
@@ -66,6 +67,7 @@ class NewIssueDraftsTest {
 
     private val picks = NewIssueDraft(
         project = "dock", epic = "e1", status = "in_progress", assignee = "lin", due = Due("2026-03-01", "09:00"),
+        dueChoice = DueChoice(own = Due("2026-03-01", "09:00")),
         complexity = "high", labels = listOf("web"),
     )
 

@@ -44,6 +44,11 @@ data class ZkColors(
     val glassEmpty: Color,
     /** A full day glass's liquid (ten or more open issues). */
     val glassFull: Color,
+    /** The blue of a due date that comes from words: behind the words, behind the chip, its text and its lines. */
+    val dueWash: Color,
+    val dueFill: Color,
+    val dueInk: Color,
+    val dueLine: Color,
     val isDark: Boolean,
 )
 
@@ -68,6 +73,10 @@ val LightColors = ZkColors(
     edge = Color(0x00000000),
     glassEmpty = Color(0xFFF4F4F6),
     glassFull = Color(0xFF92929C),
+    dueWash = Color(0xFFD6E4FF),
+    dueFill = Color(0xFFE6EFFF),
+    dueInk = Color(0xFF1D4ED8),
+    dueLine = Color(0xFF3B74F0),
     isDark = false,
 )
 
@@ -92,5 +101,9 @@ val DarkColors = ZkColors(
     edge = Color(0x14FFFFFF),
     glassEmpty = Color(0xFF26262A),
     glassFull = Color(0xFF5E5E67),
+    dueWash = Color(0xFF233A6B),
+    dueFill = Color(0xFF1C2C4E),
+    dueInk = Color(0xFFA9C4FF),
+    dueLine = Color(0xFF5C8DF5),
     isDark = true,
 )

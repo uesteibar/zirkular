@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,7 +78,14 @@ import com.uesteibar.zirkular.ui.components.ZkSheet
 import com.uesteibar.zirkular.ui.components.ZkSheetHeader
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
-import com.uesteibar.zirkular.ui.daily.newIssueDueChipLabel
+import com.uesteibar.zirkular.ui.daily.rememberNow
+import com.uesteibar.zirkular.ui.daily.rememberToday
+import com.uesteibar.zirkular.ui.duewords.DueField
+import com.uesteibar.zirkular.ui.editor.DueMark
+import com.uesteibar.zirkular.ui.editor.LocalDueMark
+import com.uesteibar.zirkular.ui.editor.TextLayoutHolder
+import com.uesteibar.zirkular.ui.editor.dueTap
+import com.uesteibar.zirkular.ui.editor.dueWords
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.RichEditor
@@ -203,6 +211,9 @@ fun NewIssueSheet(
     val extraLabels = kept.extraLabels
     // Restored from before it was created: there is nothing left to write.
     LaunchedEffect(kept) { if (kept.alreadyCreated) onDismiss() }
+    // Each minute, and when the app comes back or the clock changes: the sheet shows the date that will be sent.
+    val clock = rememberNow()
+    LaunchedEffect(kept, clock) { kept.readAgain() }
     DisposableEffect(kept) {
         drafts.newIssue = owner to kept
         onDispose {}
@@ -330,11 +341,11 @@ fun NewIssueSheet(
         error = null
         // What was discarded before this create does not come back over it.
         toasts.dismissKey(DISCARDED_DRAFT)
-        kept.sending(replica.state.value.base, replica.state.value.view)
+        val out = kept.sending(replica.state.value.base, replica.state.value.view)
         val text = editor.markdown.trim()
         val repeat = draft.repeat
         if (repeat != null) {
-            val request = draft.toRecurrence(title, text)
+            val request = out.draft.toRecurrence(out.title, text)
             val sendKey = kept.keyFor(draft.project, request)
             writeScope.launch {
                 when (val result = writes.createRecurrence(draft.project, request, sendKey)) {
@@ -355,7 +366,7 @@ fun NewIssueSheet(
             return
         }
         val sorted = sortPending(pending.toList(), text)
-        val request = draft.toRequest(title, text, sorted.link, ZoneId.systemDefault(), note)
+        val request = out.draft.toRequest(out.title, text, sorted.link, ZoneId.systemDefault(), note)
         val sendKey = kept.keyFor(request)
         writeScope.launch {
             when (val result = writes.createIssue(request, sendKey)) {
@@ -394,6 +405,7 @@ fun NewIssueSheet(
         },
         footer = {
             Column {
+                DueSaid(dueSaid(kept.due, kept.setWords, clock.toLocalDate()))
                 // The shell's toasts are under this sheet: it shows them itself, above its controls.
                 ZkToastHost(toasts, bottomPadding = 8.dp, isOverlay = true)
                 ZkWriteDisabledNote(refused)
@@ -407,7 +419,9 @@ fun NewIssueSheet(
                 }
                 if (editor.trigger == null) {
                     if (kept.old) DiscardDraft(::discard)
-                    ChipTray(draft, r, extraLabels.toList(), ::openPicker, onRepeat = { repeatOpen = RepeatOpen(RepeatTarget.OfDraft, draft.repeat) })
+                    ChipTray(draft, r, extraLabels.toList(), ::openPicker, onRepeat = { repeatOpen = RepeatOpen(RepeatTarget.OfDraft, draft.repeat) }) { today ->
+                        DueChips(kept.due, today, { openPicker(DraftProperty.Due) }, kept::acceptDue, kept::refuseDue)
+                    }
                     Spacer(Modifier.height(8.dp))
                 }
                 val showEditorBar = editor.isFocused || pickerFocus.held is NewIssueFocus.Description
@@ -437,9 +451,20 @@ fun NewIssueSheet(
                     ZkText(NEW_RECURRING, style = Zk.type.secondary, color = Zk.colors.t3)
                 }
             }
-            TitleField(title, { title = it }, titleFocus, onFocusChanged = { titleFocused = it }, onNext = editor::focusEnd)
+            val titleDue = kept.due.set?.takeIf { it.field == DueField.Title }?.words
+            TitleField(
+                title, { title = it }, titleFocus, onFocusChanged = { titleFocused = it }, onNext = editor::focusEnd,
+                due = titleDue?.let { it.from until it.to }, onDue = kept::undoDue,
+            )
             Spacer(Modifier.height(8.dp))
-            RichEditor(editor, r, credentials, NO_LINKS, followLinks = false, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = if (draft.repeat == null) ::pictureInto else null)
+            val place = kept.descriptionDue
+            val set = kept.due.set != null
+            val mark = remember(kept, place, set) {
+                place?.let { DueMark(it, set) { if (set) kept.undoDue() else kept.acceptDue() } }
+            }
+            CompositionLocalProvider(LocalDueMark provides mark) {
+                RichEditor(editor, r, credentials, NO_LINKS, followLinks = false, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = if (draft.repeat == null) ::pictureInto else null)
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -455,6 +480,8 @@ fun NewIssueSheet(
             draft = draft.withLabelToggled(name)
         },
         onDismiss = ::closePicker,
+        due = kept.due.due,
+        onPickDue = kept::pickDue,
     )
     WaitingNote(
         visible = askingNote,
@@ -466,7 +493,7 @@ fun NewIssueSheet(
             closePicker()
             create(it)
         },
-        subject = title.trim(),
+        subject = kept.titleSent,
         initial = kept.waitingNote,
     )
     SavedWhileOpen(repeatOpen != null) {
@@ -508,18 +535,24 @@ private fun TitleField(
     focus: FocusRequester,
     onFocusChanged: (Boolean) -> Unit,
     onNext: () -> Unit,
+    /** The words that set the due date, which get the colour and give it up to a tap. */
+    due: IntRange?,
+    onDue: () -> Unit,
 ) {
     val c = Zk.colors
+    val layout = remember { TextLayoutHolder() }
     BasicTextField(
         value = value,
         onValueChange = { onChange(it.replace("\n", " ")) },
-        modifier = Modifier.fillMaxWidth().undoPastKeyboard().focusRequester(focus).onFocusChanged { onFocusChanged(it.isFocused) },
+        modifier = Modifier.fillMaxWidth().undoPastKeyboard().focusRequester(focus).onFocusChanged { onFocusChanged(it.isFocused) }
+            .dueTap(layout, due, onDue),
+        onTextLayout = { layout.layout = it },
         textStyle = Zk.type.title.copy(color = c.t1),
         cursorBrush = SolidColor(c.t1),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
         keyboardActions = KeyboardActions(onNext = { onNext() }),
         decorationBox = { inner ->
-            Box {
+            Box(Modifier.dueWords({ layout.layout }, due, set = true, c)) {
                 if (value.isEmpty()) ZkText(TITLE_PLACEHOLDER, style = Zk.type.title, color = c.t4)
                 inner()
             }
@@ -535,10 +568,11 @@ private fun ChipTray(
     extra: List<String>,
     open: (DraftProperty) -> Unit,
     onRepeat: () -> Unit,
+    dueChips: @Composable (today: LocalDate) -> Unit,
 ) {
     val assignee = draft.assignee?.let { r.members[it] }
     val epic = draft.epic?.let { r.epics[it] }
-    val today = remember { LocalDate.now() }
+    val today = rememberToday()
     val repeat = draft.repeat
     ZkChipTray {
         if (repeat == null) {
@@ -560,12 +594,7 @@ private fun ChipTray(
             // Each copy is due on its own period's day: this one shows the first, and cannot change.
             ZkChip(null, label = "Due ${dayTitle(LocalDate.parse(firstDue), today)}", icon = ZkIcons.Calendar)
         } else if (repeat == null) {
-            ZkChip(
-                { open(DraftProperty.Due) },
-                label = draft.due?.let { newIssueDueChipLabel(it, today) } ?: "Due date",
-                icon = ZkIcons.Calendar,
-                placeholder = draft.due == null,
-            )
+            dueChips(today)
         }
         ZkChip(onRepeat, label = repeat?.preview?.sentence ?: "Repeat", icon = ZkIcons.Repeat, placeholder = repeat == null)
         ZkChip({ open(DraftProperty.Epic) }, label = epic?.name ?: "Epic", icon = ZkIcons.Layers, placeholder = epic == null)

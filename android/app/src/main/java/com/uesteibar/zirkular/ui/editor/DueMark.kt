@@ -1,5 +1,22 @@
 package com.uesteibar.zirkular.ui.editor
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.ui.theme.ZkColors
+
 /* web/src/editor/dueMark.ts: what a due date is read from, and where its words stand in the document. */
 
 /** Stands for what no date is read from: code, a link, a mention, a file. One for each place, so places stay the same. */
@@ -52,4 +69,61 @@ internal fun dueTextOf(blocks: List<EditorBlock>): DueText {
         for (i in places) text.append(if (read[i] == Read.Opaque) OPAQUE else block.text[i])
     }
     return DueText(text.toString(), lines)
+}
+
+/** The words of the description that a due date comes from ([set]) or that only offer one, and what a tap on them does. */
+internal data class DueMark(val place: DuePlace, val set: Boolean, val onTap: () -> Unit)
+
+/** Set by a sheet that reads dates: no other editor draws or takes any of this. */
+internal val LocalDueMark = compositionLocalOf<DueMark?> { null }
+
+/** A box around the characters of [range] on each line they are on. */
+private fun lineBoxes(layout: TextLayoutResult, range: IntRange): List<Rect> {
+    if (range.first < 0 || range.last >= layout.layoutInput.text.length) return emptyList()
+    return range.groupBy(layout::getLineForOffset).map { (line, offsets) ->
+        val boxes = offsets.map(layout::getBoundingBox)
+        Rect(boxes.minOf { it.left }, layout.getLineTop(line), boxes.maxOf { it.right }, layout.getLineBottom(line))
+    }
+}
+
+private val WASH_RADIUS = 4.dp
+private val WASH_OVERHANG = 1.dp
+private val DASH = 3.dp
+private val DASH_WIDTH = 1.5.dp
+private val DASH_DROP = 4.dp
+
+/** Colour behind the words that set a date, a dashed line under those that only offer one. */
+internal fun Modifier.dueWords(layout: () -> TextLayoutResult?, range: IntRange?, set: Boolean, colors: ZkColors): Modifier =
+    if (range == null) this else drawBehind {
+        val text = layout() ?: return@drawBehind
+        for (box in lineBoxes(text, range)) {
+            if (set) {
+                val over = box.copy(left = box.left - WASH_OVERHANG.toPx(), right = box.right + WASH_OVERHANG.toPx())
+                drawRoundRect(colors.dueWash, over.topLeft, over.size, CornerRadius(WASH_RADIUS.toPx()))
+            } else {
+                val y = text.getLineBaseline(text.getLineForVerticalPosition(box.center.y)) + DASH_DROP.toPx()
+                val dashes = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
+                drawLine(colors.dueLine, Offset(box.left, y), Offset(box.right, y), DASH_WIDTH.toPx(), pathEffect = dashes)
+            }
+        }
+    }
+
+/** A tap on the words of a date. A long press stays with the field, which selects. */
+@Composable
+internal fun Modifier.dueTap(mark: DueMark?, layout: TextLayoutHolder, range: IntRange?): Modifier =
+    dueTap(layout, range, mark?.onTap)
+
+@Composable
+internal fun Modifier.dueTap(layout: TextLayoutHolder, range: IntRange?, onTap: (() -> Unit)?): Modifier {
+    val words = rememberUpdatedState(range)
+    val tap = rememberUpdatedState(onTap)
+    return pointerInput(layout) {
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            val at = words.value ?: return@awaitEachGesture
+            val text = layout.layout ?: return@awaitEachGesture
+            if (lineBoxes(text, at).none { it.contains(down.position) }) return@awaitEachGesture
+            takeTap(down, takesPress = false) { tap.value?.invoke() }
+        }
+    }
 }

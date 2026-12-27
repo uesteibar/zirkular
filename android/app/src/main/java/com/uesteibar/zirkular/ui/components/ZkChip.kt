@@ -37,6 +37,8 @@ enum class ZkChipLook {
     Filled,
     /** White stadium with a shadow, as the team chip in a sheet's header. */
     Floating,
+    /** Blue stadium: a due date that comes from words. */
+    Due,
 }
 
 /**
@@ -60,7 +62,9 @@ fun ZkChip(
     val surface = when (look) {
         ZkChipLook.Filled -> Modifier.clip(CircleShape).background(c.sel)
         ZkChipLook.Floating -> Modifier.zkFloating(CircleShape)
+        ZkChipLook.Due -> Modifier.clip(CircleShape).background(c.dueFill)
     }
+    val ink = c.dueInk.takeIf { look == ZkChipLook.Due }
     val round = label == null
     Row(
         modifier
@@ -75,9 +79,9 @@ fun ZkChip(
     ) {
         when {
             leading != null -> Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { leading() }
-            icon != null -> ZkIcon(icon, tint = if (placeholder) c.t3 else c.t2, size = 16.dp)
+            icon != null -> ZkIcon(icon, tint = ink ?: if (placeholder) c.t3 else c.t2, size = 16.dp)
         }
-        if (label != null) ZkText(label, style = Zk.type.label, color = if (placeholder) c.t3 else c.t1)
+        if (label != null) ZkText(label, style = Zk.type.label, color = ink ?: if (placeholder) c.t3 else c.t1)
         if (trailingIcon != null) ZkIcon(trailingIcon, tint = c.t3, size = 14.dp)
     }
 }

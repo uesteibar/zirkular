@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.COMPLEXITIES
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.Replica
@@ -60,14 +61,17 @@ fun DraftPickers(
     onDraft: (NewIssueDraft) -> Unit,
     onNewLabel: (String) -> Unit,
     onDismiss: () -> Unit,
+    /** The date the sheet shows, which words may have set, and where a date picked here goes. */
+    due: Due? = draft.due,
+    onPickDue: (Due?) -> Unit = { onDraft(draft.copy(due = it)) },
 ) {
     ProjectCard(open == DraftProperty.Project, draft, r, me, { onDraft(draft.withProject(r, it)) }, onDismiss)
     StatusCard(open == DraftProperty.Status, draft, { onDraft(draft.copy(status = it)) }, onDismiss)
     AssigneeCard(open == DraftProperty.Assignee, draft, r, { onDraft(draft.copy(assignee = it)) }, onDismiss)
     DueDatePickerCard(
         visible = open == DraftProperty.Due,
-        due = draft.due,
-        onPick = { onDraft(draft.copy(due = it)) },
+        due = due,
+        onPick = onPickDue,
         onDismiss = onDismiss,
     )
     EpicCard(open == DraftProperty.Epic, draft, r, { onDraft(draft.copy(epic = it)) }, onDismiss)

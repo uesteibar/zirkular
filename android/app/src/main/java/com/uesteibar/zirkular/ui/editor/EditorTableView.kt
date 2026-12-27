@@ -218,7 +218,14 @@ private fun TableCell(
             }
             .padding(padding),
     ) {
-        BasicText(drawn, Modifier.fillMaxWidth().then(chips), style = textStyle, onTextLayout = { layout.layout = it })
+        val due = LocalDueMark.current?.takeIf { it.place.block == cell.id && it.place.to <= raw.length }
+        val dueRange = due?.let { LEAD.length + plan.visualAt(it.place.from) until LEAD.length + plan.visualAt(it.place.to) }
+        BasicText(
+            drawn,
+            Modifier.fillMaxWidth().dueTap(due, layout, dueRange).then(chips).dueWords({ layout.layout }, dueRange, due?.set == true, c),
+            style = textStyle,
+            onTextLayout = { layout.layout = it },
+        )
         if (plan.targets.isNotEmpty()) MentionAtoms(plan, r, layout.layout, LEAD.length)
     }
 }

@@ -49,7 +49,9 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -241,6 +243,10 @@ internal fun BlockField(
         block.kind == BlockKind.Code -> listOf(block.text.trimEnd('\n')).filter { it.isNotBlank() }
         else -> plan.targets.filter { it.kind == ChipTargetKind.Code }.map { it.value }
     }
+    // The words of a date are places in the block's Markdown: the field draws them where its plan puts them.
+    val due = LocalDueMark.current?.takeIf { it.place.block == block.id && base + it.place.to <= text.length }
+    val dueRange = due?.let { base + plan.visualAt(it.place.from) until base + plan.visualAt(it.place.to) }
+    val dueModifier = Modifier.dueTap(due, layout, dueRange)
     val tap = if (followLinks || openUrls) {
         Modifier.pointerInput(block.id, output, followLinks, openUrls) {
             awaitTargetTap(layout, { tappable(output.targets, followLinks, openUrls, editing = editor.isFocused) }) {
@@ -267,6 +273,7 @@ internal fun BlockField(
         state = state,
         modifier = modifier
             .then(tap)
+            .then(dueModifier)
             .semantics { if (codes.isNotEmpty()) customActions = copyCodeActions(codes, copyCode) }
             .focusRequester(focus)
             .onFocusChanged { editor.focusChanged(block.id, it.isFocused) }
@@ -283,7 +290,7 @@ internal fun BlockField(
             keyboardType = KeyboardType.Text,
         ),
         decorator = TextFieldDecorator { inner ->
-            Box {
+            Box(Modifier.dueWords({ layout.layout }, dueRange, due?.set == true, c)) {
                 if (placeholder != null && state.text.length <= LEAD.length) {
                     ZkText(placeholder, style = style, color = c.t4)
                 }
@@ -299,19 +306,24 @@ internal suspend fun PointerInputScope.awaitTargetTap(layout: TextLayoutHolder, 
     awaitEachGesture {
         val down = awaitFirstDown(pass = PointerEventPass.Initial)
         val target = chipAt(layout.layout, targets(), down.position) ?: return@awaitEachGesture
-        // A chip takes the whole touch. A link or a code leaves the press to the field, so that a long press
-        // still places the caret and selects, and only a tap is taken from it, as it ends.
+        // A chip takes the whole touch. A link or a code leaves the press to the field.
         val link = target.kind == ChipTargetKind.Url || target.kind == ChipTargetKind.Code
-        if (!link) down.consume()
-        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-        if (up != null) {
-            val moved = (up.position - down.position).getDistance() > viewConfiguration.touchSlop
-            val held = up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
-            val tapped = !moved && !held
-            if (tapped || !link) up.consume()
-            if (tapped) onTarget(target)
-        }
+        takeTap(down, takesPress = !link) { onTarget(target) }
     }
+}
+
+/**
+ * Without [takesPress] the press stays with what is under it, so that a long press still places the caret and
+ * selects, and only a tap is taken, as it ends.
+ */
+internal suspend fun AwaitPointerEventScope.takeTap(down: PointerInputChange, takesPress: Boolean, onTap: () -> Unit) {
+    if (takesPress) down.consume()
+    val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return
+    val moved = (up.position - down.position).getDistance() > viewConfiguration.touchSlop
+    val held = up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+    val tapped = !moved && !held
+    if (tapped || takesPress) up.consume()
+    if (tapped) onTap()
 }
 
 private val MEMBER_ATOM_SIZE = 16.dp

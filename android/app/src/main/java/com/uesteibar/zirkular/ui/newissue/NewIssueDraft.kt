@@ -36,6 +36,8 @@ data class NewIssueDraft(
     val labels: List<String> = emptyList(),
     /** Set, Create makes a recurring issue of the sheet's fields instead of an issue. */
     val repeat: RepeatDraft? = null,
+    /** What was done about the due date. Null in a new draft and in one an older version saved: see [keptDue]. */
+    val dueChoice: DueChoice? = null,
 ) {
     /** An epic belongs to one project, so a new project clears it; so does an assignee who cannot take issues there. */
     fun withProject(r: Replica, id: String): NewIssueDraft {
@@ -118,7 +120,8 @@ fun startDraft(
  * the opening asks for, win; what is gone since is not picked. A replica not read yet says nothing of that.
  */
 fun keptPicks(r: Replica, saved: NewIssueDraft, start: NewIssueDraft, day: String?, status: String? = null): NewIssueDraft {
-    val dated = if (day != null && saved.due?.day != day) saved.copy(due = start.due) else saved
+    val choice = keptDue(saved.due, saved.dueChoice, day)
+    val dated = saved.copy(due = choice.own, dueChoice = choice)
     val timed = if (status != null) dated.copy(status = status) else dated
     if (r.projects.isEmpty()) return timed
     val here = if (timed.project in r.projects) timed else timed.copy(project = start.project, epic = start.epic)
