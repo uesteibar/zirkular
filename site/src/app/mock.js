@@ -3,6 +3,8 @@
    the sidebar, a project as a board (as a list on a phone), the Inbox and Pulse.
    The visitor drags issues (mouse: drag; touch: hold 170 ms, then drag), answers what the agents ask in the Inbox,
    and reads in Pulse what everyone did. Other members work at the same time as cursors with name tags.
+   With ?pane=inbox it is the phone beside that window: the Inbox only, one workspace with the window, and a script
+   that answers one decision after another until the visitor touches it.
    Everything is mock data and a script. window.__mock.state() is the readout for tests. */
 (function () {
   'use strict';
@@ -11,7 +13,15 @@
   var REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)');
   var MQ = window.matchMedia('(max-width: 760px)');
   var root = document.getElementById('root');
+  var PANE = (/[?&]pane=(\w+)/.exec(location.search) || [])[1] || '';
+  if (PANE) document.documentElement.setAttribute('data-pane', PANE);
+  var SIDE_W = /[?&]slim=1/.test(location.search) ? 196 : 244;   // a narrower sidebar where the window has the phone beside it
   var KI = window.ZKI;
+
+  // The page tells the other frame what happened here (../js/phone.js). What came from there is not sent back.
+  var quiet = false;
+  function tell(m) { if (quiet) return; try { if (window.parent !== window) window.parent.postMessage(m, '*'); } catch (_) {} }
+  function hush(fn) { quiet = true; try { return fn(); } finally { quiet = false; } }
 
   function ic(n, cls) {
     var d = KI[n];
@@ -176,7 +186,7 @@
   }
   var TILES = '<span class="pu-tiles"><span class="pu-tile"><span class="pu-proj">' + ic('box') + '</span></span><span class="pu-tile"><span class="pu-proj">' + ic('box') + '</span></span><span class="pu-tile"><span class="pu-proj">' + ic('lock') + '</span></span></span>';
 
-  root.innerHTML = '<div class="app" style="--side-w:244px">' + sideHTML() +
+  root.innerHTML = '<div class="app" style="--side-w:' + SIDE_W + 'px">' + sideHTML() +
     '<main class="main" data-view="board"><header class="top"><nav class="crumb" aria-label="Breadcrumb"><span class="crumb-proj"><button class="crumb-ico zk-inert" tabindex="-1">' + ic('box', 'i sm') + '</button><b>Zirkular</b></span>' +
       '<button class="icon-btn ghost crumb-more zk-inert" aria-label="Project menu" tabindex="-1">' + ic('more') + '</button></nav>' +
       '<div class="right"><button class="btn show-m icon-only-m zk-inert" aria-label="New issue" tabindex="-1">' + ic('plus', 'i sm') + '<span class="lbl">New issue</span></button></div></header>' +
@@ -528,14 +538,18 @@
     say(a, SAY[sayAt++ % SAY.length]);   // in turn, so two members never say the same thing at once
     await sleep(900);
   }
+  // The next question of the pool, about the issue on el.
+  function ask(from, el) {
+    var q = ASKS[askAt++ % ASKS.length];
+    addReq({ id: 'q' + (++reqN), from: from, k: el._d.k, kind: 'choice', mins: 0, at: Date.now(),
+      title: q.title, html: '<p>' + esc(q.text) + '</p>', yes: 'went on with ZIR-' + el._d.k,
+      options: q.options.map(function (o, i) { return { id: 'o' + i, label: o[0], detail: o[1] }; }) }, true);
+  }
   async function actAsk(a, el) {
     if (!(await reach(a, el, .3, .78))) return;
     await click(a);
     if (!el._d.w && openReqs().length < 3) {
-      var q = ASKS[askAt++ % ASKS.length];
-      addReq({ id: 'q' + (++reqN), from: a.id, k: el._d.k, kind: 'choice', mins: 0, at: Date.now(),
-        title: q.title, html: '<p>' + esc(q.text) + '</p>', yes: 'went on with ZIR-' + el._d.k,
-        options: q.options.map(function (o, i) { return { id: 'o' + i, label: o[0], detail: o[1] }; }) }, true);
+      ask(a.id, el);
       say(a, 'Asked you in the Inbox.');
     }
     await sleep(900);
@@ -572,7 +586,10 @@
       if (items('todo').length < 2) o.push([2.4, function () { return actCreate(a); }]);
       if (!o.length && rev.length) o.push([1, function () { return actComment(a, pick(rev)); }]);
     } else {
-      var ok = rev.filter(function (e) { return !e._d.w; });
+      // The issue of a draft the phone approved by itself stays open: the visitor gets that request again in the Inbox.
+      var ok = rev.filter(function (e) {
+        return !e._d.w && !reqs.some(function (r) { return r.kind === 'draft' && r.k === e._d.k && r.ans && r.ans.auto; });
+      });
       if (ok.length && landing('done')) o.push([3.2, function () { return actMove(a, pick(ok), 'done'); }]);
       var own = todo.filter(function (e) { return e._d.a === a.id; });
       if (own.length && room('in_progress')) o.push([1.4, function () { return actMove(a, own[0], 'in_progress'); }]);
@@ -617,7 +634,12 @@
     r.at = r.at || Date.now() - r.mins * 60000;
     r.ans = null; r.read = false; r.fresh = !!fresh; r.words = ''; r.wordsOpen = false; r.diff = false; r.pick = null;
     if (r.kind === 'draft') r.val = r.draft;
-    if (fresh) reqs.unshift(r); else reqs.push(r);
+    r.seed = !fresh;   // there from the start, not asked since
+    if (fresh) {
+      reqs.unshift(r);
+      var d = issues[r.k];
+      tell({ zk: 'ask', def: JSON.parse(JSON.stringify(def)), issue: d && { k: d.k, t: d.t, s: d.s, a: d.a, e: d.e, l: d.l } });
+    } else reqs.push(r);
     log.push({ who: r.from, kind: 'asked', k: r.k, at: r.at });
     setWait(r.k); syncCount(); pulseSoon();
     if (view === 'inbox') renderInbox();
@@ -796,6 +818,8 @@
 
   function answer(r, a) {
     a.at = Date.now();
+    if (playing && !taken) a.auto = true;   // answered by the phone's script, not by the visitor
+    tell({ zk: 'answer', id: r.id, a: JSON.parse(JSON.stringify(a)), val: r.val });
     r.ans = a; r.read = false; nAnswers++;
     note('you', 'answered', r.k);
     setWait(r.k); syncCount();
@@ -810,11 +834,36 @@
       r.read = true; r.readNow = true; r.readAt = Date.now();
       note(r.from, 'commented', r.k);
       var actor = actors.filter(function (x) { return x.id === r.from; })[0];
-      if (actor && view === 'board') say(actor, 'Got your answer.');
+      if (actor && view === 'board') { if (held) pickUp(actor, r); else say(actor, 'Got your answer.'); }
       if (view === 'inbox' && selId === r.id) renderDetail(true);
     }, 3200);
   }
+  // While the phone plays, the board holds still (hold()). Then the agent comes for its answer: it goes to its issue and
+  // moves it on.
+  var held = false, coming = null;
+  function pickUp(a, r) {
+    var d = issues[r.k], el = d && d.el;
+    if (a.busy || !free(el) || !shows(el)) { say(a, 'Got your answer.'); return; }
+    a.busy = true; running++;
+    coming = (async function () {
+      if (await reach(a, el, .55, .5)) {
+        say(a, 'Got your answer.'); await sleep(1000);
+        if (d.s === 'in_progress' && !d.w && landing('in_review')) await actMove(a, el, 'in_review');
+      }
+    })().catch(function () {}).then(function () { a.busy = false; running--; coming = null; });
+  }
+  // What the phone's script answered is open again when the visitor comes to the Inbox: there is something to answer,
+  // with its first text and nothing picked.
+  function restock() {
+    reqs.slice().reverse().forEach(function (r) {
+      if (!(r.seed && r.ans && r.ans.auto && issues[r.k] && issues[r.k].s !== 'done')) return;
+      if (r.draft) r.val = r.draft;
+      r.pick = null;
+      undo(r);
+    });
+  }
   function undo(r) {
+    tell({ zk: 'undo', id: r.id, val: r.val, pick: r.pick });
     clearTimeout(r.timer); r.ans = null; r.read = false; nAnswers--;
     log = log.filter(function (e) { return !(e.kind === 'answered' && e.k === r.k); });
     if (receipt === r) { receipt = null; clearTimeout(receiptTimer); }
@@ -915,6 +964,7 @@
 
   // ---------------------------------------------------------------- pages
   function setView(v, id) {
+    if (v === 'inbox' && !PANE && !id) restock();
     view = v === 'inbox' || v === 'pulse' ? v : 'board';
     for (var k in mains) { mains[k].classList.toggle('zk-off', k !== view); mains[k].classList.toggle('zk-on', k === view); }
     [].forEach.call(root.querySelectorAll('[data-v]'), function (b) { b.classList.toggle('on', b.getAttribute('data-v') === view); });
@@ -938,6 +988,7 @@
   root.addEventListener('click', function (e) {
     var t = e.target, el;
     if (!t.closest) return;
+    if (PANE && t.closest('.tabbar, [data-a="issue"], [data-m]')) return;   // the phone shows the Inbox only
     if ((el = t.closest('[data-v]'))) { setView(el.getAttribute('data-v')); return; }
     if ((el = t.closest('.waiting-mark'))) {          // an issue's "Waiting" mark opens its request
       if (performance.now() - lastDrag < 350) return;
@@ -1005,6 +1056,75 @@
     if (r.options && /^[1-9]$/.test(e.key)) { var o = r.options[+e.key - 1]; if (o) { e.preventDefault(); pickOption(r, o.id); } }
   });
 
+  // ---------------------------------------------------------------- the phone plays by itself
+  // One decision from start to end: open it, read it, answer it. A soft dot shows each touch. The visitor's first touch,
+  // scroll or key stops it for good: the events the script makes itself are not trusted ones.
+  var playing = false, taken = false, dot = null;
+  if (PANE === 'inbox') {
+    dot = document.createElement('i'); dot.className = 'zk-touch'; root.appendChild(dot);
+    ['pointerdown', 'wheel', 'keydown'].forEach(function (type) {
+      window.addEventListener(type, function (e) {
+        if (!e.isTrusted || taken) return;
+        taken = true; dot.classList.remove('on'); tell({ zk: 'taken' });
+      }, { capture: true, passive: true });
+    });
+  }
+  async function beat(ms) { await sleep(ms); if (taken) throw 0; }
+  // Scrolls the request only, until el and some room under it are above the buttons. scrollIntoView would also move the
+  // page round the frame. True when it had to move.
+  function scrollInto(el, room) {
+    var box = ibDetail.getBoundingClientRect(), r = el.getBoundingClientRect(), foot = ibDetail.querySelector('.rq-d-actions');
+    var bottom = foot && !foot.contains(el) ? foot.getBoundingClientRect().top : box.bottom, over = r.bottom + room - bottom;
+    if (over <= 0) return false;
+    ibDetail.scrollBy({ top: Math.min(over, r.top - box.top - 12), behavior: 'smooth' });
+    return true;
+  }
+  function dotAt(x, y) { dot.style.left = x + 'px'; dot.style.top = y + 'px'; dot.classList.add('on'); }
+  async function tap(q) {
+    var el = root.querySelector(q); if (!el) throw 0;
+    if (ibDetail.contains(el) && scrollInto(el, 14)) await beat(650);
+    var r = el.getBoundingClientRect();
+    dotAt(r.left + r.width * .62, r.top + r.height * .56); await beat(260);
+    dot.classList.add('down'); await beat(150);
+    dot.classList.remove('on', 'down');
+    (el.isConnected ? el : root.querySelector(q)).click();   // the page may have been drawn again meanwhile
+  }
+  function push() { kick(ibDetail, 'zk-push'); }   // the next screen comes in
+  // One change to the agent's draft, typed, before it is approved. A draft the visitor changed stays as it is.
+  async function edit(r) {
+    var after = 'Thanks for asking', added = ', and sorry for the wait', i = r.val.indexOf(after);
+    if (i < 0 || r.val !== r.draft) return;
+    i += after.length;
+    var ta = ibDetail.querySelector('.rq-doc-text');
+    ibDetail.scrollBy({ top: ta.getBoundingClientRect().top - ibDetail.getBoundingClientRect().top - 110, behavior: 'smooth' });
+    await beat(1000);
+    var box = ta.getBoundingClientRect();
+    dotAt(box.left + 158, box.top + 62); await beat(260);
+    dot.classList.remove('on'); await beat(200);
+    for (var n = 1; n <= added.length; n++) {
+      ta = ibDetail.querySelector('.rq-doc-text'); if (!ta) throw 0;
+      ta.value = r.draft.slice(0, i) + added.slice(0, n) + r.draft.slice(i);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await beat(added[n - 1] === ' ' ? 90 : 48);
+    }
+  }
+  // Answers the request that is up, or opens the first one. False when there is none or the visitor took over.
+  async function play() {
+    if (!dot || playing || taken || !openReqs().length) return false;
+    playing = true;
+    try {
+      if (!hasSel || !byId(selId) || byId(selId).ans) { await beat(1100); await tap('.ib-item[data-r="' + firstOpen() + '"]'); push(); }
+      var r = byId(selId);
+      await beat(r.kind === 'draft' ? 1500 : 1900);
+      if (r.kind === 'draft') { await edit(r); await beat(800); await tap('[data-a=yes]'); }
+      else if (r.kind === 'approval') await tap('[data-a=yes]');
+      else if (r.kind === 'choice') await tap('[data-o="' + r.options[0].id + '"]');
+      else { await tap('[data-o="' + r.options[1].id + '"]'); await beat(900); await tap('[data-a=send]'); }
+      if (hasSel) push();
+      return true;
+    } catch (_) { return false; } finally { playing = false; dot.classList.remove('on', 'down'); }
+  }
+
   // ---------------------------------------------------------------- start
   renderBoard(true);
   // what happened before the visitor came, for Pulse
@@ -1012,7 +1132,7 @@
     .forEach(function (x) { log.push({ who: x[0], kind: x[1], k: x[2], at: T0 - x[3] * 60000 }); });
   REQS.forEach(function (def) { addReq(def, false); });
   selId = reqs[0].id;
-  setView('board');
+  setView(PANE ? 'inbox' : 'board');
 
   if (MQ.addEventListener) MQ.addEventListener('change', relayout); else if (MQ.addListener) MQ.addListener(relayout);
   function relayout() {
@@ -1028,7 +1148,7 @@
   async function life(a, delay) {
     await sleep(delay);
     while (!dead) {
-      if (!visible || document.hidden || REDUCED.matches || running >= 2) { await sleep(350); continue; }
+      if (held || !visible || document.hidden || REDUCED.matches || running >= 2) { await sleep(350); continue; }
       var act = choose(a);
       if (act) {
         running++; a.busy = true;
@@ -1057,6 +1177,45 @@
       return o;
     },
     open: setView,
+
+    // the phone: play one decision, or show the first one still (no motion)
+    play: play,
+    show: function () { var id = firstOpen(); if (id) setView('inbox', id); },
+    // the window: resolves when the board is still, or when the agent has come for its answer
+    hold: async function (on) {
+      if (on) { held = true; for (var i = 0; i < 40 && running; i++) await sleep(100); }
+      else { if (coming) await coming; held = false; }
+    },
+    // an agent asks about an issue it works on, also when that issue is out of view
+    askNow: function () {
+      if (openReqs().length > 2) return;
+      var el = items('in_progress').filter(function (e) { return !e._d.w && !e._drag && e._d.a && MEM[e._d.a].agent; })[0];
+      if (el) ask(el._d.a, el);
+    },
+    // what happened in the other frame
+    ask: function (def, issue) {
+      hush(function () {
+        if (byId(def.id)) return;
+        if (issue) { if (!issues[issue.k]) newIssue(issue); issues[issue.k].s = issue.s; }
+        addReq(def, true);
+      });
+    },
+    answer: function (id, a, val) {
+      var r = byId(id); if (!r || r.ans) return;
+      hush(function () {
+        var was = selId, had = hasSel;
+        if (val != null) r.val = val;
+        answer(r, a);
+        receipt = null;
+        if (view !== 'inbox') return;
+        if (was !== id && byId(was)) { selId = was; hasSel = had; }   // what is open here stays open
+        renderInbox(true);
+      });
+    },
+    undo: function (id, val, pick) {
+      var r = byId(id); if (!r || !r.ans) return;
+      hush(function () { if (val != null) r.val = val; r.pick = pick || null; undo(r); });
+    },
     setVisible: function (v) { visible = !!v; },
     destroy: function () { dead = true; }
   };
