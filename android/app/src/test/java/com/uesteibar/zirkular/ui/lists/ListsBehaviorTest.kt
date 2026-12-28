@@ -291,4 +291,34 @@ class ListsBehaviorTest {
         assertEquals(listOf("ZIR-2", "ZIR-1", "ZIR-3", "ZIR-4"), expanded.filterIsInstance<GroupedListItem.IssueRow>().map { it.issue.key })
         assertTrue(expanded.filterIsInstance<GroupedListItem.ShowCanceledFooter>().isEmpty())
     }
+
+    @Test
+    fun aGroupedListHasALaneForEachWithItsDividersAndAClosedOneKeepsItsRows() {
+        val issues = listOf(
+            issue("ZIR-1", status = IssueStatus.Todo, rank = "A").copy(epicId = "e1"),
+            issue("ZIR-2", status = IssueStatus.InReview, rank = "B").copy(epicId = "e1"),
+            issue("ZIR-3", status = IssueStatus.Todo, rank = "C").copy(epicId = "e2"),
+            issue("ZIR-4", status = IssueStatus.Canceled, rank = "D").copy(epicId = "e2"),
+        )
+        val lanes = listOf("e1", "e2").map { id -> Lane(id, id, match = { it.epicId == id }) }
+        fun keys(closed: String?) = buildGroupedListItems(
+            issues, doneOpen = false, canceledOpen = false, nowMs = 0L, lanes = lanes, grouping = Grouping.Epic, isLaneClosed = { it == closed },
+        ).map { it.itemKey }
+
+        val e1 = listOf("lane:e1", "hdr:e1:in_review", "issue:e1:ZIR-2", "div:e1:todo", "hdr:e1:todo", "issue:e1:ZIR-1")
+        val e2 = listOf("div:lane:e2", "lane:e2", "hdr:e2:todo", "issue:e2:ZIR-3")
+        assertEquals(e1 + e2 + "footer:canceled", keys(closed = null))
+        assertEquals(listOf("lane:e1") + e2 + "footer:canceled", keys(closed = "e1"))
+        assertEquals(emptyList<GroupedListItem>(), buildGroupedListItems(emptyList(), doneOpen = true, canceledOpen = true, nowMs = 0L, lanes = lanes))
+    }
+
+    @Test
+    fun canceledIssuesAFilterAsksForCannotBePutAway() {
+        val canceled = listOf(issue("ZIR-4", status = IssueStatus.Canceled, rank = "A"))
+        fun header(canceledCloses: Boolean) =
+            buildGroupedListItems(canceled, doneOpen = false, canceledOpen = true, nowMs = 0L, canceledCloses = canceledCloses)
+                .filterIsInstance<GroupedListItem.StatusHeader>().single()
+        assertTrue(header(canceledCloses = true).collapsible)
+        assertFalse(header(canceledCloses = false).collapsible)
+    }
 }
