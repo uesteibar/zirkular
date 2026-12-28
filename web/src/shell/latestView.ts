@@ -65,6 +65,9 @@ const NAMED: Gone[] = [
   { route: ROUTE.decision, list: 'decisions', has: hasRequest },
   { route: ROUTE.project, list: 'projects', has: hasProject },
   { route: ROUTE.archived, list: 'projects', has: hasProject },
+  { route: ROUTE.epics, list: 'projects', has: hasProject },
+  // A gone view of a project that is there: the project's page says so itself.
+  { route: ROUTE.view, list: 'projects', has: hasProject },
   { route: ROUTE.recurring, list: 'projects', has: hasProject },
   { route: ROUTE.epic, list: 'projects', has: (view, p) => hasProject(view, p) && !!view.epics[p.epicId!] },
   { route: ROUTE.recurrence, list: 'projects', has: (view, p) => hasProject(view, p) && view.recurrences[p.recurrenceId!]?.project_id === p.id },

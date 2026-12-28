@@ -12,6 +12,7 @@ describe('the link into the app', () => {
     ['/home/decisions/issue:ZIR-1', 'home/request/issue%3AZIR-1'],
     ['/home/project/p_1', 'home/project/p_1'],
     ['/home/project/p_1/epic/e_2', 'home/project/p_1'],
+    ['/home/project/p_1/view/v_2', 'home/project/p_1'],
   ])('opens %s at the same page', (pathname, page) => {
     expect(appLink(pathname, HERE)).toBe(intent(page))
   })
@@ -69,6 +70,7 @@ describe('where the pill is offered', () => {
     ['/decisions/r_1', '/home/decisions/r_1'],
     ['/home/inbox/r_1', '/home/decisions/r_1'],
     ['/inbox/r_1', '/home/decisions/r_1'],
+    ['/home/project/p_1/epic/e_1', '/home/project/p_1'],
   ])('stays when %s is redirected to %s', (from, to) => {
     expect(after(from, [to, true])).toBe(true)
   })

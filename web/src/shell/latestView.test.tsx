@@ -22,6 +22,7 @@ type Fixture = {
   replica: {
     projects: string[]
     epics: Record<string, string>
+    views: Record<string, string>
     issues: Record<string, string>
     recurrences: Record<string, string>
     requests: Partial<AgentRequest>[]
@@ -41,6 +42,7 @@ const view = {
   ...EMPTY_REPLICA,
   projects: byId(replica.projects, (id) => ({ id })),
   epics: inProject(replica.epics),
+  views: inProject(replica.views),
   issues: inProject(replica.issues),
   recurrences: inProject(replica.recurrences),
   requests: byId(
@@ -96,6 +98,10 @@ describe('the latest view of a workspace', () => {
 
   it('is a page of the workspace: nothing else replaces it', () => {
     keepView('w1', '/team/decisions/r1')
+    keepView('w2', '/home/project/p1/view/v1')
+    expect(latestView('w2')).toBe('project/p1/view/v1')
+    keepView('w2', '/home/project/p1/epics')
+    expect(latestView('w2')).toBe('project/p1/epics')
     for (const other of ['/team', '/team/nope', '/team/issue/ZIR-1/more', '/connect']) keepView('w1', other)
     expect(latestView('w1')).toBe('decisions/r1')
   })
