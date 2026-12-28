@@ -7,8 +7,8 @@ import { SERVER_UNREACHABLE, type Workspace } from '../api'
 import { useReplica } from '../replica/store'
 import { installLayers } from '../ui/layers'
 import { closeMenu, filterItems, useMenu } from '../ui/menu'
+import { PopoverButton } from '../ui/popover'
 import { useUi } from '../ui/state'
-import { DisplayButton } from '../views/ViewControls'
 import { startAppWindow } from './appWindow'
 import { Frame } from './Frame'
 import { setNavigator } from './navigator'
@@ -237,7 +237,11 @@ describe('the title of a page', () => {
             <button onClick={pick}>More</button>
           </>
         }
-        right={<DisplayButton scope="my" page="my" onEpic={false} noSubIssues />}
+        right={
+          <PopoverButton icon="sliders-horizontal" label="Display" title="Display">
+            {() => <p>How the page looks</p>}
+          </PopoverButton>
+        }
       />
       <p>The page</p>
     </main>
