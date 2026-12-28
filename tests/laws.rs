@@ -801,7 +801,7 @@ fn view_filter(world: &Snapshot, project_id: &str, (field, is, values): &FilterS
             Field::Status => Status::ALL[n % Status::ALL.len()].as_str().into(),
             Field::Assignee if n == UNKNOWN => NOBODY.into(),
             Field::Assignee => nth(&world.members, n)
-                .filter(|_| n % 2 == 0)
+                .filter(|_| n.is_multiple_of(2))
                 .map_or_else(|| pick(&["me", "none"]), |m| m.id.clone()),
             Field::Epic => (world.epics.iter())
                 .filter(|e| e.project_id == project_id)

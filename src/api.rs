@@ -650,6 +650,40 @@ fn due_bound(field: &str, value: Option<&str>) -> Result<Option<String>> {
     }
 }
 
+fn assignee_filter(
+    store: &dyn crate::store::Store,
+    me: &Reader,
+    asked: Option<&str>,
+) -> Result<Option<AssigneeFilter>> {
+    Ok(match asked {
+        None => None,
+        Some(FILTER_ME) => Some(AssigneeFilter::Member(me.id.clone())),
+        Some(FILTER_NONE) => Some(AssigneeFilter::Unassigned),
+        Some(id) => Some(AssigneeFilter::Member(
+            (store.members_in(me.viewer())?.into_iter())
+                .find(|m| m.id == id)
+                .ok_or_else(|| Error::NotFound(crate::refusal::no_member(id)))?
+                .id,
+        )),
+    })
+}
+
+/// The label of the caller's workspace with this name, spelled as it is kept.
+fn known_label(store: &dyn crate::store::Store, me: &Reader, asked: &str) -> Result<String> {
+    let here = &me.here()?.id;
+    (store.labels()?.into_iter())
+        .filter(|known| known.workspace_id == *here)
+        .map(|known| known.name)
+        .find(|known| known.eq_ignore_ascii_case(asked.trim()))
+        .ok_or_else(|| {
+            Error::NotFound(format!(
+                "label {} not found; {}",
+                crate::refusal::shown(asked),
+                crate::refusal::FIND_LABELS
+            ))
+        })
+}
+
 async fn issues(
     Auth(me): Auth,
     State(state): State<AppState>,
@@ -689,36 +723,12 @@ async fn issues(
             })?),
             None => None,
         };
-        let assignee = match q.assignee.as_deref() {
-            None => None,
-            Some(FILTER_ME) => Some(AssigneeFilter::Member(me.id.clone())),
-            Some(FILTER_NONE) => Some(AssigneeFilter::Unassigned),
-            Some(id) => Some(AssigneeFilter::Member(
-                (store.members_in(me.viewer())?.into_iter())
-                    .find(|m| m.id == id)
-                    .ok_or_else(|| Error::NotFound(crate::refusal::no_member(id)))?
-                    .id,
-            )),
-        };
-        let label = match &q.label {
-            Some(l) => {
-                let here = &me.here()?.id;
-                Some(
-                    (store.labels()?.into_iter())
-                        .filter(|known| known.workspace_id == *here)
-                        .map(|known| known.name)
-                        .find(|known| known.eq_ignore_ascii_case(l.trim()))
-                        .ok_or_else(|| {
-                            Error::NotFound(format!(
-                                "label {} not found; {}",
-                                crate::refusal::shown(l),
-                                crate::refusal::FIND_LABELS
-                            ))
-                        })?,
-                )
-            }
-            None => None,
-        };
+        let assignee = assignee_filter(&*store, &me, q.assignee.as_deref())?;
+        let label = q
+            .label
+            .as_deref()
+            .map(|l| known_label(&*store, &me, l))
+            .transpose()?;
         let found = store.issues(&IssueFilter {
             project_id,
             epic_id,

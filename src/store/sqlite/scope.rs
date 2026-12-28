@@ -215,6 +215,28 @@ fn updated_table(kind: &str) -> Option<&'static str> {
     }
 }
 
+/// The scope of an old event, from its `(id, project_id)` and from the projects,
+/// epics and views the log made before it.
+fn scope_from_log(
+    kind: &str,
+    issue_key: Option<&str>,
+    (id, project_id): (Option<String>, Option<String>),
+    project_by_key: &HashMap<String, String>,
+    project_of: &HashMap<String, String>,
+) -> Option<String> {
+    if kind.starts_with(PROJECT_KINDS) {
+        id
+    } else if let Some((prefix, _)) = issue_key.and_then(|k| k.rsplit_once('-')) {
+        project_by_key.get(prefix).cloned()
+    } else if project_id.is_some() {
+        project_id
+    } else if kind == events::EPIC_UPDATED || kind == events::VIEW_UPDATED {
+        id.and_then(|id| project_of.get(&id).cloned())
+    } else {
+        None
+    }
+}
+
 /// Give every event written before scopes covered shared projects the scope
 /// `scope_of` would have given it, in one pass over the log. Projects and
 /// epics and views are found by what the log made of them, deleted ones included.
@@ -249,18 +271,13 @@ pub fn backfill_scopes(conn: &Connection) -> Result<()> {
             if scoped {
                 continue;
             }
-            let scope = if kind.starts_with(PROJECT_KINDS) {
-                id
-            } else if let Some((prefix, _)) = issue_key.as_deref().and_then(|k| k.rsplit_once('-'))
-            {
-                project_by_key.get(prefix).cloned()
-            } else if project_id.is_some() {
-                project_id
-            } else if kind == events::EPIC_UPDATED || kind == events::VIEW_UPDATED {
-                id.and_then(|id| project_of.get(&id).cloned())
-            } else {
-                None
-            };
+            let scope = scope_from_log(
+                &kind,
+                issue_key.as_deref(),
+                (id, project_id),
+                &project_by_key,
+                &project_of,
+            );
             if let Some(scope) = scope {
                 scopes.push((seq, scope));
             }
