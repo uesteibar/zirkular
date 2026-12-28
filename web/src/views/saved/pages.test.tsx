@@ -251,7 +251,7 @@ describe('the form', () => {
 describe('the sidebar', () => {
   it.each(['/home/project/p1', '/home/project/p1/view/v1', '/home/project/p1/epics'])('marks the project at %s', async (address) => {
     await show(address)
-    expect(all('.nav-item.on').map((a) => a.textContent)).toEqual(['Ops'])
+    expect(all('.nav-item.on').map((a) => a.textContent!.trim())).toEqual(['Ops'])
   })
 })
 
