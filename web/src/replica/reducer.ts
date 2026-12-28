@@ -19,6 +19,7 @@ import {
   type ServerRequest,
   type Snapshot,
   type Status,
+  type View,
 } from './types'
 
 export const KIND = {
@@ -36,6 +37,10 @@ export const KIND = {
   epicUpdated: 'epic.updated',
   epicDeleted: 'epic.deleted',
   epicRestored: 'epic.restored',
+  viewCreated: 'view.created',
+  viewUpdated: 'view.updated',
+  viewDeleted: 'view.deleted',
+  viewRestored: 'view.restored',
   labelCreated: 'label.created',
   issueCreated: 'issue.created',
   issueUpdated: 'issue.updated',
@@ -96,6 +101,8 @@ const toFile = (f: IssueFile): IssueFile => ({
   at: f.at,
 })
 
+const byId = <T extends { id: string }>(rows: T[] = []): Record<string, T> => Object.fromEntries(rows.map((x) => [x.id, x]))
+
 export function fromSnapshot(s: Snapshot): Replica {
   return {
     ...EMPTY_REPLICA,
@@ -103,6 +110,7 @@ export function fromSnapshot(s: Snapshot): Replica {
     members: Object.fromEntries(s.members.map((m) => [m.id, m])),
     projects: Object.fromEntries(s.projects.map((p) => [p.id, p])),
     epics: Object.fromEntries(s.epics.map((e) => [e.id, e])),
+    views: byId(s.views),
     labels: s.labels,
     issues: Object.fromEntries(s.issues.map((i) => [i.key, i])),
     requests: Object.fromEntries((s.requests ?? []).map((r) => [r.id, toRequest(r)])),
@@ -152,6 +160,18 @@ function recurrenceUpdated(s: Replica, e: LogEvent): Replica {
   const template: RecurrenceTemplate = { ...r.template, ...changed(TEMPLATE_FIELDS) }
   const next: Recurrence = { ...r, ...changed(RECURRENCE_FIELDS), template, updated_at: e.at }
   return { ...s, recurrences: { ...s.recurrences, [r.id]: next } }
+}
+
+const VIEW_FIELDS = ['name', 'filters', 'rank'] as const
+
+/** The server says a display whole; a local change says only its own keys, and the rest stays as it is by then. */
+function viewUpdated(s: Replica, e: LogEvent): Replica {
+  const p = e.payload as Record<string, Delta> & { id: string }
+  const v = s.views[p.id]
+  if (!v) return s
+  const changed = Object.fromEntries(VIEW_FIELDS.filter((f) => p[f] !== undefined).map((f) => [f, p[f]!.to]))
+  const display = p.display ? { ...v.display, ...(p.display.to as Partial<View['display']>) } : v.display
+  return { ...s, views: { ...s.views, [v.id]: { ...v, ...changed, display } } }
 }
 
 /** A new recurrence; the issue it was made from, if any, becomes its first copy. */
@@ -238,6 +258,8 @@ function reduce(s: Replica, e: LogEvent): Replica {
         ...s,
         projects: { ...s.projects, [p.id]: p.project as Project },
         epics: { ...s.epics, ...Object.fromEntries((p.epics as Epic[]).map((x) => [x.id, x])) },
+        // Absent on a delete logged before views.
+        views: { ...s.views, ...byId(p.views as View[] | undefined) },
       }
       return (p.issues as IssueSlice[]).reduce(issueRestored, restored)
     }
@@ -274,6 +296,15 @@ function reduce(s: Replica, e: LogEvent): Replica {
     case KIND.epicRestored: {
       const epic: Epic = { id: p.id, project_id: p.project_id, name: p.name, description: p.description ?? '', created_at: p.created_at, archived: p.archived ?? false }
       return { ...s, epics: { ...s.epics, [epic.id]: epic } }
+    }
+    case KIND.viewCreated:
+    case KIND.viewRestored:
+      return { ...s, views: { ...s.views, [p.id]: p as View } }
+    case KIND.viewUpdated:
+      return viewUpdated(s, e)
+    case KIND.viewDeleted: {
+      const { [p.id]: _gone, ...views } = s.views
+      return { ...s, views }
     }
     case KIND.recurrenceCreated:
       return recurrenceCreated(s, e)
@@ -369,7 +400,7 @@ function counted(projects: Replica['projects'], issue: Issue): Replica['projects
   return project ? { ...projects, [project.id]: { ...project, next_number: Math.max(project.next_number, issue.number + 1) } } : projects
 }
 
-/** The project goes with its epics, issues, their requests and their history. */
+/** The project goes with its epics, views, issues, their requests and their history. */
 function projectDeleted(s: Replica, id: string): Replica {
   if (!s.projects[id]) return s
   const keep = <T,>(rec: Record<string, T>, drop: (v: T) => boolean) =>
@@ -380,6 +411,7 @@ function projectDeleted(s: Replica, id: string): Replica {
     ...s,
     projects,
     epics: keep(s.epics, (e) => e.project_id === id),
+    views: keep(s.views, (v) => v.project_id === id),
     issues: keep(s.issues, (i) => i.project_id === id),
     requests: keep(s.requests, (r) => gone.has(r.issue_key)),
     files: keep(s.files, (f) => gone.has(f.issue_key)),

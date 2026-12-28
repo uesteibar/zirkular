@@ -3,7 +3,7 @@ import { currentWorkspace, workspaceLeft } from './shell/workspace'
 import { hushToasts } from './ui/toast'
 import type { InboxMark, InboxRow } from './views/inbox/rows'
 import type { PulseAnswer } from './views/pulse/pulse'
-import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, IssueLink, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status } from './replica/types'
+import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, IssueLink, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status, View, ViewDisplay } from './replica/types'
 import { fileUrl } from './replica/files'
 
 export type { Member }
@@ -93,6 +93,9 @@ export type Written = { events: LogEvent[] }
 /** A write on an issue, a project or an epic answers that too, as it is now. */
 type IssueWritten = Written & { issue?: Issue }
 type ProjectWritten = Written & { project?: Project }
+export type ViewBody = Pick<View, 'name' | 'filters' | 'display'>
+/** `before` and `after` name another view of the project: this one lands right beside it. */
+export type ViewPatch = Partial<Pick<View, 'name' | 'filters'>> & { display?: Partial<ViewDisplay>; before?: string; after?: string }
 type EpicWritten = Written & { epic?: Epic }
 
 /** How far an upload is, from 0 to 1, as the browser reports the bytes it sent. */
@@ -341,6 +344,13 @@ export const api = {
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteEpic: (id: string) => request<void>(`/api/epics/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   restoreEpic: (id: string) => post<Written>(`/api/epics/${encodeURIComponent(id)}/restore`),
+  createView: (projectId: string, body: ViewBody, key = newId()) =>
+    post<Written & { view: View }>(`/api/projects/${encodeURIComponent(projectId)}/views`, body, keyed(key)),
+  /** `filters` replaces the whole list; `display` changes only the keys it carries. */
+  updateView: (id: string, body: ViewPatch) => patch<Written & { view?: View }>(`/api/views/${encodeURIComponent(id)}`, body),
+  /** 204: nothing comes back. Everyone learns of it from the log. */
+  deleteView: (id: string) => request<void>(`/api/views/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  restoreView: (id: string) => post<Written>(`/api/views/${encodeURIComponent(id)}/restore`),
   /** Reads a rule without storing it; a rule it cannot read answers 400 with what works. */
   previewRecurrence: (body: { text: string; tz?: string; starts_at?: number }, signal?: AbortSignal) =>
     request<RecurrencePreview>('/api/recurrences/preview', { method: 'POST', json: body, signal }),
