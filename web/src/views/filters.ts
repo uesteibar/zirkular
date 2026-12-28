@@ -1,58 +1,95 @@
-import { create } from 'zustand'
-import { useReplica } from '../replica/store'
-import { useUi } from '../ui/state'
-import type { Issue, IssueLink } from '../replica/types'
+import type { FilterField, Issue, IssueLink, ViewDisplay, ViewFilter } from '../replica/types'
 import { LINK } from '../replica/relations'
+import { dueOf, isOverdue, isoDay } from '../ui/dueDate'
+import { addDays } from './daily/days'
 
-/** The value that selects issues with no assignee, or with no epic. */
+/** What an issue holds that has no value of the field: no assignee, no epic, no label, no due date, no complexity. */
 export const NONE = 'none'
+/** The assignee that stands for whoever reads the page. */
+export const ME = 'me'
+export const DUE = { overdue: 'overdue', today: 'today', week: 'next_7_days' } as const
+/** Today and the six days after it. */
+const DAYS_AFTER_TODAY = 6
 
-export const FILTER_KINDS = ['epic', 'assignee', 'label'] as const
-export type FilterKind = (typeof FILTER_KINDS)[number]
-export type IssueFilters = Record<FilterKind, string[]>
+/** In the order the menu lists them. */
+export const FILTER_FIELDS: readonly FilterField[] = ['status', 'assignee', 'epic', 'label', 'due', 'complexity']
+export type FilterOp = ViewFilter['op']
 
-export const NO_FILTERS: IssueFilters = { epic: [], assignee: [], label: [] }
+/** Who reads the page, and when: "Me", "Today" and "Overdue" depend on it. */
+export type Reader = { me: string; now: number }
 
-export const hasFilters = (f: IssueFilters) => FILTER_KINDS.some((k) => f[k].length > 0)
+/** Label names are one whatever the case of their ASCII letters. The mark keeps a label called "none" apart from no label. */
+const labelValue = (name: string) => `#${name.replace(/[A-Z]/g, (c) => c.toLowerCase())}`
 
-/** An issue passes when, for every kind with a selection, it has any of the selected values. */
-export function matches(issue: Issue, f: IssueFilters): boolean {
-  if (f.epic.length && !f.epic.includes(issue.epic_id ?? NONE)) return false
-  if (f.assignee.length && !f.assignee.includes(issue.assignee_id ?? NONE)) return false
-  if (f.label.length && !issue.labels.some((l) => f.label.includes(l))) return false
-  return true
+function dueValues(issue: Issue, now: number): string[] {
+  const day = dueOf(issue)?.day
+  if (!day) return [NONE]
+  const at = new Date(now)
+  const today = isoDay(at)
+  const held: [string, boolean][] = [
+    [DUE.overdue, isOverdue(issue, at)],
+    [DUE.today, day === today],
+    [DUE.week, day >= today && day <= addDays(today, DAYS_AFTER_TODAY)],
+  ]
+  return held.filter(([, holds]) => holds).map(([value]) => value)
 }
 
-export const applyFilters = (issues: Issue[], f: IssueFilters) => (hasFilters(f) ? issues.filter((i) => matches(i, f)) : issues)
-
-/** The issues that are no one's sub-issue. Filters never bring a sub-issue back. */
-export function withoutSubIssues(issues: Issue[], links: IssueLink[]): Issue[] {
-  const subs = new Set(links.filter((l) => l.kind === LINK.parent).map((l) => l.from))
-  return subs.size ? issues.filter((i) => !subs.has(i.key)) : issues
+/** The values of a field that hold for an issue. */
+const VALUES: Record<FilterField, (issue: Issue, reader: Reader) => string[]> = {
+  status: (i) => [i.status],
+  assignee: (i, { me }) => (i.assignee_id === null ? [NONE] : i.assignee_id === me ? [i.assignee_id, ME] : [i.assignee_id]),
+  epic: (i) => [i.epic_id ?? NONE],
+  label: (i) => (i.labels.length ? i.labels.map(labelValue) : [NONE]),
+  due: (i, { now }) => dueValues(i, now),
+  complexity: (i) => [i.complexity ?? NONE],
 }
 
-/** Applies the Display setting "Show sub-issues" to the issues of a project, epic or all-projects page. */
-export function usePageSubIssues(): (issues: Issue[]) => Issue[] {
-  const show = useUi((s) => s.showSubIssues)
-  const links = useReplica((s) => s.view.links)
-  return (issues) => (show ? issues : withoutSubIssues(issues, links))
+function passes(issue: Issue, { field, op, values }: ViewFilter, reader: Reader): boolean {
+  const held = VALUES[field](issue, reader)
+  const any = values.some((v) => held.includes(field === 'label' && v !== NONE ? labelValue(v) : v))
+  return any === (op === 'is')
 }
 
-export const toggled = (f: IssueFilters, kind: FilterKind, value: string): IssueFilters => ({
-  ...f,
-  [kind]: f[kind].includes(value) ? f[kind].filter((v) => v !== value) : [...f[kind], value],
-})
+/** Whether a filter asks for this status by name: its issues show whatever the Display switches say. */
+export const asksFor = (filters: ViewFilter[], status: Issue['status']) =>
+  filters.some((f) => f.field === 'status' && f.op === 'is' && f.values.includes(status))
 
-type FilterStore = {
-  /** The selection of each project page; it lives for the visit, and an epic page shares its project's. */
-  byProject: Record<string, IssueFilters>
-  toggle: (projectId: string, kind: FilterKind, value: string) => void
-  clear: (projectId: string) => void
+type Narrowing = { filters: ViewFilter[] } & Pick<ViewDisplay, 'sub_issues'>
+
+/**
+ * Whether the filters and the "Show sub-issues" switch let an issue through: the one answer for a page's issues and
+ * for the copies its recurring issues will make. Canceled issues pass, so that a page can say how many it hides.
+ */
+export function letsThrough({ filters, sub_issues }: Narrowing, links: IssueLink[], reader: Reader): (issue: Issue) => boolean {
+  const subs = new Set(sub_issues ? [] : links.filter((l) => l.kind === LINK.parent).map((l) => l.from))
+  return (issue) => !subs.has(issue.key) && filters.every((f) => passes(issue, f, reader))
 }
 
-export const useFilters = create<FilterStore>((set) => ({
-  byProject: {},
-  toggle: (projectId, kind, value) =>
-    set((s) => ({ byProject: { ...s.byProject, [projectId]: toggled(s.byProject[projectId] ?? NO_FILTERS, kind, value) } })),
-  clear: (projectId) => set((s) => ({ byProject: { ...s.byProject, [projectId]: NO_FILTERS } })),
-}))
+/** Whether a view holds an issue: it lets it through, and does not hide it as canceled. */
+export function inView(view: Narrowing & Pick<ViewDisplay, 'canceled'>, links: IssueLink[], reader: Reader): (issue: Issue) => boolean {
+  const through = letsThrough(view, links, reader)
+  const canceled = view.canceled || asksFor(view.filters, 'canceled')
+  return (issue) => (canceled || issue.status !== 'canceled') && through(issue)
+}
+
+export const filterOf = (filters: ViewFilter[], field: FilterField) => filters.find((f) => f.field === field)
+export const withoutField = (filters: ViewFilter[], field: FilterField) => filters.filter((f) => f.field !== field)
+export const withOp = (filters: ViewFilter[], field: FilterField, op: FilterOp) => filters.map((f) => (f.field === field ? { ...f, op } : f))
+
+/** Ticks a value, or unticks it: a filter goes with its last value. */
+export function toggleValue(filters: ViewFilter[], field: FilterField, value: string): ViewFilter[] {
+  const at = filterOf(filters, field)
+  if (!at) return [...filters, { field, op: 'is', values: [value] }]
+  const values = at.values.includes(value) ? at.values.filter((v) => v !== value) : [...at.values, value]
+  return values.length ? filters.map((f) => (f === at ? { ...f, values } : f)) : withoutField(filters, field)
+}
+
+const sameValues = (a: string[], b: string[]) => a.length === b.length && a.every((v) => b.includes(v))
+
+/** Two lists that let the same issues through, in whatever order they were put together. */
+export const sameFilters = (a: ViewFilter[], b: ViewFilter[]) =>
+  a.length === b.length &&
+  a.every((f) => {
+    const other = filterOf(b, f.field)
+    return !!other && other.op === f.op && sameValues(f.values, other.values)
+  })
