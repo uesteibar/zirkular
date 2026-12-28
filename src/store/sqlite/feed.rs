@@ -222,6 +222,7 @@ pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
         members: members(conn)?,
         projects: read::projects(conn)?,
         epics: read::epics(conn, None)?,
+        views: read::views(conn, None)?,
         labels: workspace_labels.iter().map(|l| l.name.clone()).collect(),
         workspace_labels,
         issues: read::issues(conn, &IssueFilter::default())?,

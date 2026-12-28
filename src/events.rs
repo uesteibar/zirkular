@@ -9,6 +9,7 @@ use crate::model::{
     ReleaseReason, Request, Status, WorkspaceId, WorkspaceRole,
 };
 use crate::recur::RuleKind;
+use crate::views::{Display, Filter, View, ViewId};
 
 /// The prefix of the kinds of events about an account, whose payload `id` is
 /// the member.
@@ -33,6 +34,11 @@ pub const EPIC_CREATED: &str = "epic.created";
 pub const EPIC_UPDATED: &str = "epic.updated";
 pub const EPIC_DELETED: &str = "epic.deleted";
 pub const EPIC_RESTORED: &str = "epic.restored";
+/// The payload of `view.created`, `view.deleted` and `view.restored` is the view.
+pub const VIEW_CREATED: &str = "view.created";
+pub const VIEW_UPDATED: &str = "view.updated";
+pub const VIEW_DELETED: &str = "view.deleted";
+pub const VIEW_RESTORED: &str = "view.restored";
 pub const LABEL_CREATED: &str = "label.created";
 pub const ISSUE_CREATED: &str = "issue.created";
 pub const ISSUE_UPDATED: &str = "issue.updated";
@@ -269,6 +275,9 @@ pub struct ProjectDeleted {
 pub struct ProjectContents {
     pub project: Project,
     pub epics: Vec<Epic>,
+    /// Absent in events written before views existed.
+    #[serde(default)]
+    pub views: Vec<View>,
     pub issues: Vec<IssueSlice>,
 }
 
@@ -304,6 +313,20 @@ pub struct IssueSlice {
     /// Absent in events written before files existed.
     #[serde(default)]
     pub files: Vec<Kept<IssueFile>>,
+}
+
+/// What a change to a view changed, each with what it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewUpdated {
+    pub id: ViewId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filters: Option<Delta<Vec<Filter>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<Delta<Display>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<Change>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

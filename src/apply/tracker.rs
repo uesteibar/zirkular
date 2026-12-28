@@ -379,6 +379,7 @@ pub(super) fn delete_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
     }
     let contents = ProjectContents {
         epics: tx.project_epics(&project.id)?,
+        views: tx.project_views(&project.id)?,
         project: project.clone(),
         issues,
     };

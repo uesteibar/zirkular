@@ -8,6 +8,7 @@ mod pulse;
 mod push;
 mod recurrences;
 mod update;
+mod views;
 mod workspaces;
 
 pub use agents::{invite_url, refuse_misplaced_hold, HOLD_PARAM, OPEN_SIGNUP_ENV, PUBLIC_URL_ENV};
@@ -39,6 +40,7 @@ use crate::reader::Reader;
 use crate::relations;
 use crate::server::{blocking, json_body, query, AppState, Auth, Body, Params};
 use crate::store::{AssigneeFilter, IssueFilter, ParentFilter, Viewer};
+use crate::views::View;
 
 const DEFAULT_FEED_LIMIT: usize = 100;
 const MAX_FEED_LIMIT: usize = 500;
@@ -85,6 +87,7 @@ pub fn routes() -> Router<AppState> {
         .merge(push::routes())
         .merge(recurrences::routes())
         .merge(update::routes())
+        .merge(views::routes())
         .merge(workspaces::routes())
 }
 
@@ -630,6 +633,10 @@ struct IssueQuery {
     due_to: Option<String>,
     /// A recurrence id: only its copies.
     recurrence: Option<String>,
+    /// A view id: only the issues that view holds for the caller.
+    view: Option<String>,
+    /// The caller's IANA zone, for a view that filters by due day.
+    tz: Option<String>,
 }
 
 /// A due date bound of the list: a real day, or a 400 that shows how to write one.
@@ -657,9 +664,13 @@ async fn issues(
     let store = state.store.clone();
     let issues = blocking(move || {
         let hidden = store.hidden_in(me.viewer())?;
+        let view = match &q.view {
+            Some(id) => Some(views::visible(&*store, &me, id)?),
+            None => None,
+        };
         let project_id = match &q.project {
             Some(p) => Some(visible_project(&*store, &me, p)?.id),
-            None => None,
+            None => view.as_ref().map(|v| v.project_id.clone()),
         };
         let epic_id = match &q.epic {
             Some(e) => Some(
@@ -727,10 +738,13 @@ async fn issues(
             due_to,
             recurrence: q.recurrence.clone(),
         })?;
-        Ok(found
-            .into_iter()
+        let mut found: Vec<Issue> = (found.into_iter())
             .filter(|i| !hidden.issue(&i.id()))
-            .collect::<Vec<_>>())
+            .collect();
+        if let Some(view) = view {
+            views::keep_held(&*store, &view, &me.id, q.tz.as_deref(), &mut found)?;
+        }
+        Ok(found)
     })
     .await?;
     Ok(Json(json!(state.places().await?.all(&issues))))
@@ -1426,6 +1440,7 @@ struct SnapshotView<'a> {
     members: &'a [Member],
     projects: Vec<Placed<'a, &'a Project>>,
     epics: &'a [Epic],
+    views: &'a [View],
     labels: &'a [String],
     workspace_labels: &'a [Label],
     issues: Vec<Placed<'a, &'a Issue>>,
@@ -1447,6 +1462,7 @@ async fn snapshot(Auth(me): Auth, State(state): State<AppState>) -> Result<Respo
         members: &snapshot.members,
         projects: places.all(&snapshot.projects),
         epics: &snapshot.epics,
+        views: &snapshot.views,
         labels: &snapshot.labels,
         workspace_labels: &snapshot.workspace_labels,
         issues: places.all(&snapshot.issues),

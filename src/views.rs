@@ -178,14 +178,20 @@ impl Default for Display {
 }
 
 /// The keys of a display a write carries; the others stay as they are.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DisplayPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<Layout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<Group>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub daily_group: Option<DailyGroup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_issues: Option<bool>,
 }
 
@@ -380,6 +386,15 @@ pub fn needs_zone(filters: &[Filter]) -> bool {
     (filters.iter())
         .filter(|f| f.field == Field::Due)
         .any(|f| f.values.iter().any(|v| v != Due::None.as_str()))
+}
+
+/// The words for a view that is not there, or not for this caller.
+pub(crate) fn no_view(id: &str) -> String {
+    format!(
+        "view {} not found; {}",
+        crate::refusal::shown(id),
+        crate::refusal::FIND_VIEWS
+    )
 }
 
 const NO_ZONE: &str = "this view filters by due day, so send `tz`, your IANA time zone: \

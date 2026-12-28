@@ -14,6 +14,7 @@ use crate::model::{
     ProjectId, PushIssue, PushSubscription, Recurrence, Request, RequestState, Status, Workspace,
     WorkspaceId,
 };
+use crate::views::View;
 
 use crate::placed::Places;
 use crate::pulse::{Board, Since};
@@ -75,6 +76,9 @@ pub trait Tx {
     /// The recurrences of a project that are not deleted.
     fn recurrences_of(&mut self, project_id: &str) -> Result<Vec<Recurrence>>;
     /// The epics of a project, oldest first.
+    fn view(&mut self, id: &str) -> Result<Option<View>>;
+    /// A project's views, in their order.
+    fn project_views(&mut self, project_id: &str) -> Result<Vec<View>>;
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>>;
     /// A recurrence that is not deleted, in a project that is not deleted.
     fn recurrence(&mut self, id: &str) -> Result<Option<Recurrence>>;
@@ -136,6 +140,9 @@ pub trait Store: Send + Sync + 'static {
     /// Epics of one project, or of all of them.
     fn epics(&self, project_id: Option<&str>) -> Result<Vec<Epic>>;
     fn epic(&self, id: &str) -> Result<Option<Epic>>;
+    /// The views of a project, or of every one, each project's in its order.
+    fn views(&self, project_id: Option<&str>) -> Result<Vec<View>>;
+    fn view(&self, id: &str) -> Result<Option<View>>;
     /// A recurrence that is not deleted, in a project that is not deleted.
     fn recurrence(&self, id: &str) -> Result<Option<Recurrence>>;
     /// The recurrences of one project, or of all, newest first; deleted ones
@@ -418,6 +425,7 @@ pub struct Snapshot {
     pub members: Vec<Member>,
     pub projects: Vec<Project>,
     pub epics: Vec<Epic>,
+    pub views: Vec<View>,
     /// The names alone, for clients from before workspaces.
     pub labels: Vec<String>,
     pub workspace_labels: Vec<Label>,

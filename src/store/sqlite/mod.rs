@@ -34,6 +34,7 @@ use crate::model::{
 };
 use crate::placed::Places;
 use crate::pulse::{Board, Since};
+use crate::views::View;
 
 /// The migration that brought personal projects: what it backfills comes next.
 const PERSONAL_PROJECTS: i64 = 8;
@@ -78,6 +79,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (36, include_str!("migrations/0036_workspace_picture.sql")),
     (37, include_str!("migrations/0037_connected_by.sql")),
     (38, include_str!("migrations/0038_due_notification.sql")),
+    (39, include_str!("migrations/0039_views.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -491,6 +493,14 @@ impl Tx for SqliteTx<'_> {
         read::recurrences(&self.0, Some(project_id))
     }
 
+    fn view(&mut self, id: &str) -> Result<Option<View>> {
+        read::view(&self.0, id)
+    }
+
+    fn project_views(&mut self, project_id: &str) -> Result<Vec<View>> {
+        read::views(&self.0, Some(project_id))
+    }
+
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>> {
         read::epics(&self.0, Some(project_id))
     }
@@ -706,6 +716,14 @@ impl Store for SqliteStore {
 
     fn epic(&self, id: &str) -> Result<Option<Epic>> {
         read::epic(&self.conn(), id)
+    }
+
+    fn views(&self, project_id: Option<&str>) -> Result<Vec<View>> {
+        read::views(&self.conn(), project_id)
+    }
+
+    fn view(&self, id: &str) -> Result<Option<View>> {
+        read::view(&self.conn(), id)
     }
 
     fn recurrence(&self, id: &str) -> Result<Option<Recurrence>> {
