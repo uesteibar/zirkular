@@ -32,7 +32,7 @@ mod transfer;
 mod workspaces;
 
 pub use tracker::is_calendar_day;
-pub(crate) use tracker::no_epic;
+pub(crate) use tracker::{no_epic, zone_named};
 
 use serde::Serialize;
 
