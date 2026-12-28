@@ -12,11 +12,11 @@
 .bar-lead{flex:none;position:relative;display:flex;align-items:center;gap:2px;height:100%;min-width:calc(var(--side-w) + 18px);padding:0 28px 0 var(--bar-room)}
 .bar-lead:not(:last-child)::after{content:"";position:absolute;right:14px;top:50%;width:1px;height:16px;margin-top:-8px;background:var(--line2);opacity:0}
 .bar.rail .bar-lead::after{opacity:1}
-@media (prefers-reduced-motion:no-preference){
-  .bar-lead{transition:min-width .22s var(--ease)}
-  .bar-lead::after{transition:opacity .18s var(--ease)}
-  .bar.side-dragging:not(.side-snapping) .bar-lead{transition:none}
-}
+/* The same glide as the sidebar's own (.app), or as none. */
+.bar-lead{transition:min-width .22s var(--ease)}
+.bar-lead::after{transition:opacity .18s var(--ease)}
+.bar.side-dragging:not(.side-snapping) .bar-lead{transition:none}
+@media (prefers-reduced-motion:reduce){.bar-lead,.bar-lead::after{transition-duration:0s!important}}
 .b-btn{all:unset;box-sizing:border-box;flex:none;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--t2);cursor:pointer}
 .b-btn:enabled:hover{background:rgba(24,24,27,.07);color:var(--t1)}
 .b-btn:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
@@ -59,13 +59,28 @@
 .bar .crumb-ico{width:28px;height:28px;margin:0 -5px 0 -7px}
 .bar .personal-people{height:28px}
 .bar .scope:not(:hover,.has,[data-menu-open]) .pu-tiles .pu-tile{box-shadow:0 0 0 1.5px var(--side)}
+/* The project filter of the Inbox keeps a picture and its arrow, and gives way after the names beside it. */
+.bar .scope-crumb{flex-shrink:.1;min-width:50px}
+.bar .scope .pu-tiles{flex:0 1 auto;min-width:0;overflow:hidden}
+.bar .scope .scope-words{flex-shrink:1000}
+.bar .scope > .i{flex:none}
 /* A name that is bare text beside its icon, as the project of an epic: only a block can end it in an ellipsis. */
 .bar .crumb-proj:not(:has(> :is(b,.crumb-name))){display:block;overflow:hidden;text-overflow:ellipsis}
 .bar .crumb-proj:not(:has(> :is(b,.crumb-name))) .i{display:inline-block;vertical-align:-2px;margin-right:7px}
-/* Little room is left beside a wide sidebar: the buttons keep the words that a phone shows. The others stay their names. */
+/* Little room is left beside a wide sidebar or many workspaces. First the buttons keep only the words that a phone shows;
+   the others stay in their names. The buttons with a key in them are the widest. Then the title is the one of a phone too,
+   and Copy link and Copy key are only in the "…" menu. */
+@container (max-width:620px){
+  .bar-acts:has(kbd) .btn .hide-m{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
 @container (max-width:480px){
   .bar-title .crumb{gap:5px}
   .bar-acts .btn .hide-m{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@container (max-width:450px){
+  .bar-acts .btn{padding:0 7px}
+  :is(.bar-acts,.bar .crumb) > .hide-m{display:none}
+  .bar .crumb > .show-m{display:inline!important}
 }
 
 .tip-key{margin-left:8px;font:11px var(--mono);opacity:.65}
