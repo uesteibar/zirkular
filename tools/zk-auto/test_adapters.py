@@ -6,6 +6,7 @@ Run: python3 tools/zk-auto/test_adapters.py
 """
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -881,6 +882,77 @@ class T3CodeTests(AdapterCase):
         line = self.refusal()
         self.assertIn("rename", line)
         self.assertIn("harness.json", line)
+
+
+class HermesTests(AdapterCase):
+    """Hermes has no list of sessions: the adapter reads the profile's state.db, also for the turns that
+    a one-shot client left open in the gateway (`session_admissions`, Hermes' private schema)."""
+
+    NAME, CLI = "hermes", "hermes"
+    SID = "20260101_000000_abc123"
+    DETACHED = "Input required; detached."
+
+    def setUp(self):
+        super().setUp()
+        self.hermes_home = self.root / "hermes-home"
+        self.hermes_home.mkdir()
+        self.replay("profile", "show", stdout=f"Path:    {self.hermes_home}\n")
+        self.sql("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, started_at REAL, cwd TEXT, "
+                 "archived INTEGER DEFAULT 0)")
+        self.session(self.SID, "acme/ACME-1")
+
+    def sql(self, statement, *values):
+        con = sqlite3.connect(self.hermes_home / "state.db")
+        with con:
+            con.execute(statement, values)
+        con.close()
+
+    def session(self, sid, title):
+        self.sql("INSERT INTO sessions VALUES (?, ?, 1000, ?, 0)", sid, title, str(self.folder))
+
+    def admission(self, status, sid=SID, **payload):
+        self.sql("CREATE TABLE IF NOT EXISTS session_admissions (target_session_id TEXT, status TEXT, "
+                 "payload_json TEXT)")
+        self.sql("INSERT INTO session_admissions VALUES (?, ?, ?)", sid, status, json.dumps(payload))
+
+    def chat(self, exit, **result):
+        self.replay("chat", stdout=json.dumps({"type": "result", **result}) + "\n", exit=exit)
+        _, outcome, log = self.turn(self.SID)
+        return outcome, log
+
+    def test_sessions_ask_while_a_one_shot_turn_is_open(self):
+        for n, (status, finite, asking) in enumerate((
+                ("started", True, True), ("queued", True, True), ("terminal", True, False),
+                ("unknown", True, False), ("started", False, False), ("queued", None, False))):
+            with self.subTest(status=status, finite=finite):
+                sid, title = f"s{n}", f"ACME-{n}"
+                self.session(sid, title)
+                self.admission(status, sid, **({} if finite is None else {"finite": finite}))
+                [row] = self.rows(titles=[title])
+                self.assertEqual(row["asking"], asking)
+
+    def test_a_database_without_the_ledger_asks_nothing(self):
+        self.assertEqual([r["asking"] for r in self.rows(titles=["acme/ACME-1"])], [False])
+
+    def test_a_turn_that_leaves_a_question_open_asks_with_the_words_of_hermes(self):
+        self.admission("started", finite=True)
+        outcome, log = self.chat(3, error=self.DETACHED)
+        self.assertEqual(outcome, {"outcome": "asking", "reason": self.DETACHED}, log)
+
+    def test_exit_3_with_no_open_turn_fails_and_says_how_to_recover(self):
+        self.admission("terminal", finite=True)
+        said = "Your message was not sent. Run `hermes sessions discard`."
+        outcome, log = self.chat(3, error=said)
+        self.assertEqual(outcome, {"outcome": "failed", "reason": said}, log)
+        outcome, log = self.chat(3)
+        self.assertEqual(outcome, {"outcome": "failed", "reason": "exit 3"}, log)
+
+    def test_another_exit_code_fails_as_before_and_a_usage_limit_comes_first(self):
+        self.admission("started", finite=True)
+        outcome, log = self.chat(1, error="boom")
+        self.assertEqual(outcome, {"outcome": "failed", "reason": "exit 1"}, log)
+        outcome, log = self.chat(3, error="HTTP 429: rate limit")
+        self.assertEqual(outcome["outcome"], "usage_limit", log)
 
 
 if __name__ == "__main__":

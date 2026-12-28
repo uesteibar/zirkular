@@ -7,6 +7,10 @@ Hermes gateway running, `hermes chat` hands the turn to it: the gateway owns the
 background processes, so a notifying background process still opens a new turn after this one-shot
 client has exited.
 
+Asking: a turn that needs a person (an OK for a protected file) makes the one-shot client exit 3 while
+the turn goes on in the gateway. Such a session is `asking` while state.db holds an open one-shot turn
+of it.
+
 Projects: one Hermes project per Zirkular project, matched by name (case and punctuation do not
 matter; "Building Admin" matches `building-admin`). A missing one is created on the first issue, with
 its own empty folder <profile home>/zk-projects/<slug>, because Hermes attaches a session to a project
@@ -39,6 +43,7 @@ EXIT_FAILED, EXIT_UNSUPPORTED = 1, 2
 EXE_VAR = "ZK_AUTO_HERMES"
 PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project created here
 PROJECT_LOCK = Path("cache", "zk-auto", "projects.lock")  # in the profile home: the projects are the profile's
+EXIT_DETACHED = 3  # `hermes chat` left without the answer: the turn needs a person, or could not be sent
 
 # Hermes words a usage limit in free text (agent/turn_failure_copy.py); stream-json carries no
 # structured reason yet. This copy is not a documented contract: if it changes, update these.
@@ -118,9 +123,9 @@ class Hermes:
     def sessions(self, call):
         titles = call.get("titles")
         shape = re.compile(re.escape(call.get("prefix") or "") + f"(?:{call.get('key_re') or ''})")
-        owners = self._background_owners()
+        owners, waiting = self._background_owners(), self._open_turns()
         return {"sessions": [
-            {"id": sid, "title": title, "started": started or 0, "cwd": cwd, "background": sid in owners, "asking": False}
+            {"id": sid, "title": title, "started": started or 0, "cwd": cwd, "background": sid in owners, "asking": sid in waiting}
             for sid, title, started, cwd in self._rows("COALESCE(archived, 0) = 0 AND title IS NOT NULL")
             if (title in titles if titles is not None else shape.fullmatch(title))]}
 
@@ -153,12 +158,20 @@ class Hermes:
                     self._announce(sid)
                     self._title(key, sid, title)
             code = child.wait()
+        return self._outcome(code, result, sid)
+
+    def _outcome(self, code, result, sid):
+        """How the turn of session ``sid`` ended, from the exit code and the result record of `hermes chat`."""
         if code == 0:
             return {"outcome": "ended"}
         limited, resets_at = usage_limit(result) if result else (False, None)
         if limited:
             return {"outcome": "usage_limit", "resets_at": resets_at, "reason": result.get("error") or result.get("text")}
-        return {"outcome": "failed", "reason": f"exit {code}"}
+        why = f"exit {code}"
+        if code != EXIT_DETACHED:
+            return {"outcome": "failed", "reason": why}
+        why = (result or {}).get("error") or why  # Hermes' words say what to do, "exit 3" does not
+        return {"outcome": "asking" if sid in self._open_turns() else "failed", "reason": why}
 
     def archive(self, call):
         """Archive one session through ``hermes sessions archive``.
@@ -215,10 +228,21 @@ class Hermes:
 
     def _rows(self, where, *values):
         """(id, title, started_at, cwd) of the sessions in state.db; none while it cannot be read."""
+        return self._query(f"SELECT id, title, started_at, cwd FROM sessions WHERE {where}", *values)
+
+    def _open_turns(self):
+        """Ids of the sessions with a one-shot turn (only those are `finite`) that has not ended."""
+        # Hermes' private schema, not a contract: if the table changes, no session asks.
+        return {sid for sid, in self._query(
+            "SELECT target_session_id FROM session_admissions WHERE status IN ('queued', 'started') "
+            "AND json_extract(payload_json, '$.finite') = 1")}
+
+    def _query(self, sql, *values):
+        """The rows ``sql`` reads from state.db; none while it cannot be read."""
         try:
             con = sqlite3.connect(f"file:{self.home() / 'state.db'}?mode=ro", uri=True, timeout=10)
             try:
-                return con.execute(f"SELECT id, title, started_at, cwd FROM sessions WHERE {where}", values).fetchall()
+                return con.execute(sql, values).fetchall()
             finally:
                 con.close()
         except sqlite3.Error:
