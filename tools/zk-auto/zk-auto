@@ -1487,11 +1487,12 @@ def person_to_ask(board, issue, info):
     return next((m for m in (info.get("creator_id"), *owners) if m in people), None)
 
 
-def session_link(url):
-    """The claim's ``url`` for a comment. Other schemes, such as `hermes://`, are no link on the web."""
+def open_session(url):
+    """How a comment says to open the session of a claim with ``url``. Other schemes, such as
+    `hermes://`, are no link in a comment: the claim's Open button on the web opens them."""
     if url.startswith(WEB_LINKS):
-        return f"[Open the session]({url})"
-    return f"Session: `{url}` (**Open** on the claim opens it)."
+        return f"[Open the session]({url})."
+    return "On the web, **Open** next to the claim opens it."
 
 
 def tell_asking(args, board, harness, issue, reason):
@@ -1502,14 +1503,13 @@ def tell_asking(args, board, harness, issue, reason):
         held = holds_claim(args, board, issue, claim)
         person = person_to_ask(board, issue, info)
         mention = f"@{{{person}}} " if person else ""
-        parts = [f"{mention}The session `{title(args, issue)}` on {harness.name} waits for a person."]
-        if reason:
-            parts.append(f"> {excerpt(reason, 300)}")
+        said = [f"{mention}The session `{title(args, issue)}` waits for you in {harness.name}."]
+        if held and claim.get("url"):
+            said.append(open_session(claim["url"]))
         if held:
-            if claim.get("url"):
-                parts.append(session_link(claim["url"]))
-            parts.append("zk-auto keeps the claim and sends the session nothing until then.")
-        board.call("POST", issue_path(issue, "/comments"), {"body": "\n\n".join(parts)})
+            said.append("zk-auto keeps the claim and sends it nothing until then.")
+        quoted = [f"> {excerpt(reason, 300)}"] if reason else []
+        board.call("POST", issue_path(issue, "/comments"), {"body": "\n\n".join([" ".join(said), *quoted])})
     except ApiError as e:
         log(f"{issue.ref}: could not comment on the question: {e}")
 

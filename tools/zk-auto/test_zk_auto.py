@@ -703,9 +703,10 @@ class StartTests(ZkAutoCase):
         self.assertTrue(wait_for(lambda: all(map(ended, self.spawned)) and self.board.calls("POST", "/comments")))
         [comment] = [c["body"]["body"] for c in self.board.calls("POST", "/comments")]
         url = self.board.issues["ZIR-1"]["claim"]["url"]
-        for part in (f"@{{{HUMAN}}}", f"`{named('ZIR-1')}`", "Hermes", said, f"`{url}`", "**Open**",
+        for part in (f"@{{{HUMAN}}}", f"`{named('ZIR-1')}`", "Hermes", said, "**Open** next to the claim",
                      "keeps the claim"):
             self.assertIn(part, comment)
+        self.assertNotIn(url, comment)  # no link a comment can follow: Open on the claim has it
         self.assertTrue(url.startswith("hermes://open/sess-"))
         self.assertFalse((self.state_dir / named("ZIR-1") / "failed.json").exists())
 
@@ -2827,7 +2828,7 @@ def turn(call, sid):
     def test_a_question_with_no_person_to_ask_mentions_nobody(self):
         [comment] = self.asked("ZIR-1", creator_id=AGENT)
         self.assertNotIn("@", comment)
-        self.assertIn("waits for a person", comment)
+        self.assertIn("waits for you in Toy", comment)
 
     def test_a_question_in_a_turn_without_the_claim_gives_no_link(self):
         self.adapter(self.ASKS)
