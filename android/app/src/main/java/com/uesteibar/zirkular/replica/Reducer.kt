@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.model.IssueStatus
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +36,10 @@ object Kind {
     const val EPIC_UPDATED = "epic.updated"
     const val EPIC_DELETED = "epic.deleted"
     const val EPIC_RESTORED = "epic.restored"
+    const val VIEW_CREATED = "view.created"
+    const val VIEW_UPDATED = "view.updated"
+    const val VIEW_DELETED = "view.deleted"
+    const val VIEW_RESTORED = "view.restored"
     const val LABEL_CREATED = "label.created"
     const val ISSUE_CREATED = "issue.created"
     const val ISSUE_UPDATED = "issue.updated"
@@ -93,6 +98,7 @@ object Kind {
         PROJECT_CREATED, PROJECT_UPDATED, PROJECT_DELETED, PROJECT_RESTORED, PROJECT_TRANSFERRED,
         PROJECT_AGENT_INVITED, PROJECT_AGENT_REMOVED, PROJECT_AGENT_ACCESS,
         EPIC_CREATED, EPIC_UPDATED, EPIC_DELETED, EPIC_RESTORED,
+        VIEW_CREATED, VIEW_UPDATED, VIEW_DELETED, VIEW_RESTORED,
         LABEL_CREATED,
         ISSUE_CREATED, ISSUE_UPDATED, ISSUE_RANKED, ISSUE_PAUSED, ISSUE_RESUMED, ISSUE_DELETED, ISSUE_RESTORED, ISSUE_MOVED,
         ISSUE_LINKED, ISSUE_UNLINKED, ISSUE_CLAIMED, ISSUE_RELEASED,
@@ -120,6 +126,7 @@ fun fromSnapshot(s: Snapshot): Replica = Replica(
     files = s.files.associate { it.id to toFile(it) },
     comments = s.comments.groupBy { it.issueKey }.mapValues { (_, list) -> list.sortedBy { it.at } },
     recurrences = s.recurrences.associateBy { it.id },
+    views = s.views.associateBy { it.id },
 )
 
 fun applyEvents(state: Replica, events: List<LogEvent>): Replica = events.fold(state, ::applyEvent)
@@ -190,6 +197,7 @@ private fun reduce(s: Replica, e: LogEvent): Replica {
             val restored = s.copy(
                 projects = s.projects + (was.project.id to was.project),
                 epics = s.epics + was.epics.associateBy { it.id },
+                views = s.views + was.views.associateBy { it.id },
             )
             was.issues.fold(restored, ::issueRestored)
         }
@@ -242,6 +250,12 @@ private fun reduce(s: Replica, e: LogEvent): Replica {
             )
             s.copy(epics = s.epics + (epic.id to epic))
         }
+        Kind.VIEW_CREATED, Kind.VIEW_RESTORED -> {
+            val view = ZkJson.decodeFromJsonElement(SavedView.serializer(), p)
+            s.copy(views = s.views + (view.id to view))
+        }
+        Kind.VIEW_UPDATED -> viewUpdated(s, p)
+        Kind.VIEW_DELETED -> s.copy(views = s.views - p.need("id"))
         Kind.LABEL_CREATED -> {
             val name = p.need("name")
             if (name in s.labels) s else s.copy(labels = s.labels + name)
@@ -351,13 +365,27 @@ private val RECURRENCE_FIELDS = listOf("text", "rule", "rule_kind", "sentence", 
 /** The fields of `recurrence.updated` that sit on the template. */
 private val TEMPLATE_FIELDS = listOf("title", "description", "labels", "assignee_id", "epic_id", "complexity")
 
-/** The project goes with its epics, issues, their requests, their comments and their history. */
+private fun viewUpdated(s: Replica, p: JsonObject): Replica {
+    val v = s.views[p.text("id")] ?: return s
+    val next = v.copy(
+        name = p.obj("name")?.text(TO) ?: v.name,
+        filters = p.obj("filters")?.get(TO)?.let { ZkJson.decodeFromJsonElement(VIEW_FILTERS, it) } ?: v.filters,
+        display = p.obj("display")?.get(TO)?.let { ZkJson.decodeFromJsonElement(ViewDisplay.serializer(), it) } ?: v.display,
+        rank = p.obj("rank")?.text(TO) ?: v.rank,
+    )
+    return s.copy(views = s.views + (v.id to next))
+}
+
+internal val VIEW_FILTERS = ListSerializer(ViewFilter.serializer())
+
+/** The project goes with its epics, views, issues, their requests, their comments and their history. */
 private fun projectDeleted(s: Replica, id: String?): Replica {
     if (id == null || id !in s.projects) return s
     val gone = s.issues.values.filter { it.projectId == id }.map { it.key }.toSet()
     return s.copy(
         projects = s.projects - id,
         epics = s.epics.filterValues { it.projectId != id },
+        views = s.views.filterValues { it.projectId != id },
         issues = s.issues.filterValues { it.projectId != id },
         requests = s.requests.filterValues { it.issueKey !in gone },
         files = s.files.filterValues { it.issueKey !in gone },
@@ -401,6 +429,8 @@ internal data class ProjectRestored(
     val project: Project,
     val epics: List<Epic> = emptyList(),
     val issues: List<IssueSlice> = emptyList(),
+    /** Absent on a restore logged before saved views. */
+    val views: List<SavedView> = emptyList(),
 )
 
 /** The issue comes back with its requests, links, mentions, files and comments. */

@@ -61,6 +61,7 @@ private val NOT_WRITTEN = setOf("id", DUE_AT)
 internal fun fieldsOf(issue: Issue): JsonObject = ZkJson.encodeToJsonElement(Issue.serializer(), issue).jsonObject
 internal fun fieldsOf(project: Project): JsonObject = ZkJson.encodeToJsonElement(Project.serializer(), project).jsonObject
 internal fun fieldsOf(epic: Epic): JsonObject = ZkJson.encodeToJsonElement(Epic.serializer(), epic).jsonObject
+internal fun fieldsOf(view: SavedView): JsonObject = ZkJson.encodeToJsonElement(SavedView.serializer(), view).jsonObject
 internal fun fieldsOf(member: Member): JsonObject = ZkJson.encodeToJsonElement(Member.serializer(), member).jsonObject
 
 /** The template's fields stand beside the recurrence's own, as an event names them. */
@@ -87,6 +88,7 @@ private fun side(local: LogEvent, told: Replica): Side? {
             listOf("agent_access", "agents"),
         )
         Kind.EPIC_UPDATED -> Side(told.epics[id]?.let(::fieldsOf), setOf(local.kind))
+        Kind.VIEW_UPDATED -> Side(told.views[id]?.let(::fieldsOf), setOf(local.kind))
         Kind.MEMBER_UPDATED -> Side(told.members[id]?.let(::fieldsOf), setOf(local.kind))
         Kind.RECURRENCE_UPDATED -> Side(told.recurrences[id]?.let(::fieldsOf), setOf(local.kind))
         else -> null

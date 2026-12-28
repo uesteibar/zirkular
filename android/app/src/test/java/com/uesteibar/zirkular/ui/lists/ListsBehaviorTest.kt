@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.lists
 
+import com.uesteibar.zirkular.replica.withoutSubIssues
+import com.uesteibar.zirkular.replica.FILTER_NONE
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Claim

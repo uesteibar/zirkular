@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.lists
 
+import com.uesteibar.zirkular.replica.FILTER_NONE
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll

@@ -2,6 +2,10 @@ package com.uesteibar.zirkular.api
 
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Epic
+import com.uesteibar.zirkular.replica.SavedView
+import com.uesteibar.zirkular.replica.ViewDisplay
+import com.uesteibar.zirkular.replica.ViewDisplayPatch
+import com.uesteibar.zirkular.replica.ViewFilter
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.IssueLink
@@ -70,6 +74,10 @@ data class CreatedProject(val project: Project, val events: List<LogEvent> = emp
 
 @Serializable
 data class CreatedEpic(val epic: Epic, val events: List<LogEvent> = emptyList())
+
+/** What each write of a saved view answers, but its delete: the view as it is now. */
+@Serializable
+data class WrittenView(val view: SavedView, val events: List<LogEvent> = emptyList())
 
 @Serializable
 data class UploadedFile(val file: IssueFile, val events: List<LogEvent> = emptyList())
@@ -328,6 +336,16 @@ data class EpicPatch(
     val archived: Boolean? = null,
 )
 
+/** Body of `PATCH /api/views/{id}`: what it leaves out stays. `before` or `after` is the view it lands next to. */
+@Serializable
+data class ViewPatch(
+    val name: String? = null,
+    val filters: List<ViewFilter>? = null,
+    val display: ViewDisplayPatch? = null,
+    val before: String? = null,
+    val after: String? = null,
+)
+
 /** Body of `PATCH /api/projects/{id}`. */
 @Serializable
 data class ProjectPatch(
@@ -351,6 +369,9 @@ internal data class CreateProjectBody(val name: String, val key: String)
 
 @Serializable
 internal data class CreateEpicBody(val name: String, val description: String? = null)
+
+@Serializable
+internal data class CreateViewBody(val name: String, val filters: List<ViewFilter>, val display: ViewDisplay)
 
 @Serializable
 internal data class CreateLabelBody(val name: String)
