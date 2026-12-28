@@ -757,6 +757,66 @@ mod tests {
     }
 
     #[test]
+    fn the_backfill_scopes_an_update_by_what_the_log_made_before_it() {
+        use crate::apply::fixtures::payload_id;
+        let team = busy_team();
+        let store = &team.store;
+        let ana = team.human();
+        let project = store.projects().unwrap().into_iter();
+        let project = project.map(|p| (p.key, p.id)).find(|(k, _)| k == "TST");
+        let project = project.unwrap().1;
+        let run = |command| apply(store, &ana, command).unwrap();
+        let first = |command| run(command).remove(0);
+        let epic = payload_id(&first(Command::CreateEpic {
+            project_id: project.clone(),
+            name: "Launch".into(),
+            description: None,
+        }));
+        run(Command::UpdateEpic {
+            id: epic,
+            name: Some("Ship".into()),
+            description: None,
+            archived: None,
+        });
+        let view = payload_id(&first(Command::CreateView {
+            project_id: project.clone(),
+            name: "Mine".into(),
+            filters: vec![],
+            display: Default::default(),
+        }));
+        run(Command::UpdateView {
+            id: view,
+            name: Some("Ours".into()),
+            filters: None,
+            display: None,
+            before: None,
+            after: None,
+        });
+
+        let conn = store.conn();
+        let scopes = || -> Vec<(String, Option<String>)> {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT kind, scope FROM events
+                     WHERE kind LIKE 'epic.%' OR kind LIKE 'view.%' ORDER BY seq",
+                )
+                .unwrap();
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)));
+            rows.unwrap().map(|r| r.unwrap()).collect()
+        };
+        let written = scopes();
+        assert_eq!(written.len(), 4);
+        assert!(written.iter().all(|(_, s)| s.as_ref() == Some(&project)));
+        conn.execute_batch(&format!(
+            "DROP TRIGGER events_no_update; UPDATE events SET scope = NULL; {};",
+            super::NO_UPDATE
+        ))
+        .unwrap();
+        super::backfill_scopes(&conn).unwrap();
+        assert_eq!(scopes(), written);
+    }
+
+    #[test]
     fn after_the_upgrade_every_agent_still_sees_every_shared_project_and_its_events() {
         use crate::model::AgentAccess;
         let team = busy_team();
