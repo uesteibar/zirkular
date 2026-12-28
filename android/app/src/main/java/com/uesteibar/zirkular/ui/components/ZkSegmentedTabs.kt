@@ -33,6 +33,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -49,6 +50,9 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
 
 /** A longer name ends in an ellipsis, so that one tab does not fill the row. */
 private val TAB_LABEL_MAX = 200.dp
+
+/** What shows beside the chosen tab once it is in view. */
+private val TAB_MARGIN = 20.dp
 
 /**
  * Linear's text tabs: the chosen one sits on a white pill with a shadow that slides between
@@ -83,7 +87,8 @@ fun ZkSegmentedTabs(
         if (!placed) return@LaunchedEffect
         withFrameNanos { }
         settled = true
-        intoView.bringIntoView()
+        val width = widths[selected] ?: return@LaunchedEffect
+        intoView.bringIntoView(with(density) { Rect(-TAB_MARGIN.toPx(), 0f, (width + TAB_MARGIN).toPx(), ZkDimens.tab.toPx()) })
     }
 
     Box(modifier.height(ZkDimens.tab)) {
