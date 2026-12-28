@@ -2,9 +2,9 @@
 
 Rules that no change may break. A change that breaks a law does not merge.
 
-Laws 1, 2, 3, 4, 5, 6, 7, 10, 12, 13, 15, 18, 30 and 40 have a property test in
-`tests/laws.rs` (proptest: random sequences of commands from random actors). CI
-runs each with 256 cases; a local run takes 16. The other laws bind just the
+Laws 1, 2, 3, 4, 5, 6, 7, 10, 12, 13, 15, 18, 30, 40 and 41 have a property test
+in `tests/laws.rs` (proptest: random sequences of commands from random actors).
+CI runs each with 256 cases; a local run takes 16. The other laws bind just the
 same and have no property test.
 
 1. **Replay.** Rebuilding the projections from the event log gives the same
@@ -103,18 +103,19 @@ same and have no property test.
     they were linked. Linking what is linked, or unlinking what is not, writes
     nothing. A link that is not an http(s) pull request link is rejected, and
     law 3 says it writes nothing.
-17. **Restore.** A deleted issue, epic or project can be restored once per
+17. **Restore.** A deleted issue, epic, view or project can be restored once per
     delete, for `RESTORE_WINDOW_MS` (ten minutes, by the server's clock) after
     it. The delete event carries what the delete took. The restore brings it
     back as it was: an issue with its comments, requests, links and mentions;
     an epic with the issues it left, if they are still in its project and
-    have no epic (each comes back by its own `issue.updated`); a project with
-    its epics and issues. What the store no longer allows is left out: an epic
-    or an assignee that is gone, a claim, a rank taken in the meantime (the
-    issue goes first in its column), and a link the rules of law 11 refuse now.
+    have no epic (each comes back by its own `issue.updated`); a view as it was
+    written; a project with its epics, views and issues. What the store no longer
+    allows is left out: an epic or an assignee that is gone, a claim, a rank
+    taken in the meantime (an issue goes first in its column, a view last among
+    the views), and a link the rules of law 11 refuse now.
     An issue deleted before its project went to another workspace comes back
     there, with its labels made there if they are missing.
-    Restoring an issue is open to agents (law 7). Outside the window, for
+    Restoring an issue or a view is open to agents (law 7). Outside the window, for
     something that is not deleted, or when its project is gone, the restore
     is refused and writes nothing.
     A workspace is deleted only when it has no shared project, live or still
@@ -349,7 +350,8 @@ same and have no property test.
 
 34. **Transfers.** A human who owns two workspaces may take a shared project from
     one to the other. The project keeps its id and its key, so its issues, their
-    history, files, links and mentions stay as they were. It is refused, and
+    history, files, links and mentions stay as they were, and so do its saved views
+    (law 41), as written. It is refused, and
     writes nothing, for a personal project and when the key is, or ever was,
     another project's in the workspace it goes to (law 11). A personal project
     there that never had an issue does not count: it takes another key first,
@@ -371,7 +373,7 @@ same and have no property test.
     `after=next` returns every event of that one project that the reader may see,
     their own included, each exactly once, in `seq` order, however many are
     written between the pages: those of the project itself and of its epics,
-    recurrences and issues, reorders and settled texts too. Another member's
+    views, recurrences and issues, reorders and settled texts too. Another member's
     Inbox marks are only theirs. A limit outside 1 to 500 is refused, and a
     project the reader does not see, a deleted one and one never made answer the
     same `not_found`.
@@ -418,8 +420,8 @@ same and have no property test.
     long log. What was written before may still arrive. A stream that stays
     signed in misses nothing, and leaving a workspace does not end it.
 
-40. **Send keys.** A comment, an issue, a recurring issue, an epic, a request
-    or a file of an issue may be sent with a key its writer makes up, for when
+40. **Send keys.** A comment, an issue, a recurring issue, an epic, a view, a
+    request or a file of an issue may be sent with a key its writer makes up, for when
     no answer comes back (the `Idempotency-Key` header; MCP `idempotency_key`;
     blank means none). The same writer, place (the project, or the issue for a
     comment, request or file), key and content as sent writes nothing and is
@@ -430,6 +432,20 @@ same and have no property test.
     writer or another place is independent, and a send without a key always
     writes. The key is in the event, so it holds after a restart, a replay
     (law 1) and a restore (law 17).
+
+41. **Views.** A project keeps saved views: a name, filters, how to show the
+    issues, and a place among the project's views. Who sees the project, human
+    or agent (law 7), makes, changes, reorders, deletes and restores them; to
+    anyone else a view answers like one that was never made. A view holds an
+    issue of its project that passes every filter: `is` any of its values,
+    `is_not` exactly the rest, `me` the reader, `none` an unset value, a due day
+    counted in the reader's time zone (law 38). It leaves out canceled issues,
+    unless it shows them or a status `is` filter names them, and sub-issues when
+    it says so. A view never changes an issue, and only a member's write to it
+    changes a view: a value that is gone (a deleted epic or label, a member who
+    left) stays and matches nothing, and only a new value must exist. It goes
+    and comes back with its project, and alone by law 17. The cases every
+    program agrees on are in `android/parity/view-filters.json`.
 
 ## Reads that fold the log
 
