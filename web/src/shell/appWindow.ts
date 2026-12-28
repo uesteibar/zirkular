@@ -3,7 +3,6 @@
  * the page draws the bar, and the window moves by it. Page and app are released
  * apart, so an app that does not offer it leaves the page as it is in a browser.
  */
-import type { MouseEvent, PointerEvent } from 'react'
 import { create } from 'zustand'
 import { invoker } from '../push/desktop'
 
@@ -77,23 +76,37 @@ export const changeServer = () => tryTo(COMMAND.changeServer)
 const holdsWindow = (e: MouseEvent) =>
   e.button === 0 && useAppWindow.getState().topBar && !(e.target as Element).closest(CONTROLS)
 
-/** For a part of the page that stands where the title bar was: its empty places move the window. */
+function press(e: PointerEvent) {
+  if (!holdsWindow(e)) return
+  const { clientX, clientY } = e
+  const done = new AbortController()
+  const { signal } = done
+  const move = (at: PointerEvent) => {
+    if (Math.hypot(at.clientX - clientX, at.clientY - clientY) < DRAG_PX) return
+    done.abort()
+    tryTo(COMMAND.move)
+  }
+  window.addEventListener('pointermove', move, { signal })
+  window.addEventListener('pointerup', () => done.abort(), { signal })
+  window.addEventListener('pointercancel', () => done.abort(), { signal })
+}
+
+function zoom(e: MouseEvent) {
+  if (holdsWindow(e)) tryTo(COMMAND.zoom)
+}
+
+/**
+ * For a part of the page that stands where the title bar was: its empty places move the window. It listens to the
+ * element and not through React, whose events go by who drew a thing: it would miss the title that a page draws in
+ * the bar, and hear a panel that a button of the bar opened somewhere else.
+ */
 export const windowHandle = {
-  onPointerDown(e: PointerEvent) {
-    if (!holdsWindow(e)) return
-    const { clientX, clientY } = e
-    const done = new AbortController()
-    const { signal } = done
-    const move = (at: globalThis.PointerEvent) => {
-      if (Math.hypot(at.clientX - clientX, at.clientY - clientY) < DRAG_PX) return
-      done.abort()
-      tryTo(COMMAND.move)
-    }
-    window.addEventListener('pointermove', move, { signal })
-    window.addEventListener('pointerup', () => done.abort(), { signal })
-    window.addEventListener('pointercancel', () => done.abort(), { signal })
-  },
-  onDoubleClick(e: MouseEvent) {
-    if (holdsWindow(e)) tryTo(COMMAND.zoom)
+  ref(el: HTMLElement | null) {
+    if (!el) return
+    const gone = new AbortController()
+    const { signal } = gone
+    el.addEventListener('pointerdown', press, { signal })
+    el.addEventListener('dblclick', zoom, { signal })
+    return () => gone.abort()
   },
 }

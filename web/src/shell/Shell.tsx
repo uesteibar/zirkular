@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { SERVER_UNREACHABLE } from '../api'
 import { useReplica } from '../replica/store'
@@ -7,7 +7,7 @@ import { ContextMenuHost } from '../ctxmenu/ContextMenu'
 import { closeDuePicker, DuePickerHost } from '../ui/DueDatePicker'
 import { closeRepeat, RepeatPickerHost } from '../ui/RepeatPicker'
 import { installLayers } from '../ui/layers'
-import { closeMenu, MenuHost } from '../ui/menu'
+import { closeMenu } from '../ui/menu'
 import { RestoredPage } from './RestoredPage'
 import { useUi } from '../ui/state'
 import { DeleteEpicHost, NewEpicHost } from './EpicUi'
@@ -30,19 +30,13 @@ import { Sidebar, Tabbar } from './Sidebar'
 import { CloseHost } from '../views/issue/CloseConfirm'
 import { WaitingHost } from '../views/issue/WaitingPrompt'
 import { useInboxFeed } from '../views/inbox/store'
-import { SIDEBAR_RAIL_WIDTH } from './sidebarWidth'
+import { useSidebarPlace } from './useSidebarPlace'
 
 /** The place of the sidebar and the white panel beside it. */
 function Panels({ children }: { children: ReactNode }) {
-  const rail = useUi((s) => s.sideRail)
-  const sideWidth = useUi((s) => s.sideWidth)
-  const dragging = useUi((s) => s.sideDragging)
-  const snapping = useUi((s) => s.sideSnapping)
+  const { state, style } = useSidebarPlace()
   return (
-    <div
-      className={'app' + (rail ? ' rail' : '') + (dragging ? ' side-dragging' : '') + (snapping ? ' side-snapping' : '')}
-      style={{ '--side-w': `${rail ? SIDEBAR_RAIL_WIDTH : sideWidth}px` } as CSSProperties}
-    >
+    <div className={'app' + state} style={style}>
       {children}
     </div>
   )
@@ -116,7 +110,6 @@ export function Shell() {
       <DeleteEpicHost />
       <CloseHost />
       <WaitingHost />
-      <MenuHost />
       <UpdateCardHost />
       <DuePickerHost />
       <RepeatPickerHost />

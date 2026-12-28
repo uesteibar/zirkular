@@ -1,6 +1,6 @@
 import type { Workspace } from '../api'
 import { Icon } from '../ui/icons'
-import { openMenu, type MenuConfig, type MenuItem } from '../ui/menu'
+import { openMenu, type MenuItem } from '../ui/menu'
 import { useUi } from '../ui/state'
 import { goToWorkspace } from './latestView'
 import { goTo } from './navigator'
@@ -8,7 +8,8 @@ import { ROLE_NAMES } from './roles'
 import { path, samePageIn } from './routes'
 import { elsewhere, useWaiting } from './waiting'
 import { WorkspaceChip } from './WorkspaceChip'
-import { inColumn, useWorkspace, useWorkspaces, workspaceNow } from './workspaces'
+import { placeKeys } from './workspaceKeys'
+import { inBar, shownInBar, useWorkspace, useWorkspaces, workspaceNow } from './workspaces'
 
 const TITLE = 'Workspaces'
 const SETTINGS = 'settings'
@@ -75,15 +76,14 @@ export function pickWorkspaceItem(id: string) {
   else act(id)
 }
 
-/** What can be done in the workspace on screen, and a new one. Without a column it starts with the only one I have. */
-export function openSwitcher(anchor: Element, place?: Pick<MenuConfig, 'beside'>) {
+/** What can be done in the workspace on screen, and a new one. It starts with the only one I have, which is not in the bar. */
+export function openSwitcher(anchor: Element) {
   const itemsNow = (): MenuItem[] => {
     const here = workspaceNow()
-    const rows = inColumn(useWorkspaces.getState().list) ? [] : workspaceRows()
+    const rows = inBar(useWorkspaces.getState().list) ? [] : workspaceRows()
     return [...rows, ...(here ? actionItems(here.name, rows.length > 0) : []), { ...createWorkspaceItem(), divided: true }]
   }
   openMenu(anchor, {
-    ...place,
     sig: 'workspace',
     kind: 'pick',
     title: TITLE,
@@ -96,14 +96,33 @@ export function openSwitcher(anchor: Element, place?: Pick<MenuConfig, 'beside'>
   })
 }
 
-/** The workspace on screen, over the sidebar. Its chip is in the column when there is one. */
+/** The workspaces that the bar has no room for while `here` is open, each with its key: its place among all of them. */
+export function openHidden(anchor: Element, here: string) {
+  const itemsNow = (): MenuItem[] => {
+    const shown = new Set(shownInBar(useWorkspaces.getState().list, here).map((w) => w.id))
+    return workspaceRows().flatMap((row, place) => (shown.has(row.id) ? [] : [{ ...row, note: undefined, hint: placeKeys(place) }]))
+  }
+  openMenu(anchor, {
+    sig: 'workspaces-hidden',
+    kind: 'pick',
+    title: TITLE,
+    search: false,
+    items: itemsNow(),
+    itemsNow,
+    onItemsChange: useWaiting.subscribe,
+    selected: () => [],
+    onPick: pickWorkspaceItem,
+  })
+}
+
+/** The workspace on screen, over the sidebar. Its chip is in the bar when that has them. */
 export function WorkspaceButton() {
   const workspace = useWorkspace()
-  const column = useWorkspaces((s) => inColumn(s.list))
+  const chipInBar = useWorkspaces((s) => inBar(s.list))
   if (!workspace) return null
   return (
     <button className="ws-btn" aria-haspopup="menu" onClick={(e) => openSwitcher(e.currentTarget)}>
-      {!column && <WorkspaceChip workspace={workspace} />}
+      {!chipInBar && <WorkspaceChip workspace={workspace} />}
       <span className="ws-name">{workspace.name}</span>
       <Icon name="chevron-down" size="sm" className="ws-caret" />
     </button>

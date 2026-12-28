@@ -75,8 +75,18 @@ export function slugNow(slug: string): string {
 /** What names a workspace for good, by any slug it had: its id. The slug itself when it is none of mine. */
 export const lastingName = (slug: string): string => get().list.find((w) => w.slug === slugNow(slug))?.id ?? slug
 
-/** They stand in a column of their own, above a phone's width, when there is one to go to. */
-export const inColumn = (list: readonly Workspace[]) => list.length > 1
+/** They stand in the bar, above a phone's width, when there is one to go to. */
+export const inBar = (list: readonly Workspace[]) => list.length > 1
+
+/** The bar has room for so many; the others are behind its last button. */
+const BAR_ROOM = 5
+
+/** The ones that the bar shows: the first of the list, and always `here`, which takes the last place when it is further down. */
+export function shownInBar(list: Workspace[], here: string): Workspace[] {
+  const first = list.slice(0, BAR_ROOM)
+  const open = list.find((w) => w.id === here)
+  return !open || first.includes(open) ? first : [...first.slice(0, -1), open]
+}
 
 const openOf = (s: WorkspacesStore) => s.list.find((w) => w.id === s.open)
 

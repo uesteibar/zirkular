@@ -22,11 +22,11 @@ describe('the menu of the workspace on screen', () => {
     return filterItems(useMenu.getState().menu!, '').flatMap((x) => [...(x.divided ? ['—'] : []), x.label])
   }
 
-  it('leaves the list to the column when there is one', () => {
+  it('leaves the list to the bar when that has it', () => {
     expect(rows([workspace('w1', 'home'), workspace('w2', 'lab')])).toEqual(ACTIONS)
   })
 
-  it('starts with my only workspace when there is no column', () => {
+  it('starts with my only workspace, which is not in the bar', () => {
     expect(rows([workspace('w1', 'home')])).toEqual(['home', '—', ...ACTIONS])
   })
 })
