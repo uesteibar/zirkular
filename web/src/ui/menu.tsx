@@ -29,6 +29,8 @@ export type MenuItem = {
   search?: string
   /** Picking it leaves the menu open. */
   stays?: boolean
+  /** Picking it opens another list in place of this one: no checkbox, and an arrow at its end. */
+  opens?: boolean
 }
 
 export type MenuConfig = {
@@ -55,14 +57,16 @@ export type MenuConfig = {
   startOnSelected?: boolean
   /** Called when the menu closes, so a dialog can take the focus back. */
   onClose?: () => void
-  /** Items can change while open (a label was just created). */
-  itemsNow?: () => MenuItem[]
+  /** Items can change while open (a label was just created), and with what is typed. */
+  itemsNow?: (typed: string) => MenuItem[]
   /** Calls back when `itemsNow` has something new that the replica does not know of. Returns how to stop. */
   onItemsChange?: (changed: () => void) => () => void
   /** Shows no more rows than this once the query has been applied. */
   maxItems?: number
   /** A part under the rows with its own controls, or null. Its changes are told by `onItemsChange`. */
   footer?: () => ReactNode
+  /** The list this one was opened from: its title becomes the way back, and so is Backspace with nothing typed. */
+  onBack?: () => void
   /** Escape is about to close the menu. */
   onEscape?: () => void
 }
@@ -101,12 +105,14 @@ function markOpener(el: Element | null) {
 
 /** Pressing the opener of a menu that just closed (the press that closed it) must not reopen it. */
 export function openMenu(anchor: Element, cfg: MenuConfig) {
-  const { lastClosed } = useMenu.getState()
+  const { lastClosed, menu: open } = useMenu.getState()
   if (lastClosed && lastClosed.sig === cfg.sig && Date.now() - lastClosed.at < REOPEN_GUARD_MS) return
   const current = cfg.startOnSelected ? cfg.selected()[0] : undefined
   const active = Math.max(0, current === undefined ? 0 : cfg.items.findIndex((x) => x.id === current))
   markOpener(anchor)
-  useMenu.setState({ menu: { ...cfg, anchor: anchor.getBoundingClientRect(), q: '', active } })
+  // A pick can take the opener away while its menu is open: the next list hangs where this one did.
+  const at = open && anchor.isConnected === false ? open.anchor : anchor.getBoundingClientRect()
+  useMenu.setState({ menu: { ...cfg, anchor: at, q: '', active } })
 }
 
 export function closeMenu() {
@@ -131,7 +137,7 @@ export const menuIsOpen = (kind?: MenuConfig['kind']) => {
 /** The rows a typed filter leaves, plus "Create …" when `onCreate` is set and nothing matches the text exactly. */
 export function filterItems(m: MenuConfig, text: string): MenuItem[] {
   const q = text.toLowerCase().trim()
-  const base = m.itemsNow ? m.itemsNow() : m.items
+  const base = m.itemsNow ? m.itemsNow(q) : m.items
   const items = base.filter((x) => !q || x.label.toLowerCase().includes(q) || !!x.search?.toLowerCase().includes(q)).slice(0, m.maxItems)
   if (m.onCreate && q && !base.some((x) => x.label.toLowerCase() === q)) {
     items.push({ id: '__create', label: m.createLabel ? m.createLabel(text.trim()) : `Create label “${text.trim()}”`, lead: <Icon name="plus" size="sm" />, create: true })
@@ -233,6 +239,9 @@ function MenuView({ menu }: { menu: OpenMenu }) {
           e.stopPropagation()
           pick(m, list[a]!)
         }
+      } else if (e.key === 'Backspace' && m.onBack && !m.q) {
+        e.preventDefault()
+        m.onBack()
       } else if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -302,7 +311,14 @@ function MenuView({ menu }: { menu: OpenMenu }) {
         aria-label={menu.title}
         style={sheet ? undefined : pos?.up ? { left: pos.left, bottom: pos.bottom } : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
       >
-        {sheet && <div className="msheet-h">{menu.title}</div>}
+        {menu.onBack ? (
+          <button className="menu-back" aria-label={`${menu.title}: back`} aria-keyshortcuts="Backspace" onClick={menu.onBack}>
+            <Icon name="arrow-left" size="sm" />
+            {menu.title}
+          </button>
+        ) : (
+          sheet && <div className="msheet-h">{menu.title}</div>
+        )}
         {menu.search !== false && menu.kind !== 'mention' && (
           <div className="menu-search">
             <Icon name="search" size="sm" />
@@ -363,6 +379,7 @@ export function MenuRow({
       className={'mi' + (active ? ' active' : '') + (x.disabled ? ' dis' : '') + (x.sub ? ' two' : '')}
       role="option"
       aria-selected={on}
+      aria-haspopup={x.opens ? 'listbox' : undefined}
       aria-disabled={x.disabled || undefined}
       data-tip={x.disabled ? x.reason : undefined}
       onPointerMove={onHover}
@@ -371,7 +388,7 @@ export function MenuRow({
         onPick()
       }}
     >
-      {multi && <span className={'mcheck' + (on ? ' on' : '')}>{on && <Icon name="check" />}</span>}
+      {multi && !x.opens && <span className={'mcheck' + (on ? ' on' : '')}>{on && <Icon name="check" />}</span>}
       {x.lead && <span className="mi-lead">{x.lead}</span>}
       <span className="mi-l">
         {x.label}
@@ -383,6 +400,7 @@ export function MenuRow({
       ) : x.hint && showHint ? (
         <span className="mi-hint">{x.hint}</span>
       ) : null}
+      {x.opens && <Icon name="chevron-right" size="sm" className="mi-next" />}
     </div>
   )
 }

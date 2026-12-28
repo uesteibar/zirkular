@@ -21,6 +21,8 @@ export type Reader = { me: string; now: number }
 /** Label names are one whatever the case of their ASCII letters. The mark keeps a label called "none" apart from no label. */
 const labelValue = (name: string) => `#${name.replace(/[A-Z]/g, (c) => c.toLowerCase())}`
 
+export const sameLabel = (a: string, b: string) => labelValue(a) === labelValue(b)
+
 function dueValues(issue: Issue, now: number): string[] {
   const day = dueOf(issue)?.day
   if (!day) return [NONE]
