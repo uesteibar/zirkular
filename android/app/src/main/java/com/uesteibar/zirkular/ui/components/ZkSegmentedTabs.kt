@@ -81,18 +81,11 @@ fun ZkSegmentedTabs(
     val motion = if (settled) spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow) else snap()
     val indicatorX by animateDpAsState(starts[selected] ?: 0.dp, motion, label = "tabX")
     val indicatorW by animateDpAsState(widths[selected] ?: 0.dp, motion, label = "tabW")
-    val intoView = remember { BringIntoViewRequester() }
-    val placed = widths[selected] != null
-    LaunchedEffect(selected, placed) {
-        if (!placed) return@LaunchedEffect
-        withFrameNanos { }
-        settled = true
-        val width = widths[selected] ?: return@LaunchedEffect
-        intoView.bringIntoView(with(density) { Rect(-TAB_MARGIN.toPx(), 0f, (width + TAB_MARGIN).toPx(), ZkDimens.tab.toPx()) })
-    }
+    val intoView = rememberTabInView(selected, widths[selected]) { settled = true }
 
+    val end: @Composable RowScope.() -> Unit = { if (trailingIcon != null) TabButton(trailingIcon, trailingLabel ?: "Filter", onTrailing) }
     Box(modifier.height(ZkDimens.tab)) {
-        if (placed) {
+        if (widths[selected] != null) {
             Box(Modifier.offset { IntOffset(indicatorX.roundToPx(), 0) }.width(indicatorW).fillMaxHeight().zkFloating(CircleShape))
         }
         Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
@@ -105,14 +98,26 @@ fun ZkSegmentedTabs(
                         }
                         .then(if (i == selected) Modifier.bringIntoViewRequester(intoView) else Modifier),
                 ) {
-                    Tab(label, i == selected, onClick = { onSelect(i) }, onHold = onHold?.let { hold -> { hold(i) } }, holdLabel) {
-                        if (trailingIcon != null) TabButton(trailingIcon, trailingLabel ?: "Filter", onTrailing)
-                    }
+                    Tab(label, i == selected, onClick = { onSelect(i) }, onHold = onHold?.let { hold -> { hold(i) } }, holdLabel) { end() }
                     overTab(i)
                 }
             }
         }
     }
+}
+
+/** Scrolls the chosen tab into view, with room at its sides, each time it is another one. [onPlaced] runs before. */
+@Composable
+private fun rememberTabInView(selected: Int, width: Dp?, onPlaced: () -> Unit): BringIntoViewRequester {
+    val density = LocalDensity.current
+    val intoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected, width != null) {
+        if (width == null) return@LaunchedEffect
+        withFrameNanos { }
+        onPlaced()
+        intoView.bringIntoView(with(density) { Rect(-TAB_MARGIN.toPx(), 0f, (width + TAB_MARGIN).toPx(), ZkDimens.tab.toPx()) })
+    }
+    return intoView
 }
 
 /** One tab. [end] is what the chosen one carries. */

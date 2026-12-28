@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -105,16 +106,9 @@ fun ZkPickerCard(
         ) { if (it) 1f else 0f }
         val scrim = if (c.isDark) c.scrim.copy(alpha = c.scrim.alpha * 0.7f) else Color.Black.copy(alpha = 0.07f)
         val focus = remember { FocusRequester() }
-        if (searchable && autoFocus) {
-            LaunchedEffect(visible) {
-                if (visible) {
-                    try {
-                        focus.requestFocus()
-                    } catch (_: IllegalStateException) {
-                        // Focus target not attached yet.
-                    }
-                }
-            }
+        LaunchedEffect(visible) {
+            // The field may not be there yet.
+            if (visible && searchable && autoFocus) runCatching { focus.requestFocus() }
         }
         Box(Modifier.fillMaxSize()) {
             Box(
@@ -148,23 +142,8 @@ fun ZkPickerCard(
                 val beside = searchable && isRoomShort() && LocalConfiguration.current.screenWidthDp >= SIDE_BY_SIDE_WIDTH
                 PickerParts(
                     beside,
-                    title = {
-                        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (onBack != null) PickerBack(onBack)
-                            ZkText(title, Modifier.weight(1f), style = Zk.type.heading)
-                            titleEnd?.let {
-                                it()
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
-                        }
-                    },
-                    close = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (onBack != null) PickerBack(onBack)
-                            ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
-                        }
-                    },
+                    title = { PickerTitle(title, titleEnd) { PickerWaysOut(onBack, onDismiss, it) } },
+                    close = { PickerWaysOut(onBack, onDismiss) },
                     search = {
                         if (searchable) {
                             ZkSearchField(
@@ -187,21 +166,40 @@ fun ZkPickerCard(
                             content = content,
                         )
                     },
-                    footer = {
-                        Column {
-                            if (beside && titleEnd != null) Box(Modifier.padding(horizontal = 12.dp)) { titleEnd() }
-                            footer?.invoke(this)
-                        }
-                    },
+                    footer = { PickerFooter(titleEnd.takeIf { beside }, footer) },
                 )
             }
         }
     }
 }
 
+/** The title between the ways out: the arrow back goes before it, and what is [end] sits by the close button. */
 @Composable
-private fun PickerBack(onBack: () -> Unit) =
-    ZkIconButton(ZkIcons.ArrowLeft, "Back", onBack, Modifier.offset(x = (-8).dp), look = ZkButtonLook.Plain, size = 36.dp)
+private fun PickerTitle(title: String, end: (@Composable () -> Unit)?, waysOut: @Composable (between: @Composable RowScope.() -> Unit) -> Unit) =
+    Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp)) {
+        waysOut {
+            ZkText(title, Modifier.weight(1f), style = Zk.type.heading)
+            if (end != null) {
+                end()
+                Spacer(Modifier.width(8.dp))
+            }
+        }
+    }
+
+@Composable
+private fun PickerWaysOut(onBack: (() -> Unit)?, onDismiss: () -> Unit, between: @Composable RowScope.() -> Unit = {}) =
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) ZkIconButton(ZkIcons.ArrowLeft, "Back", onBack, Modifier.offset(x = (-8).dp), look = ZkButtonLook.Plain, size = 36.dp)
+        between()
+        ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
+    }
+
+/** Without room for a title, what sits at its end goes over the footer. */
+@Composable
+private fun PickerFooter(titleEnd: (@Composable () -> Unit)?, footer: (@Composable ColumnScope.() -> Unit)?) = Column {
+    if (titleEnd != null) Box(Modifier.padding(horizontal = 12.dp)) { titleEnd() }
+    footer?.invoke(this)
+}
 
 /** Narrower than this, the field and the choices do not fit next to each other. */
 private const val SIDE_BY_SIDE_WIDTH = 480

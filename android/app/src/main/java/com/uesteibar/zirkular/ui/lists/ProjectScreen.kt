@@ -173,45 +173,48 @@ private fun ViewFormOver(
 ) {
     val name = remember { FocusRequester() }
     val sender = remember { FormSender() }
-    val project = page.project
-    if (project != null) {
-        val under = page.saved ?: ViewForm.blank(project.id)
-        val facts = ViewFormFacts(
-            replica = page.replica,
-            filters = page.settings.filters,
-            issueCount = remember(page.everyIssue, page.replica.links, page.settings.filters, page.settings.display, page.now) {
-                issuesHeld(page.everyIssue, page.replica.links, page.settings.filters, page.settings.display.toView(), page.me, page.now).size
-            },
-            refused = page.state.writeRefusedReason,
-            error = sender.error,
-            busy = sender.sending != null,
-        )
-        val events = ViewFormEvents(
-            onName = {
-                sender.error = null
-                if (form != null) onForm(form.named(it))
-            },
-            onAddFilter = filterMenu::openFields,
-            onOpenValues = filterMenu::openValues,
-            onRemove = { gone -> if (form != null) onForm(form.filtered(under) { it.without(gone.field) }) },
-            onSave = { if (form != null && page.canWrite) sender.save(form, page, tools, nav, onForm) },
-            onCancel = {
-                sender.forget()
-                onForm(null)
-            },
-        )
-        ViewFormCard(form, facts, name, events)
-    }
+    val under = page.saved ?: ViewForm.blank(page.projectScope)
+    val change = { edit: (ViewForm) -> ViewForm? -> if (form != null) onForm(edit(form)) }
+    val events = ViewFormEvents(
+        onName = { typed ->
+            sender.error = null
+            change { it.named(typed) }
+        },
+        onAddFilter = filterMenu::openFields,
+        onOpenValues = filterMenu::openValues,
+        onRemove = { gone -> change { it.filtered(under) { filters -> filters.without(gone.field) } } },
+        onSave = { if (form != null && page.canWrite) sender.save(form, page, tools, nav, onForm) },
+        onCancel = {
+            sender.forget()
+            onForm(null)
+        },
+    )
+    if (page.project != null) ViewFormCard(form, formFacts(page, sender), name, events)
     FilterMenu(
         state = filterMenu,
         replica = page.replica,
         projectId = page.projectId,
         filters = page.settings.filters,
-        onFilter = { change ->
-            if (form != null && project != null) onForm(form.filtered(page.saved ?: ViewForm.blank(project.id), change)) else page.settings.filter(change)
-        },
+        onFilter = { edit -> if (form == null) page.settings.filter(edit) else change { it.filtered(under, edit) } },
         takesKeyboard = form != null,
         onClose = { if (form != null) runCatching { name.requestFocus() } },
+    )
+}
+
+@Composable
+private fun formFacts(page: ProjectPage, sender: FormSender): ViewFormFacts {
+    val filters = page.settings.filters
+    val display = page.settings.display
+    val links = page.replica.links
+    return ViewFormFacts(
+        replica = page.replica,
+        filters = filters,
+        issueCount = remember(page.everyIssue, links, filters, display, page.now) {
+            issuesHeld(page.everyIssue, links, filters, display.toView(), page.me, page.now).size
+        },
+        refused = page.state.writeRefusedReason,
+        error = sender.error,
+        busy = sender.sending != null,
     )
 }
 

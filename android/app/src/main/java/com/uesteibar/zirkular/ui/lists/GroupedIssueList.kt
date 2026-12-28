@@ -102,65 +102,48 @@ fun buildGroupedListItems(
     canceledCloses: Boolean = true,
 ): List<GroupedListItem> {
     if (issues.isEmpty()) return emptyList()
-    val out = ArrayList<GroupedListItem>(issues.size + 16)
-
-    fun appendStatusGroups(laneId: String, subset: List<Issue>, leadingDivider: Boolean) {
-        val byStatus = subset.groupBy { it.status }
-        var firstGroup = !leadingDivider
-        for (status in LIST_ORDER) {
-            if (!canceledOpen && status == IssueStatus.Canceled.wire) continue
-            val group = byStatus[status]?.sortedWith(byRank) ?: continue
-            if (group.isEmpty()) continue
-            val isDone = status == IssueStatus.Done.wire
-            val isCanceled = status == IssueStatus.Canceled.wire
-            val open = !isDone || doneOpen
-            if (!firstGroup) {
-                out += GroupedListItem.GroupDivider("$laneId:$status")
-            }
-            firstGroup = false
-            out += GroupedListItem.StatusHeader(
-                laneId = laneId,
-                status = status,
-                count = group.size,
-                collapsible = isDone || (isCanceled && canceledCloses),
-                open = open,
-                recentDoneCount = if (isDone) doneRecent(group, nowMs) else 0,
-            )
-            if (open) {
-                for (item in group) {
-                    out += GroupedListItem.IssueRow(laneId = laneId, issue = item)
-                }
-            }
-        }
-    }
-
-    if (lanes != null) {
-        lanes.forEachIndexed { idx, lane ->
-            val mine = issues.filter(lane.match)
-            val visibleCount = mine.count { canceledOpen || it.status != IssueStatus.Canceled.wire }
-            val closed = isLaneClosed(lane.id)
-            if (idx > 0) {
-                out += GroupedListItem.GroupDivider("lane:${lane.id}")
-            }
-            out += GroupedListItem.LaneHeader(
-                lane = lane,
-                grouping = grouping,
-                count = visibleCount,
-                closed = closed,
-            )
-            if (!closed) {
-                appendStatusGroups(lane.id, mine, leadingDivider = false)
-            }
-        }
-    } else {
-        appendStatusGroups(ALL_LANE, issues, leadingDivider = false)
-    }
-
+    val groups = StatusGroups(doneOpen, canceledOpen, nowMs, canceledCloses)
     val canceledCount = issues.count { it.status == IssueStatus.Canceled.wire }
-    if (canceledCount > 0 && !canceledOpen) {
-        out += GroupedListItem.ShowCanceledFooter(canceledCount)
+    return buildList {
+        if (lanes == null) addAll(groups.of(ALL_LANE, issues))
+        lanes.orEmpty().forEachIndexed { index, lane ->
+            val mine = issues.filter(lane.match)
+            val closed = isLaneClosed(lane.id)
+            if (index > 0) add(GroupedListItem.GroupDivider("lane:${lane.id}"))
+            add(GroupedListItem.LaneHeader(lane, grouping, groups.shownOf(mine), closed))
+            if (!closed) addAll(groups.of(lane.id, mine))
+        }
+        if (canceledCount > 0 && !canceledOpen) add(GroupedListItem.ShowCanceledFooter(canceledCount))
     }
-    return out
+}
+
+/** The groups by status of one lane, or of the whole list. */
+private class StatusGroups(private val doneOpen: Boolean, private val canceledOpen: Boolean, private val nowMs: Long, private val canceledCloses: Boolean) {
+    private val shown = LIST_ORDER.filter { canceledOpen || it != IssueStatus.Canceled.wire }
+
+    fun shownOf(issues: List<Issue>): Int = issues.count { canceledOpen || it.status != IssueStatus.Canceled.wire }
+
+    fun of(laneId: String, issues: List<Issue>): List<GroupedListItem> {
+        val byStatus = issues.groupBy { it.status }
+        val present = shown.filter { it in byStatus }
+        return present.flatMapIndexed { index, status ->
+            val divider = GroupedListItem.GroupDivider("$laneId:$status").takeIf { index > 0 }
+            listOfNotNull(divider) + group(laneId, status, byStatus.getValue(status).sortedWith(byRank))
+        }
+    }
+
+    private fun group(laneId: String, status: String, issues: List<Issue>): List<GroupedListItem> {
+        val isDone = status == IssueStatus.Done.wire
+        val header = GroupedListItem.StatusHeader(
+            laneId = laneId,
+            status = status,
+            count = issues.size,
+            collapsible = isDone || (status == IssueStatus.Canceled.wire && canceledCloses),
+            open = !isDone || doneOpen,
+            recentDoneCount = if (isDone) doneRecent(issues, nowMs) else 0,
+        )
+        return if (header.open) listOf(header) + issues.map { GroupedListItem.IssueRow(laneId, it) } else listOf(header)
+    }
 }
 
 /** High-performance virtualized grouped issue list used by My issues and Project list view. */

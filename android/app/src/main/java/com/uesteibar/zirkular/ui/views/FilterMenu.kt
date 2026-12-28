@@ -190,20 +190,21 @@ private fun ChoiceIcon(choice: FilterChoice, replica: Replica) {
 private fun OpSwitch(isNot: Boolean, onPick: (isNot: Boolean) -> Unit) {
     val c = Zk.colors
     Row(Modifier.clip(CircleShape).background(c.sel).padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (not in listOf(false, true)) {
-            val on = not == isNot
-            Box(
-                Modifier
-                    .then(if (on) Modifier.zkFloating(CircleShape) else Modifier.clip(CircleShape))
-                    .selectable(on, role = Role.RadioButton) { onPick(not) }
-                    .height(32.dp)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                ZkText(if (not) "is not" else "is", style = Zk.type.label, color = if (on) c.t1 else c.t3)
-            }
-        }
+        Op("is", on = !isNot) { onPick(false) }
+        Op("is not", on = isNot) { onPick(true) }
     }
+}
+
+@Composable
+private fun Op(words: String, on: Boolean, onPick: () -> Unit) = Box(
+    Modifier
+        .then(if (on) Modifier.zkFloating(CircleShape) else Modifier.clip(CircleShape))
+        .selectable(on, role = Role.RadioButton, onClick = onPick)
+        .height(32.dp)
+        .padding(horizontal = 12.dp),
+    contentAlignment = Alignment.Center,
+) {
+    ZkText(words, style = Zk.type.label, color = if (on) Zk.colors.t1 else Zk.colors.t3)
 }
 
 fun filterIcon(field: FilterField?): ImageVector = when (field) {
