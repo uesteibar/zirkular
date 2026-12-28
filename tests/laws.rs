@@ -3493,7 +3493,6 @@ proptest! {
     }
 }
 
-/// The ids a kind of delete event names, in log order (`issue_key` for issues).
 /// How one step broke law 41, if it did.
 fn views_broken(o: &Outcome, after: &Snapshot) -> Option<String> {
     let before = o.world_before;
@@ -3521,6 +3520,7 @@ fn views_broken(o: &Outcome, after: &Snapshot) -> Option<String> {
     broken.then(|| format!("after {:?}: {:?}", o.command, o.events()))
 }
 
+/// The ids a kind of delete event names, in log order (`issue_key` for issues).
 fn deleted_ids(events: &[Event], kind: &str) -> Vec<String> {
     events
         .iter()
