@@ -207,7 +207,7 @@ export function Sidebar() {
               </>
             )}
             {shared.map((p) => (
-              <ProjectRow key={p.id} project={p} active={on(path.project(p.id), true)} />
+              <ProjectRow key={p.id} project={p} active={on(path.project(p.id))} />
             ))}
           </>
         )}

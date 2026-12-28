@@ -72,6 +72,7 @@ import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.text.TextDrafts
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.session.StoredSession
+import com.uesteibar.zirkular.session.latestViewKey
 import com.uesteibar.zirkular.session.elsewhere
 import com.uesteibar.zirkular.ui.move.rememberKeyMoves
 import com.uesteibar.zirkular.ui.move.ProjectMoveState
@@ -179,6 +180,8 @@ fun Shell(
     pulse: PulseStore,
     onRefreshSession: () -> Unit,
     onSignOut: () -> Unit,
+    savedViews: StateFlow<Map<String, LatestView>> = remember { MutableStateFlow(emptyMap()) },
+    onPersistView: (ReplicaKey, LatestView) -> Unit = { _, _ -> },
     savedScopes: StateFlow<Map<ScopePage, Set<String>>> = remember { MutableStateFlow(emptyMap()) },
     onPersistScope: (ScopePage, Set<String>) -> Unit = { _, _ -> },
     savedLayouts: StateFlow<Map<String, ProjectLayout>> = remember { MutableStateFlow(emptyMap()) },
@@ -250,18 +253,21 @@ fun Shell(
     val scope = carry.writeScope
     val waitingRows by waiting.collectAsStateWithLifecycle()
     val others = remember(waitingRows, session.workspace) { elsewhere(waitingRows, session.workspace) }
-    // The next workspace opens on the page the last one was on, over the start page, as a tap on its tab does.
-    var placed by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!placed && carry.place != Place.start) nav.goTo(carry.place)
-        placed = true
-    }
-    LaunchedEffect(route, placed) {
-        val at = Place.of(route) ?: return@LaunchedEffect
-        if (placed && at.staysOnSwitch) carry.place = at
-    }
     val openIssueKey = entry?.takeIf { route == ISSUE_ROUTE_PATTERN }
         ?.let { keyMoves.shown(it.id, it.arguments?.getString("key").orEmpty()) }
+    LatestViewEffects(
+        nav = nav,
+        carry = carry,
+        inbox = inboxUi,
+        entry = entry,
+        openIssueKey = openIssueKey,
+        replica = replicaState,
+        workspaceId = session.workspace?.id.orEmpty(),
+        me = session.member.id,
+        latest = { savedViews.value[latestViewKey(session.replicaKey)] },
+        onRemember = { onPersistView(session.replicaKey, it) },
+        linked = openLink != null,
+    )
     LaunchedEffect(entry, openIssueKey) {
         when (route) {
             ISSUE_ROUTE_PATTERN -> {
@@ -1118,7 +1124,7 @@ private fun MenuRow(target: Place, current: Place, go: (Place) -> Unit) =
     ZkMenuRow(target.icon, target.label, onClick = { go(target) }, selected = target == current)
 
 /** Top-level places swap in place: one entry per place, each keeps its state when you come back. */
-private fun NavHostController.goTo(place: Place) = navigate(place.route) {
+internal fun NavHostController.goTo(place: Place) = navigate(place.route) {
     popUpTo(graph.findStartDestination().id) { saveState = true }
     launchSingleTop = true
     restoreState = true

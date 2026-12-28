@@ -18,6 +18,7 @@ const SHAPES = [
   [ROUTE.decision, 'request', 'id'],
   [ROUTE.project, 'project', 'id'],
   [ROUTE.epic, 'project', 'id'],
+  [ROUTE.view, 'project', 'id'],
 ] as const
 
 const decoded = (step: string) => {

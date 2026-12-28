@@ -15,9 +15,6 @@ export const ALL_GROUPINGS = ['project', 'none', 'assignee'] as const
 export type Grouping = (typeof GROUPINGS)[number] | (typeof ALL_GROUPINGS)[number]
 export const GROUPING_LABEL: Record<Grouping, string> = { none: 'None', epic: 'Epic', assignee: 'Assignee', project: 'Project' }
 
-/** The scope of the all-projects page: its filters, and the Done and lane state of its board and list. */
-export const ALL_SCOPE = 'all'
-
 /** The lane of every issue when the board is not split. */
 export const ALL_LANE = '_all'
 /** The lane of the issues without an epic or an assignee. */
@@ -34,10 +31,7 @@ export type Lane = {
   match: (i: Issue) => boolean
 }
 
-/** On an epic page every issue has the same epic, so splitting by epic means nothing. */
-export const effectiveGrouping = (g: Grouping, onEpic: boolean): Grouping => (g === 'epic' && onEpic ? 'none' : g)
-
-/** The lanes of a board: of one project, or with no `projectId` of every project `me` sees. */
+/** The lanes of the issues a page shows: of one project, or with no `projectId` of every project `me` sees. */
 export function laneDefs(r: Replica, projectId: string | undefined, issues: Issue[], by: Grouping, me = ''): Lane[] {
   if (by === 'none') return [{ id: ALL_LANE, label: '', set: undefined, match: () => true }]
   let lanes: Lane[]
@@ -77,7 +71,14 @@ export function laneDefs(r: Replica, projectId: string | undefined, issues: Issu
     ]
   }
   // A lane with nothing in it would only take room.
-  return lanes.filter((l) => issues.some((i) => i.status !== 'canceled' && l.match(i)))
+  return lanes.filter((l) => issues.some(l.match))
+}
+
+/** What a drop on a lane's cells sets (the epic or the assignee the lane stands for), or stays within (its project). */
+export function laneData(lane: Lane) {
+  const [field, value] = Object.entries(lane.set ?? {})[0] ?? []
+  if (lane.project) return { 'data-project': lane.project }
+  return field ? { 'data-set-field': field, 'data-set-value': (value as string | null) ?? '' } : {}
 }
 
 /** The key the collapsed state of a lane is stored under. */

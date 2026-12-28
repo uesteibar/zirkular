@@ -48,7 +48,7 @@ export function Palette() {
     else if (c.id === 'add-sub-issue' && openIssue) startSubIssue(openIssue)
     else if (c.id === 'edit-title') startEditing('title')
     else if (c.id === 'edit-description') startEditing('description')
-    else if (c.id === 'create-epic' && projectId) openNewEpic({ projectId, anchor: document.querySelector('.epic-add') })
+    else if (c.id === 'create-epic' && projectId) openNewEpic({ projectId, anchor: document.querySelector('[data-act="new-epic"], .crumb-more') })
     else if (c.id === 'new-project') useUi.getState().setNewProject(true)
     else if (c.id === 'connect') useUi.getState().setConnect(true)
     else requestNewIssue()

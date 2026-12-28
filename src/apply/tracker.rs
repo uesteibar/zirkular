@@ -134,17 +134,22 @@ const UNSET_ZONE: &str = "Factory";
 /// An IANA time zone, in the spelling of the zone database: a phone reads
 /// only that one.
 fn due_tz(value: &str) -> Result<String> {
-    TimeZone::get(value)
-        .ok()
-        .filter(|zone| !zone.is_unknown())
+    zone_named(value)
         .and_then(|zone| zone.iana_name().map(str::to_string))
-        .filter(|name| name != UNSET_ZONE)
         .ok_or_else(|| {
             Error::Unprocessable(format!(
                 "due_tz {value:?} is not a time zone: give an IANA name, such as \
                  \"Europe/Madrid\" or \"America/New_York\""
             ))
         })
+}
+
+/// The zone `value` names, when it is an IANA one this server knows.
+pub(crate) fn zone_named(value: &str) -> Option<TimeZone> {
+    TimeZone::get(value)
+        .ok()
+        .filter(|zone| !zone.is_unknown())
+        .filter(|zone| zone.iana_name().is_some_and(|name| name != UNSET_ZONE))
 }
 
 /// The moment of a clock time in a zone (ms). A time the clocks skip moves
@@ -374,6 +379,7 @@ pub(super) fn delete_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
     }
     let contents = ProjectContents {
         epics: tx.project_epics(&project.id)?,
+        views: tx.project_views(&project.id)?,
         project: project.clone(),
         issues,
     };

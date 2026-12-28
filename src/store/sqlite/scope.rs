@@ -193,16 +193,9 @@ pub fn scope_of(
         Some(issue.project().to_string())
     } else if let Some(id) = text("project_id") {
         Some(id.to_string())
-    } else if kind == events::EPIC_UPDATED {
+    } else if let Some(table) = updated_table(kind) {
         conn.query_row(
-            "SELECT project_id FROM epics WHERE id = ?1",
-            [text("id").unwrap_or_default()],
-            |r| r.get(0),
-        )
-        .optional()?
-    } else if kind == events::RECURRENCE_UPDATED {
-        conn.query_row(
-            "SELECT project_id FROM recurrences WHERE id = ?1",
+            &format!("SELECT project_id FROM {table} WHERE id = ?1"),
             [text("id").unwrap_or_default()],
             |r| r.get(0),
         )
@@ -212,12 +205,44 @@ pub fn scope_of(
     })
 }
 
+/// The table that says which project an update without one is about.
+fn updated_table(kind: &str) -> Option<&'static str> {
+    match kind {
+        events::EPIC_UPDATED => Some("epics"),
+        events::RECURRENCE_UPDATED => Some("recurrences"),
+        events::VIEW_UPDATED => Some("views"),
+        _ => None,
+    }
+}
+
+/// The scope of an old event, from its `(id, project_id)` and from the projects,
+/// epics and views the log made before it.
+fn scope_from_log(
+    kind: &str,
+    issue_key: Option<&str>,
+    (id, project_id): (Option<String>, Option<String>),
+    project_by_key: &HashMap<String, String>,
+    project_of: &HashMap<String, String>,
+) -> Option<String> {
+    if kind.starts_with(PROJECT_KINDS) {
+        id
+    } else if let Some((prefix, _)) = issue_key.and_then(|k| k.rsplit_once('-')) {
+        project_by_key.get(prefix).cloned()
+    } else if project_id.is_some() {
+        project_id
+    } else if kind == events::EPIC_UPDATED || kind == events::VIEW_UPDATED {
+        id.and_then(|id| project_of.get(&id).cloned())
+    } else {
+        None
+    }
+}
+
 /// Give every event written before scopes covered shared projects the scope
 /// `scope_of` would have given it, in one pass over the log. Projects and
-/// epics are found by what the log made of them, deleted ones included.
+/// epics and views are found by what the log made of them, deleted ones included.
 pub fn backfill_scopes(conn: &Connection) -> Result<()> {
     let mut project_by_key: HashMap<String, String> = HashMap::new();
-    let mut project_of_epic: HashMap<String, String> = HashMap::new();
+    let mut project_of: HashMap<String, String> = HashMap::new();
     let mut scopes: Vec<(i64, String)> = vec![];
     {
         let mut stmt = conn.prepare(
@@ -238,26 +263,21 @@ pub fn backfill_scopes(conn: &Connection) -> Result<()> {
                     project_by_key.insert(key, id.clone());
                 }
             }
-            if kind == events::EPIC_CREATED {
+            if kind == events::EPIC_CREATED || kind == events::VIEW_CREATED {
                 if let (Some(id), Some(project)) = (&id, &project_id) {
-                    project_of_epic.insert(id.clone(), project.clone());
+                    project_of.insert(id.clone(), project.clone());
                 }
             }
             if scoped {
                 continue;
             }
-            let scope = if kind.starts_with(PROJECT_KINDS) {
-                id
-            } else if let Some((prefix, _)) = issue_key.as_deref().and_then(|k| k.rsplit_once('-'))
-            {
-                project_by_key.get(prefix).cloned()
-            } else if project_id.is_some() {
-                project_id
-            } else if kind == events::EPIC_UPDATED {
-                id.and_then(|id| project_of_epic.get(&id).cloned())
-            } else {
-                None
-            };
+            let scope = scope_from_log(
+                &kind,
+                issue_key.as_deref(),
+                (id, project_id),
+                &project_by_key,
+                &project_of,
+            );
             if let Some(scope) = scope {
                 scopes.push((seq, scope));
             }
@@ -468,6 +488,7 @@ pub fn snapshot_in(conn: &Connection, viewer: Viewer) -> Result<Snapshot> {
         .partition(|p| hidden.project(&p.id));
     snapshot.projects = projects;
     snapshot.epics.retain(|e| !hidden.project(&e.project_id));
+    snapshot.views.retain(|v| !hidden.project(&v.project_id));
     snapshot.issues.retain(|i| !hidden.project(&i.project_id));
     snapshot.comments.retain(|c| !hidden.issue(&c.issue_id));
     snapshot.requests.retain(|r| !hidden.issue(&r.issue_id));
@@ -753,6 +774,66 @@ mod tests {
     }
 
     #[test]
+    fn the_backfill_scopes_an_update_by_what_the_log_made_before_it() {
+        use crate::apply::fixtures::payload_id;
+        let team = busy_team();
+        let store = &team.store;
+        let ana = team.human();
+        let project = store.projects().unwrap().into_iter();
+        let project = project.map(|p| (p.key, p.id)).find(|(k, _)| k == "TST");
+        let project = project.unwrap().1;
+        let run = |command| apply(store, &ana, command).unwrap();
+        let first = |command| run(command).remove(0);
+        let epic = payload_id(&first(Command::CreateEpic {
+            project_id: project.clone(),
+            name: "Launch".into(),
+            description: None,
+        }));
+        run(Command::UpdateEpic {
+            id: epic,
+            name: Some("Ship".into()),
+            description: None,
+            archived: None,
+        });
+        let view = payload_id(&first(Command::CreateView {
+            project_id: project.clone(),
+            name: "Mine".into(),
+            filters: vec![],
+            display: Default::default(),
+        }));
+        run(Command::UpdateView {
+            id: view,
+            name: Some("Ours".into()),
+            filters: None,
+            display: None,
+            before: None,
+            after: None,
+        });
+
+        let conn = store.conn();
+        let scopes = || -> Vec<(String, Option<String>)> {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT kind, scope FROM events
+                     WHERE kind LIKE 'epic.%' OR kind LIKE 'view.%' ORDER BY seq",
+                )
+                .unwrap();
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)));
+            rows.unwrap().map(|r| r.unwrap()).collect()
+        };
+        let written = scopes();
+        assert_eq!(written.len(), 4);
+        assert!(written.iter().all(|(_, s)| s.as_ref() == Some(&project)));
+        conn.execute_batch(&format!(
+            "DROP TRIGGER events_no_update; UPDATE events SET scope = NULL; {};",
+            super::NO_UPDATE
+        ))
+        .unwrap();
+        super::backfill_scopes(&conn).unwrap();
+        assert_eq!(scopes(), written);
+    }
+
+    #[test]
     fn after_the_upgrade_every_agent_still_sees_every_shared_project_and_its_events() {
         use crate::model::AgentAccess;
         let team = busy_team();
@@ -810,7 +891,7 @@ mod tests {
             .conn()
             .query_row(
                 "SELECT COUNT(*) FROM events WHERE scope IS NULL
-                   AND (issue_key IS NOT NULL OR kind LIKE 'project.%' OR kind LIKE 'epic.%')",
+                   AND (issue_key IS NOT NULL OR kind LIKE 'project.%' OR kind LIKE 'epic.%' OR kind LIKE 'view.%')",
                 [],
                 |r| r.get(0),
             )

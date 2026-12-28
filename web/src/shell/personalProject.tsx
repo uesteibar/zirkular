@@ -6,7 +6,7 @@ import { useSession } from '../session'
 import { Icon } from '../ui/icons'
 import { IconMore } from '../ui/icons-more'
 import { openMenu } from '../ui/menu'
-import { ARCHIVED_EPICS, archivedEpicsItem, openArchivedEpics } from './archivedEpicsItem'
+import { EPICS, epicsItem, openEpics } from './epicsItem'
 import { openRecurring, RECURRING, recurringItem } from './recurringItem'
 import { useUi } from '../ui/state'
 import '../styles/personal.css'
@@ -24,7 +24,7 @@ export function PersonalProjectRow({ project }: { project: Project }) {
   const rail = useUi((s) => s.sideRail)
   const { pathname } = useLocation()
   if (renaming) return <PersonalRename project={project} />
-  const active = !!matchPath({ path: path.project(project.id), end: true }, pathname)
+  const active = !!matchPath({ path: path.project(project.id), end: false }, pathname)
   return (
     <div className="nav-row personal-row">
       <Link
@@ -58,12 +58,12 @@ export function openPersonalMenu(project: Project, anchor: Element) {
       // Only the owner lets agents in or out: the server refuses anyone else.
       ...(choosesAgents(project, useSession.getState().member) ? [{ id: MENU_INVITE, label: ALLOWED_AGENTS, lead: <Icon name="plug" size="sm" /> }] : []),
       ...recurringItem(project.id),
-      ...archivedEpicsItem(project.id),
+      ...epicsItem(project.id),
     ],
     selected: () => [],
     onPick: (id) => {
       if (id === MENU_RENAME) useUi.getState().setRenaming(project.id)
-      else if (id === ARCHIVED_EPICS) openArchivedEpics(project.id)
+      else if (id === EPICS) openEpics(project.id)
       else if (id === RECURRING) openRecurring(project.id)
       // The menu closes right after this runs, and would close the picker with it.
       else setTimeout(() => openAgentsMenu(project.id, anchor))

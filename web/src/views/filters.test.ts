@@ -1,67 +1,71 @@
-import { describe, expect, it } from 'vitest'
-import type { Issue } from '../replica/types'
-import type { IssueLink } from '../replica/types'
-import { applyFilters, hasFilters, NONE, NO_FILTERS, toggled, useFilters, withoutSubIssues } from './filters'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { Issue, IssueLink, ViewDisplay, ViewFilter } from '../replica/types'
+import { inView, sameFilters, toggleValue, withoutField, withOp } from './filters'
 
-const issue = (key: string, over: Partial<Issue>): Issue => ({ key, assignee_id: null, epic_id: null, labels: [], ...over }) as Issue
+type Parity = {
+  now: number
+  zone: string
+  reader: string
+  issues: Issue[]
+  links: IssueLink[]
+  cases: { name: string; filters: ViewFilter[]; display: ViewDisplay; keys: string[] }[]
+}
 
-const issues = [
-  issue('Z-1', { assignee_id: 'm_ane', epic_id: 'e_v1', labels: ['backend'] }),
-  issue('Z-2', { assignee_id: 'm_tenex', labels: ['backend', 'design'] }),
-  issue('Z-3', { epic_id: 'e_v1', labels: ['frontend'] }),
-  issue('Z-4', {}),
-]
-const keys = (f: Parameters<typeof applyFilters>[1]) => applyFilters(issues, f).map((i) => i.key)
+const parity = JSON.parse(readFileSync(fileURLToPath(new URL('../../../android/parity/view-filters.json', import.meta.url)), 'utf8')) as Parity
 
-describe('applyFilters', () => {
-  it('keeps everything when nothing is selected', () => expect(keys(NO_FILTERS)).toEqual(['Z-1', 'Z-2', 'Z-3', 'Z-4']))
-  it('matches any value within one kind', () => expect(keys({ ...NO_FILTERS, assignee: ['m_ane', 'm_tenex'] })).toEqual(['Z-1', 'Z-2']))
-  it('needs every kind to match', () => expect(keys({ ...NO_FILTERS, label: ['backend'], epic: ['e_v1'] })).toEqual(['Z-1']))
-  it('matches an issue that has any of the selected labels', () => expect(keys({ ...NO_FILTERS, label: ['design', 'frontend'] })).toEqual(['Z-2', 'Z-3']))
-  it('offers "none" for issues without an assignee or an epic', () => {
-    expect(keys({ ...NO_FILTERS, assignee: [NONE] })).toEqual(['Z-3', 'Z-4'])
-    expect(keys({ ...NO_FILTERS, epic: [NONE] })).toEqual(['Z-2', 'Z-4'])
+/** The same list holds the server and the phone to one rule. */
+describe('the issues a view holds', () => {
+  const home = process.env.TZ
+  beforeAll(() => void (process.env.TZ = parity.zone))
+  afterAll(() => {
+    if (home === undefined) delete process.env.TZ
+    else process.env.TZ = home
+  })
+
+  it.each(parity.cases)('$name', ({ filters, display, keys }) => {
+    const held = inView({ filters, ...display }, parity.links, { me: parity.reader, now: parity.now })
+    expect(parity.issues.filter(held).map((i) => i.key)).toEqual(keys)
   })
 })
 
-describe('toggled', () => {
-  it('adds a value, then removes it', () => {
-    const on = toggled(NO_FILTERS, 'label', 'backend')
-    expect(on.label).toEqual(['backend'])
-    expect(toggled(on, 'label', 'backend').label).toEqual([])
-  })
-  it('leaves the other kinds alone', () => expect(toggled({ ...NO_FILTERS, epic: ['e_v1'] }, 'label', 'x').epic).toEqual(['e_v1']))
+it('keeps a label called "None" apart from no label', () => {
+  const [labeled] = parity.issues
+  const bare = { filters: [{ field: 'label', op: 'is', values: ['none'] } as ViewFilter], canceled: false, sub_issues: true }
+  expect(inView(bare, [], { me: 'u1', now: 0 })({ ...labeled!, labels: ['None'] })).toBe(false)
 })
 
-describe('hasFilters', () => {
-  it('is true once any kind has a value', () => {
-    expect(hasFilters(NO_FILTERS)).toBe(false)
-    expect(hasFilters(toggled(NO_FILTERS, 'assignee', 'm_ane'))).toBe(true)
-  })
-})
+const is = (field: ViewFilter['field'], ...values: string[]): ViewFilter => ({ field, op: 'is', values })
 
-describe('the selection of the all-projects page', () => {
-  it('is kept under its own scope, apart from every project page', () => {
-    useFilters.setState({ byProject: {} })
-    const { toggle, clear } = useFilters.getState()
-    toggle('all', 'assignee', 'm_ane')
-    toggle('all', 'label', 'backend')
-    toggle('p1', 'label', 'design')
-    expect(useFilters.getState().byProject.all).toEqual({ epic: [], assignee: ['m_ane'], label: ['backend'] })
-    expect(applyFilters(issues, useFilters.getState().byProject.all!).map((i) => i.key)).toEqual(['Z-1'])
-    clear('all')
-    expect(useFilters.getState().byProject.all).toEqual(NO_FILTERS)
-    expect(useFilters.getState().byProject.p1!.label).toEqual(['design'])
+describe('changing a list of filters', () => {
+  it('ticks a value into the filter of its field, or into a new one at the end', () => {
+    const one = toggleValue([is('label', 'bug')], 'status', 'todo')
+    expect(one).toEqual([is('label', 'bug'), is('status', 'todo')])
+    expect(toggleValue(one, 'label', 'ui')).toEqual([is('label', 'bug', 'ui'), is('status', 'todo')])
+  })
+
+  it('takes the filter away with its last value', () => {
+    expect(toggleValue([is('label', 'bug', 'ui')], 'label', 'bug')).toEqual([is('label', 'ui')])
+    expect(toggleValue([is('label', 'ui'), is('due', 'today')], 'label', 'ui')).toEqual([is('due', 'today')])
+  })
+
+  it('switches is and is not, and takes a filter out, leaving the others', () => {
+    const list = [is('label', 'bug'), is('due', 'today')]
+    expect(withOp(list, 'label', 'is_not')).toEqual([{ ...is('label', 'bug'), op: 'is_not' }, is('due', 'today')])
+    expect(withoutField(list, 'label')).toEqual([is('due', 'today')])
   })
 })
 
-describe('withoutSubIssues', () => {
-  const links = [{ kind: 'parent', from: 'Z-2', to: 'Z-1' }, { kind: 'blocks', from: 'Z-3', to: 'Z-4' }] as IssueLink[]
-  it('drops the issues that have a parent link, and keeps the rest', () => {
-    expect(withoutSubIssues(issues, links).map((i) => i.key)).toEqual(['Z-1', 'Z-3', 'Z-4'])
+describe('two lists of filters say the same', () => {
+  it('whatever the order of the filters and of their values', () => {
+    expect(sameFilters([is('label', 'a', 'b'), is('due', 'today')], [is('due', 'today'), is('label', 'b', 'a')])).toBe(true)
   })
-  it('keeps a sub-issue out even when a filter selects it', () => {
-    const shown = withoutSubIssues(applyFilters(issues, { ...NO_FILTERS, assignee: ['m_tenex'] }), links)
-    expect(shown).toEqual([])
-  })
+  it.each([
+    ['another value', [is('label', 'b')]],
+    ['one value more', [is('label', 'a', 'b')]],
+    ['the opposite', [{ ...is('label', 'a'), op: 'is_not' as const }]],
+    ['another filter', [is('label', 'a'), is('due', 'today')]],
+    ['none', []],
+  ])('not with %s', (_, other) => expect(sameFilters([is('label', 'a')], other)).toBe(false))
 })

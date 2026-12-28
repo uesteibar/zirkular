@@ -1,6 +1,7 @@
 import type { Segment } from '../shell/inboxNav'
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
+import type { Lane } from '../replica/move'
 import type { Status } from '../replica/types'
 import { ALL_GROUPINGS, GROUPINGS, type Grouping } from '../views/board/lanes'
 import { parseSidebarWidth, SIDEBAR_DEFAULT_WIDTH, type SidebarShape } from '../shell/sidebarWidth'
@@ -100,8 +101,6 @@ type UiState = {
   /** Layouts chosen in this visit, by page; a page not here reads its stored value (`layoutOf`). */
   layouts: Record<string, Layout>
   setLayout: (page: string, layout: Layout) => void
-  /** Board and List swap; Daily goes to Board. */
-  toggleLayout: (page: string) => void
   /** Daily groupings chosen in this visit, by page, read through `dailyGroupOf`. */
   dailyGroups: Record<string, DailyGrouping>
   setDailyGroup: (page: string, by: DailyGrouping) => void
@@ -131,8 +130,9 @@ type UiState = {
   toggleLane: (key: string) => void
   /** The new-issue dialog, with the status the opener asked for, and the day Daily showed. */
   /** `repeat` opens the dialog with its Repeat picker open: a new recurring issue. */
-  newIssue: { status?: Status; project?: string; due?: string; repeat?: boolean; pick?: IssuePick } | null
-  openNewIssue: (status?: Status, project?: string) => void
+  newIssue: { status?: Status; project?: string; due?: string; repeat?: boolean; pick?: IssuePick; lane?: Lane } | null
+  /** `lane` is the epic or the assignee of the lane its `+` is in. */
+  openNewIssue: (status?: Status, project?: string, lane?: Lane) => void
   /** A new issue for this assignee in this project, whatever a kept draft picked. */
   openIssueFor: (pick: IssuePick) => void
   openNewRecurring: (project: string) => void
@@ -196,7 +196,6 @@ export const useUi = create<UiState>((set, get) => ({
     remember(pageKey(LAYOUT_KEY, page), layout)
     set((s) => ({ layouts: { ...s.layouts, [page]: layout } }))
   },
-  toggleLayout: (page) => get().setLayout(page, layoutOf(page) === 'board' ? 'list' : 'board'),
   dailyGroups: {},
   setDailyGroup(page, by) {
     if (!dailyGroupings(page).includes(by)) return
@@ -233,7 +232,7 @@ export const useUi = create<UiState>((set, get) => ({
   laneClosed: {},
   toggleLane: (key) => set((s) => ({ laneClosed: { ...s.laneClosed, [key]: !s.laneClosed[key] } })),
   newIssue: null,
-  openNewIssue: (status, project) => set({ newIssue: { status, project, due: get().dailyDay ?? undefined }, palette: false }),
+  openNewIssue: (status, project, lane) => set({ newIssue: { status, project, lane, due: get().dailyDay ?? undefined }, palette: false }),
   openIssueFor: (pick) => set({ newIssue: { pick, due: get().dailyDay ?? undefined }, palette: false }),
   openNewRecurring: (project) => set({ newIssue: { project, repeat: true }, palette: false }),
   closeNewIssue: () => set({ newIssue: null }),

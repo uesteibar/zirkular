@@ -7,6 +7,7 @@ type Removal = { gone: string; back: string; holds: (r: Replica, id: string) => 
 const REMOVALS: Removal[] = [
   { gone: KIND.issueDeleted, back: KIND.issueRestored, holds: (r, id) => !!r.issues[id] },
   { gone: KIND.epicDeleted, back: KIND.epicRestored, holds: (r, id) => !!r.epics[id] },
+  { gone: KIND.viewDeleted, back: KIND.viewRestored, holds: (r, id) => !!r.views[id] },
   { gone: KIND.projectDeleted, back: KIND.projectRestored, holds: (r, id) => !!r.projects[id] },
   { gone: KIND.fileRemoved, back: KIND.fileRestored, holds: (r, id) => !!r.files[id] },
   { gone: KIND.recurrenceDeleted, back: KIND.recurrenceRestored, holds: (r, id) => !!r.recurrences[id] },

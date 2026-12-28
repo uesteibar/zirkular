@@ -11,9 +11,10 @@ import { QUIET_FOCUS_ATTR } from '../ui/layers'
 import { useMenu } from '../ui/menu'
 import { isMobile, useUi } from '../ui/state'
 import { removeIssue } from '../views/removeIssue'
+import { toggleLayout, wayBack } from '../views/saved/page'
 import { isCopyLinkChord } from './copyLinkChord'
 import { openIssueMenu, type IssueMenuKind } from './issueMenus'
-import { isAt, issueAt, path, projectAt, ROUTE } from './routes'
+import { isAt, issueAt, issuesPageAt, path, projectAt, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
 import { chordPlace, placeOf } from './workspaceKeys'
 import { openWorkspaceAt } from './WorkspaceSwitcher'
@@ -55,6 +56,12 @@ function moveOnBoard(board: Element, from: HTMLElement, move: BoardMove) {
 
 /** Pages that handle their own keys, Esc included. */
 const OWN_KEYS = [ROUTE.decisions, ROUTE.inbox]
+
+/** Where a key leads after G. */
+const GO_TO: Partial<Record<string, () => string>> = { d: () => path.decisions(), i: () => path.inbox(), p: () => path.pulse, m: () => path.my }
+
+/** The layout of the page on screen; on another page of the project, that of its All issues. */
+const swapLayout = (pathname: string, project: string) => toggleLayout(issuesPageAt(pathname) ?? { projectId: project, viewId: null })
 
 /** The app-wide keyboard shortcuts. Views with their own keys (Decisions, the Inbox) handle those themselves. */
 export function useGlobalKeys() {
@@ -106,9 +113,9 @@ export function useGlobalKeys() {
       }
       if (ui.palette || ui.connect || ui.newIssue || useMenu.getState().menu) return
       const project = projectAt(here.current)
-      if (mod && e.key.toLowerCase() === 'b' && project) {
+      if (mod && e.key.toLowerCase() === 'b' && project && !e.defaultPrevented) {
         e.preventDefault()
-        ui.toggleLayout(project)
+        swapLayout(here.current, project)
         return
       }
       const t = e.target as HTMLElement
@@ -126,10 +133,8 @@ export function useGlobalKeys() {
       const openIssue = issueAt(route)
       if (goPending.current) {
         goPending.current = false
-        if (e.key === 'd') void navigate(path.decisions())
-        if (e.key === 'i') void navigate(path.inbox())
-        if (e.key === 'p') void navigate(path.pulse)
-        if (e.key === 'm') void navigate(path.my)
+        const page = GO_TO[e.key]
+        if (page) void navigate(page())
         const place = placeOf(e)
         if (place !== null) {
           // Decisions and the Inbox listen on the window: a digit there answers the request on the page.
@@ -159,7 +164,7 @@ export function useGlobalKeys() {
         if (e.defaultPrevented || document.querySelector(DIALOG)) return
         if (openIssue) {
           const i = useReplica.getState().view.issues[openIssue]
-          void navigate(i ? path.project(i.project_id, i.epic_id) : path.decisions())
+          void navigate(i ? wayBack(i.project_id) : path.decisions())
         } else if (isAt(ROUTE.decision, route)) void navigate(path.decisions())
         return
       }

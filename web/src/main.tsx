@@ -14,6 +14,7 @@ import './styles/backlog.css'
 import './styles/inboxGroup.css'
 import './styles/bundle.css'
 import './styles/requests.css'
+import './styles/views.css'
 import './views/daily/daily.css'
 import './views/pulse/pulse.css'
 

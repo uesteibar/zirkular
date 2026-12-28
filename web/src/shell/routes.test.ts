@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { groupId } from '../views/requestGroups'
-import { oldInboxRedirect, path, pathIn, redirectTo, samePageIn } from './routes'
+import { issuesPageAt, oldInboxRedirect, path, pathIn, redirectTo, samePageIn } from './routes'
 import { setCurrentWorkspace } from './workspace'
 
 afterEach(() => setCurrentWorkspace(''))
@@ -8,11 +8,13 @@ afterEach(() => setCurrentWorkspace(''))
 describe('path', () => {
   it('leads to the pages of the workspace on screen', () => {
     setCurrentWorkspace('home')
-    expect([path.my, path.decisions(), path.issue('ZIR-1'), path.project('p1', 'e1'), path.settings]).toEqual([
+    expect([path.my, path.decisions(), path.issue('ZIR-1'), path.epic('p1', 'e1'), path.view('p1', 'v1'), path.epics('p1'), path.settings]).toEqual([
       '/home/my',
       '/home/decisions',
       '/home/issue/ZIR-1',
       '/home/project/p1/epic/e1',
+      '/home/project/p1/view/v1',
+      '/home/project/p1/epics',
       '/home/settings',
     ])
   })
@@ -21,6 +23,15 @@ describe('path', () => {
     setCurrentWorkspace('home')
     expect(pathIn('lab').inbox('LAB-2')).toBe('/lab/inbox/LAB-2')
   })
+})
+
+describe('the page of issues on screen', () => {
+  it.each([
+    ['/home/project/p1', { projectId: 'p1', viewId: null }],
+    ['/home/project/p1/view/v1', { projectId: 'p1', viewId: 'v1' }],
+    ['/home/project/p1/epics', null],
+    ['/home/issue/ZIR-1', null],
+  ])('at %s is %o', (pathname, page) => expect(issuesPageAt(pathname)).toEqual(page))
 })
 
 describe('redirectTo', () => {

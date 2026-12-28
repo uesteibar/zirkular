@@ -42,6 +42,7 @@ use crate::issue_files;
 use crate::model::{Kind, PROJECT_ICONS};
 use crate::reader::WORKSPACE_PARAM;
 use crate::refusal;
+use crate::views;
 
 mod catalog;
 mod instructions;
@@ -113,7 +114,7 @@ const WORKSPACE_FIELD: &str = "The workspace this happens in: a `slug` from `wor
 struct WorkspaceArgs {
     /// The `slug` of one of your `workspaces`, like `home`: show that one. Leave it out to learn the slugs: you get `workspaces`, and when you are in only one, all of it.
     workspace: Option<String>,
-    /// Project id or key: also return its epics.
+    /// Project id or key: also return its epics and saved views. A view there is only its filters: for the issues in it, call `list_issues` with `view`.
     project: Option<String>,
 }
 
@@ -179,6 +180,12 @@ struct ListIssuesArgs {
     /// Recurrence id: only its copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     recurrence: Option<String>,
+    /// A saved view's id, from `views` of `get_workspace` with `project`: only the issues that view holds for you (`me` in it is you). Combines with every other filter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view: Option<String>,
+    /// Your IANA time zone, like `Europe/Madrid`. Needed only for a `view` that filters by `due` with `overdue`, `today` or `next_7_days`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tz: Option<String>,
     /// backlog, todo, in_progress, waiting, in_review, done or canceled.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
@@ -303,6 +310,96 @@ struct UpdateEpicArgs {
     /// `true` archives the epic (hidden from lists and pickers; its issues stay in it); `false` brings it back.
     #[serde(skip_serializing_if = "Option::is_none")]
     archived: Option<bool>,
+}
+
+/// The `filters` field of `create_view` and `update_view`.
+const FILTERS_DOC: &str = "The view holds the issues that pass every filter, one filter per `field`; `op` `is` takes any of `values`, `is_not` none of them. `values` of status: backlog, todo, in_progress, waiting, in_review, done, canceled. Done issues count: for open work add status is_not done, canceled. assignee: member id, `me` (whoever reads the view), `none` (unassigned). epic: id, `none`. label: name, `none` (no label). due: overdue, today, next_7_days, none. complexity: trivial, mid, deep, none. Example, open bugs nobody has: ";
+
+/// The schema is for the model; `crate::views` reads what arrives, so that
+/// REST and these tools take and refuse the same.
+fn filters_schema(_: &mut SchemaGenerator) -> Schema {
+    schemars::json_schema!({
+        "type": "array",
+        "description": format!("{FILTERS_DOC}{}", views::EXAMPLE),
+        "items": {
+            "type": "object",
+            "properties": {
+                "field": {"type": "string", "enum": views::Field::ALL.map(views::Field::as_str)},
+                "op": {"type": "string", "enum": views::Op::ALL.map(views::Op::as_str)},
+                "values": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["field", "op", "values"],
+        },
+    })
+}
+
+fn display_schema(_: &mut SchemaGenerator) -> Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "description": "How the view is shown; send only what you set. `layout` list (default), board or daily. `group` (list and board) none (default), epic or assignee. `daily_group` status (default) or none. `done`, `canceled`: show those (default false). `sub_issues` (default true). `canceled: false` and `sub_issues: false` also leave those issues out of the view.",
+        "properties": {
+            "layout": {"type": "string", "enum": ["list", "board", "daily"]},
+            "group": {"type": "string", "enum": ["none", "epic", "assignee"]},
+            "daily_group": {"type": "string", "enum": ["status", "none"]},
+            "done": {"type": "boolean"},
+            "canceled": {"type": "boolean"},
+            "sub_issues": {"type": "boolean"},
+        },
+    })
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateViewArgs {
+    /// Project id or key.
+    #[serde(skip_serializing)]
+    project: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    #[serde(skip_serializing)]
+    workspace: Option<String>,
+    /// Name of the view, at most 80 characters.
+    name: String,
+    #[schemars(schema_with = "filters_schema")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filters: Option<Value>,
+    #[schemars(schema_with = "display_schema")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display: Option<Value>,
+    /// Keeps a view from being made twice. Make up one per view (a UUID) and send it from the first call on. If the call gets no answer, call again with the same key and the same content: you get the first view back. A new view needs a new key.
+    #[serde(default, skip_serializing)]
+    idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UpdateViewArgs {
+    /// View id, from `views` of `get_workspace` with `project`.
+    #[serde(skip_serializing)]
+    view: String,
+    /// The new name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// Replaces the whole list.
+    #[schemars(schema_with = "filters_schema")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filters: Option<Value>,
+    /// Changes only the keys you send.
+    #[schemars(schema_with = "display_schema")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display: Option<Value>,
+    /// Another view's id in the same project: move this one right before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before: Option<String>,
+    /// Or right after it. Not both.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ViewArgs {
+    /// View id, from `views` of `get_workspace` with `project`.
+    view: String,
 }
 
 /// The `text` field of `create_recurrence` and `update_recurrence`.
@@ -845,7 +942,7 @@ struct ConnectArgs {
 #[tool_router]
 impl Zirkular {
     #[tool(
-        description = "Your workspaces (`workspaces`), and the projects, members and labels of one: your only one, or the `workspace` you name. `me` is your member id. Pass `project` to add its epics. Ids for `assignee_id`, `ask_human.to`, `@{id}`.",
+        description = "Your `workspaces`, and the projects, members and labels of your only one or the named one. `me` is your member id. `project` adds its epics and saved views (a view's issues: `list_issues` with `view`). Ids for `assignee_id`, `ask_human.to`, `@{id}`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_workspace(
@@ -869,7 +966,9 @@ impl Zirkular {
             ]);
         }
         if let Some(project) = &args.project {
-            parts.push(("epics", format!("/api/projects/{}/epics", segment(project))));
+            let project = segment(project);
+            parts.push(("epics", format!("/api/projects/{project}/epics")));
+            parts.push(("views", format!("/api/projects/{project}/views")));
         }
         let mine: Vec<Value> = mine
             .iter()
@@ -1189,6 +1288,82 @@ impl Zirkular {
             .await?;
         shape::shorten_pulse(&mut value);
         Ok(into_result(status, value))
+    }
+
+    #[tool(
+        description = "Save a view in a project: a `name` and `filters` over its issues, for everyone who sees the project. `list_issues` with `view` lists what it holds.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_view(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(Checked(args)): Parameters<Checked<CreateViewArgs>>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/projects/{}/views", segment(&args.project));
+        let path = in_workspace(&path, &args.workspace);
+        let body = serde_json::to_value(&args).unwrap_or(Value::Null);
+        self.create(&ctx, args.idempotency_key.as_deref(), path, body)
+            .await
+    }
+
+    #[tool(
+        description = "Rename a saved view, replace its `filters`, change its `display`, or move it with `before` or `after`. Send only what changes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn update_view(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(Checked(args)): Parameters<Checked<UpdateViewArgs>>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/views/{}", segment(&args.view));
+        let body = serde_json::to_value(&args).unwrap_or(Value::Null);
+        self.rest(&ctx, Method::PATCH, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "Delete a saved view; no issue changes. `restore_view` brings it back within ten minutes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_view(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(Checked(args)): Parameters<Checked<ViewArgs>>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/views/{}", segment(&args.view));
+        self.rest(&ctx, Method::DELETE, path, None).await
+    }
+
+    #[tool(
+        description = "Bring back a saved view deleted in the last ten minutes, as it was.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn restore_view(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(Checked(args)): Parameters<Checked<ViewArgs>>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/views/{}/restore", segment(&args.view));
+        self.rest(&ctx, Method::POST, path, None).await
     }
 
     #[tool(

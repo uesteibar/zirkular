@@ -7,7 +7,7 @@ import { dismissKey, showToast, showUndo } from '../ui/toast'
 import { commit, commitAfter, localEvent, receiveAnswer, resettle, told, useReplica } from './store'
 import { alreadyGone, deletedBy, type Answer, type Delivered } from './settle'
 import { standingHandler } from './standing'
-import { COMPLEXITY_LABEL, projectIssues } from './select'
+import { COMPLEXITY_LABEL, projectIssues, projectViews } from './select'
 import { planMove, type Drop, type Lane } from './move'
 import { placeOf, topRanks, wayBack, type Place } from './place'
 import { answerToUndo, askWaitingNote, entersWaiting } from './waiting'
@@ -721,7 +721,7 @@ export function deleteEpic(id: string): Undoable | null {
   return undoable(sent, (sent) => commitAfter(sent, back, () => api.restoreEpic(id)))
 }
 
-/** The project leaves the sidebar and the DELETE goes out at once. Undo restores it with its epics and issues. */
+/** The project leaves the sidebar and the DELETE goes out at once. Undo restores it with its epics, views and issues. */
 export function deleteProject(id: string): Undoable | null {
   const project = view().projects[id]
   if (!project) return null
@@ -730,6 +730,7 @@ export function deleteProject(id: string): Undoable | null {
     id,
     project,
     epics: Object.values(view().epics).filter((e) => e.project_id === id),
+    views: projectViews(view(), id),
     issues: issues.map((i) => sliceOf(view(), i.key)),
   }
   const local = localEvent(me(), KIND.projectDeleted, null, { id, key: project.key, name: project.name, issues: issues.length })

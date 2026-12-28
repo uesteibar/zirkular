@@ -35,6 +35,13 @@ export const ROUTE = {
   all: `${WORKSPACE}/${PAGE.all}`,
   projects: `${WORKSPACE}/${PAGE.projects}`,
   project: `${WORKSPACE}/${PAGE.project}/:id`,
+  view: `${WORKSPACE}/${PAGE.project}/:id/view/:viewId`,
+  epics: `${WORKSPACE}/${PAGE.project}/:id/epics`,
+  /** From when only the archived epics had a list: it leads to the Epics page. */
+  archived: `${WORKSPACE}/${PAGE.project}/:id/archived`,
+  recurring: `${WORKSPACE}/${PAGE.project}/:id/recurring`,
+  recurrence: `${WORKSPACE}/${PAGE.project}/:id/recurring/:recurrenceId`,
+  /** Leads to the project's issues, filtered to the epic: an epic has no page. */
   epic: `${WORKSPACE}/${PAGE.project}/:id/epic/:epicId`,
   issue: `${WORKSPACE}/${PAGE.issue}/:key`,
   members: `${WORKSPACE}/${PAGE.members}`,
@@ -49,7 +56,12 @@ export const isAt = (route: string, pathname: string, under = false) => !!matchP
 export const issueAt = (pathname: string): string | null => matchPath(ROUTE.issue, pathname)?.params.key ?? null
 /** The id of the project whose page, or a page under it, is open. */
 export const projectAt = (pathname: string): string | null => matchPath({ path: ROUTE.project, end: false }, pathname)?.params.id ?? null
-export const epicAt = (pathname: string): string | null => matchPath(ROUTE.epic, pathname)?.params.epicId ?? null
+
+/** The project page on screen: All issues, or one of its views. Null on any other page, the ones under the project too. */
+export function issuesPageAt(pathname: string): { projectId: string; viewId: string | null } | null {
+  const params: { id?: string; viewId?: string } | undefined = (matchPath(ROUTE.project, pathname) ?? matchPath(ROUTE.view, pathname))?.params
+  return params?.id ? { projectId: params.id, viewId: params.viewId ?? null } : null
+}
 
 const paths = (slug: () => string) => {
   const at = (page: string) => (slug() ? `/${slug()}/${page}` : `/${page}`)
@@ -69,8 +81,10 @@ const paths = (slug: () => string) => {
     get projects() {
       return at(PAGE.projects)
     },
-    project: (id: string, epicId?: string | null) => at(epicId ? `${PAGE.project}/${id}/epic/${epicId}` : `${PAGE.project}/${id}`),
-    archivedEpics: (id: string) => at(`${PAGE.project}/${id}/archived`),
+    project: (id: string) => at(`${PAGE.project}/${id}`),
+    view: (id: string, viewId: string) => at(`${PAGE.project}/${id}/view/${viewId}`),
+    epics: (id: string) => at(`${PAGE.project}/${id}/epics`),
+    epic: (id: string, epicId: string) => at(`${PAGE.project}/${id}/epic/${epicId}`),
     recurring: (id: string) => at(`${PAGE.project}/${id}/recurring`),
     recurrence: (id: string, recurrenceId: string) => at(`${PAGE.project}/${id}/recurring/${recurrenceId}`),
     issue: (key: string) => at(`${PAGE.issue}/${key}`),

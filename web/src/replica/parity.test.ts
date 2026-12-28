@@ -54,7 +54,10 @@ function canonical(v: Json): string {
     .join(',')}}`
 }
 
-const digest = (r: Replica) => createHash('sha256').update(canonical(normal(r))).digest('hex')
+/** The story was recorded before saved views: it says nothing of a replica that has none. */
+const comparable = ({ views, ...r }: Replica) => normal(Object.keys(views).length > 0 ? { ...r, views } : r)
+
+const digest = (r: Replica) => createHash('sha256').update(canonical(comparable(r))).digest('hex')
 
 function withoutReadTimeFields(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutReadTimeFields)
@@ -78,7 +81,7 @@ function result() {
     steps.push(digest(state))
   }
   const snapshot = fromSnapshot(withoutReadTimeFields(read<Snapshot>('recorded-snapshot.json')) as Snapshot)
-  return { final: normal(state), snapshot: normal(snapshot), steps }
+  return { final: comparable(state), snapshot: comparable(snapshot), steps }
 }
 
 describe('parity with the phone', () => {

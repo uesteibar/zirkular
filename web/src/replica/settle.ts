@@ -7,7 +7,7 @@ import type { Written } from '../api'
 import { canonical, retire, sameLinkedPair, type Overlay } from './covered'
 import { KIND } from './reducer'
 import { removalOf, shareSubject, subjectsOf } from './subjects'
-import type { Epic, Issue, LogEvent, Member, Project, RecurrenceRead, Replica } from './types'
+import type { Epic, Issue, LogEvent, Member, Project, RecurrenceRead, Replica, View } from './types'
 
 /**
  * Whether the log has brought `local`: by what the server told, and by what the stream brought since the write was sent.
@@ -16,7 +16,7 @@ import type { Epic, Issue, LogEvent, Member, Project, RecurrenceRead, Replica } 
 export type Delivered = (local: LogEvent, told: Replica, seen: LogEvent[], earlier: Overlay[]) => boolean
 
 /** What a write answers. The thing it changed comes with it, as the server has it now. */
-export type Answer = Partial<{ issue: Issue; project: Project; epic: Epic; member: Member; recurrence: RecurrenceRead }> &
+export type Answer = Partial<{ issue: Issue; project: Project; epic: Epic; view: View; member: Member; recurrence: RecurrenceRead }> &
   Written & {
     /** For an answer without events that says nothing by itself (a 204). */
     delivered?: Delivered
@@ -77,6 +77,8 @@ function sides(local: LogEvent, told: Replica, answer: Answer): { now?: Fields; 
       return { now: told.projects[id], has: answer.project, kinds: [local.kind, KIND.projectAgentInvited, KIND.projectAgentRemoved], fields: ['agent_access', 'agents'] }
     case KIND.epicUpdated:
       return { now: told.epics[id], has: answer.epic, kinds: [local.kind] }
+    case KIND.viewUpdated:
+      return { now: told.views[id], has: answer.view, kinds: [local.kind] }
     case KIND.memberUpdated:
       return { now: told.members[id], has: answer.member, kinds: [local.kind] }
     case KIND.recurrenceUpdated: {

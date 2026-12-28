@@ -1,0 +1,36 @@
+{
+  "me": "me",
+  "replica": {
+    "projects": ["p1"],
+    "epics": { "e1": "p1" },
+    "issues": { "ZIR-1": "p1" },
+    "recurrences": { "c1": "p1" },
+    "requests": [
+      { "id": "r1", "issue_key": "ZIR-1", "from": "bot", "to": "me", "title": "Which one", "state": "pending", "created_at": 1 }
+    ],
+    "members": ["m1"],
+    "removed": ["m2"]
+  },
+  "cases": [
+    { "name": "an issue that is there", "web": "issue/ZIR-1", "list": null },
+    { "name": "a gone issue", "web": "issue/ZIR-9", "list": "my" },
+    { "name": "the mentions of a gone issue", "web": "inbox/ZIR-9", "android": null, "list": "inbox" },
+    { "name": "a project that is there", "web": "project/p1", "list": null },
+    { "name": "all projects", "web": "all", "android": "project/all", "list": null },
+    { "name": "a gone project", "web": "project/p9", "list": "projects" },
+    { "name": "an epic that is there", "web": "project/p1/epic/e1", "list": null },
+    { "name": "a gone epic", "web": "project/p1/epic/e9", "list": "projects" },
+    { "name": "the archived epics of a project", "web": "project/p1/archived", "list": null },
+    { "name": "the archived epics of a gone project", "web": "project/p9/archived", "list": "projects" },
+    { "name": "the recurring issues of a project", "web": "project/p1/recurring", "list": null },
+    { "name": "the recurring issues of a gone project", "web": "project/p9/recurring", "list": "projects" },
+    { "name": "a recurring issue that is there", "web": "project/p1/recurring/c1", "list": null },
+    { "name": "a gone recurring issue", "web": "project/p1/recurring/c9", "list": "projects" },
+    { "name": "a request that is there", "web": "decisions/r1", "android": "request/r1", "list": null },
+    { "name": "a gone request", "web": "decisions/r9", "android": "request/r9", "list": "decisions" },
+    { "name": "a member that is there", "web": "member/m1", "list": null },
+    { "name": "a member that was removed", "web": "member/m2", "list": "members" },
+    { "name": "a member never heard of", "web": "member/m9", "list": "members" },
+    { "name": "a page that is always there", "web": "settings", "android": "workspace/settings", "list": null }
+  ]
+}

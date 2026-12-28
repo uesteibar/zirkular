@@ -57,17 +57,6 @@ describe('the layout of each page', () => {
     expect(memory.get('zk-layout')).toBeUndefined()
   })
 
-  it('switches a project between Board and List with the toggle, and from Daily to Board', async () => {
-    const { useUi, layoutOf } = await reload()
-    useUi.getState().toggleLayout(PROJECT)
-    expect(layoutOf(PROJECT)).toBe('list')
-    useUi.getState().toggleLayout(PROJECT)
-    expect(layoutOf(PROJECT)).toBe('board')
-    useUi.getState().setLayout(PROJECT, 'daily')
-    useUi.getState().toggleLayout(PROJECT)
-    expect(layoutOf(PROJECT)).toBe('board')
-  })
-
   it('ignores a stored value the page cannot show', async () => {
     memory.set('zk-layout:my', 'board')
     memory.set(`zk-layout:${PROJECT}`, 'mosaic')

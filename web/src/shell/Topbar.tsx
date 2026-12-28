@@ -1,14 +1,36 @@
-import type { ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { Icon } from '../ui/icons'
 import { useUi } from '../ui/state'
 import { statusInView } from '../views/board/columnInView'
 import type { Status } from '../replica/types'
+import { BarSlotsContext } from './barSlots'
 import { OfflineSign } from './OfflineSign'
 
 type Props = { crumbs: ReactNode; right?: ReactNode; back?: string; /** A root tab: on a phone it gets the search button. */ root?: boolean }
 
-export function Topbar({ crumbs, right, back, root }: Props) {
+/** The title of a page and its buttons: in the bar of the window, or on a phone in a row at the top of the page. */
+export function Topbar(props: Props) {
+  const bar = useContext(BarSlotsContext)
+  if (!bar) return <PageRow {...props} />
+  return (
+    <>
+      {bar.title && createPortal(<Crumbs>{props.crumbs}</Crumbs>, bar.title)}
+      {bar.actions && createPortal(props.right, bar.actions)}
+    </>
+  )
+}
+
+function Crumbs({ children }: { children: ReactNode }) {
+  return (
+    <nav className="crumb" aria-label="Breadcrumb">
+      {children}
+    </nav>
+  )
+}
+
+function PageRow({ crumbs, right, back, root }: Props) {
   return (
     <header className="top">
       {back && (
@@ -16,9 +38,7 @@ export function Topbar({ crumbs, right, back, root }: Props) {
           <Icon name="arrow-left" />
         </Link>
       )}
-      <nav className="crumb" aria-label="Breadcrumb">
-        {crumbs}
-      </nav>
+      <Crumbs>{crumbs}</Crumbs>
       <div className="right">
         <OfflineSign at="top" />
         {right}

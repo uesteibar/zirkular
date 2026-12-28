@@ -28,6 +28,8 @@ import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
+import com.uesteibar.zirkular.session.LatestViewStore
+import com.uesteibar.zirkular.session.latestViewKey
 import com.uesteibar.zirkular.session.LayoutStore
 import com.uesteibar.zirkular.session.ScopeStore
 import com.uesteibar.zirkular.ui.inbox.ScopePage
@@ -46,6 +48,7 @@ import com.uesteibar.zirkular.ui.drafts.DraftStore
 import com.uesteibar.zirkular.ui.drafts.onlyDraftFiles
 import com.uesteibar.zirkular.ui.drafts.PrefsDraftDisk
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
+import com.uesteibar.zirkular.ui.shell.LatestView
 import com.uesteibar.zirkular.ui.shell.LinkDesk
 import com.uesteibar.zirkular.widget.TodayWidgets
 import kotlinx.coroutines.CoroutineScope
@@ -164,6 +167,17 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { layoutStore.saveShowSubIssues(show) }
     }
 
+    private val latestViewStore: LatestViewStore by lazy { LatestViewStore(viewPrefs) }
+
+    /** Held in memory, so that the shell of a workspace has its view as it starts. */
+    val savedViews = MutableStateFlow<Map<String, LatestView>>(emptyMap())
+
+    fun persistView(key: ReplicaKey, view: LatestView) {
+        if (savedViews.value[latestViewKey(key)] == view) return
+        savedViews.value += latestViewKey(key) to view
+        scope.launch { latestViewStore.save(key, view) }
+    }
+
     private val getStartedStore: GetStartedStore by lazy { GetStartedStore(viewPrefs) }
 
     val savedGetStarted = MutableStateFlow<Map<String, GetStartedMark>?>(null)
@@ -203,6 +217,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { savedScopes.value = scopeStore.loadAll() }
         scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
         scope.launch { savedGetStarted.value = getStartedStore.loadAll() }
+        scope.launch { savedViews.value = latestViewStore.loadAll() + savedViews.value }
         push.initFirebase()
         scope.launch { sessions.start() }
         scope.launch { for (change in accountChanges) sessions.refresh() }
@@ -228,6 +243,8 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
                     is SessionState.SignedOut -> {
                         withContext(Dispatchers.Main) { drafts.clear() }
                         draftStore.clear()
+                        savedViews.value = emptyMap()
+                        latestViewStore.clear()
                         replica.wipe()
                         pulse.forget()
                         // Sign-out and a 401 both land here: the keys and the notifications go.

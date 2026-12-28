@@ -10,8 +10,11 @@ import { EMPTY_REPLICA, type LogEvent } from '../../replica/types'
 import { dismissWaitingAsk, useWaitingAsk } from '../../replica/waiting'
 import { useSession } from '../../session'
 import { isoDay } from '../../ui/dueDate'
+import { MY_PAGE } from '../../ui/state'
 import { resetToasts } from '../../ui/toast'
 import { lastToast } from '../../ui/toast.testkit'
+import { deviceDisplay } from '../saved/device'
+import type { PageDisplay } from '../saved/usePage'
 import { Daily } from './Daily'
 
 const today = isoDay(new Date())
@@ -26,6 +29,8 @@ const waiting: LogEvent = {
 /** What the server answers to the Done: the screen keeps showing it, as it would with the log. */
 const done: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'issue.updated', issue_key: 'ACME-1', payload: { status: { from: 'waiting', to: 'done' } } }
 const written = { events: [done] }
+
+const display: PageDisplay = { scope: MY_PAGE, settings: deviceDisplay(MY_PAGE), change: () => {}, doneOpen: false, doneAsked: false, canceledOpen: false }
 
 let root: Root
 let host: HTMLElement
@@ -45,7 +50,7 @@ beforeEach(() => {
   act(() =>
     root.render(
       <MemoryRouter>
-        <Daily issues={[view.issues['ACME-1']!]} scope="mine" page="mine" upcoming={{ narrow: () => [] }} />
+        <Daily issues={[view.issues['ACME-1']!]} display={display} upcoming={{ narrow: () => [] }} />
       </MemoryRouter>,
     ),
   )

@@ -36,6 +36,7 @@ use crate::model::{
 };
 use crate::refusal;
 use crate::store::{Hidden, IssueFilter, Tx, Viewer};
+use crate::views::View;
 
 #[cfg(test)]
 mod asked;
@@ -716,6 +717,18 @@ impl Tx for Masked<'_> {
             .tx
             .epic(id)?
             .filter(|e| !self.hidden.project(&e.project_id)))
+    }
+    fn view(&mut self, id: &str) -> Result<Option<View>> {
+        Ok(self
+            .tx
+            .view(id)?
+            .filter(|v| !self.hidden.project(&v.project_id)))
+    }
+    fn project_views(&mut self, project_id: &str) -> Result<Vec<View>> {
+        if self.hidden.project(project_id) {
+            return Ok(vec![]);
+        }
+        self.tx.project_views(project_id)
     }
     fn epic_issue_keys(&mut self, epic_id: &str) -> Result<Vec<String>> {
         self.tx.epic_issue_keys(epic_id)

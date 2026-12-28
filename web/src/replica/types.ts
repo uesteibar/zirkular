@@ -51,6 +51,34 @@ export type Epic = {
   archived?: boolean
 }
 
+export type FilterField = 'status' | 'assignee' | 'epic' | 'label' | 'due' | 'complexity'
+/** One filter of a view: an issue passes `is` when it has any of the values, and `is_not` when it has none. */
+export type ViewFilter = { field: FilterField; op: 'is' | 'is_not'; values: string[] }
+
+export type ViewDisplay = {
+  layout: 'list' | 'board' | 'daily'
+  /** Of List and Board. */
+  group: 'none' | 'epic' | 'assignee'
+  daily_group: 'status' | 'none'
+  done: boolean
+  canceled: boolean
+  sub_issues: boolean
+}
+
+/** A saved view: a name over filters and display settings, the project's own, the same for everyone who sees it. */
+export type View = {
+  id: string
+  project_id: string
+  name: string
+  /** At most one for each field, in the order they were added. */
+  filters: ViewFilter[]
+  display: ViewDisplay
+  /** Fractional index string: the order of the project's views. */
+  rank: string
+  maker_id: string
+  created_at: number
+}
+
 /** Who handles an issue now. `session` is opaque: the server never reads it. `stale` is worked out on the client from `expires_at`. */
 export type Claim = {
   member: string
@@ -271,6 +299,8 @@ export type Replica = {
   members: Record<string, Member>
   projects: Record<string, Project>
   epics: Record<string, Epic>
+  /** Saved views, by id. */
+  views: Record<string, View>
   labels: string[]
   issues: Record<string, Issue>
   requests: Record<string, AgentRequest>
@@ -290,6 +320,8 @@ export type Snapshot = {
   members: Member[]
   projects: Project[]
   epics: Epic[]
+  /** Absent from a server that predates saved views. */
+  views?: View[]
   labels: string[]
   issues: Issue[]
   requests?: ServerRequest[]
@@ -309,6 +341,7 @@ export const EMPTY_REPLICA: Replica = {
   members: {},
   projects: {},
   epics: {},
+  views: {},
   labels: [],
   issues: {},
   requests: {},

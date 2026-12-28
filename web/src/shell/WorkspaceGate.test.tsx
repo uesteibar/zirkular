@@ -8,6 +8,7 @@ import { useReplica } from '../replica/store'
 import type { Member } from '../replica/types'
 import { useSession } from '../session'
 import { useUi } from '../ui/state'
+import { latestView } from './latestView'
 import { WorkspaceGate } from './WorkspaceGate'
 import { closeWorkspace, useWorkspaces } from './workspaces'
 
@@ -92,5 +93,14 @@ describe('/connect', () => {
     await visit('/connect')
     expect(host.textContent).toContain('You are in no workspace')
     expect(asked()).toBe(false)
+  })
+})
+
+describe('the latest view', () => {
+  it('is kept for each workspace as I move about in it, never under the one I came from', async () => {
+    await visit('/team/issue/ZIR-1')
+    await act(async () => go('/home/project/p1'))
+    await act(async () => go('/home/nope'))
+    expect([latestView('w1'), latestView('w2')]).toEqual(['issue/ZIR-1', 'project/p1'])
   })
 })

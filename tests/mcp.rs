@@ -17,7 +17,7 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 28] = [
+const MEMBER_TOOLS: [(&str, &str); 32] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
@@ -29,6 +29,10 @@ const MEMBER_TOOLS: [(&str, &str); 28] = [
     ("list_recurrences", "workspace"),
     ("delete_recurrence", "workspace"),
     ("restore_recurrence", "workspace"),
+    ("create_view", "workspace"),
+    ("update_view", "workspace"),
+    ("delete_view", "workspace"),
+    ("restore_view", "workspace"),
     ("list_issues", "issues"),
     ("get_issue", "issues"),
     ("create_issue", "issues"),
@@ -58,13 +62,14 @@ const READ_TOOLS: [&str; 7] = [
     "get_pulse",
     "list_recurrences",
 ];
-const IDEMPOTENT_TOOLS: [&str; 4] = [
+const IDEMPOTENT_TOOLS: [&str; 5] = [
     "update_issue",
     "update_project",
     "update_epic",
     "update_recurrence",
+    "update_view",
 ];
-const DESTRUCTIVE_TOOLS: [&str; 2] = ["delete_issue", "delete_recurrence"];
+const DESTRUCTIVE_TOOLS: [&str; 3] = ["delete_issue", "delete_recurrence", "delete_view"];
 /// Input properties where `null` clears the field.
 const NULLABLE: [(&str, &str); 8] = [
     ("update_issue", "assignee_id"),
@@ -825,13 +830,14 @@ async fn get_workspace_lists_the_callers_workspaces_and_shows_the_one_it_names()
 }
 
 /// Tools that take `workspace`: a key, a label or a list means nothing without one.
-const WORKSPACE_TOOLS: [&str; 22] = [
+const WORKSPACE_TOOLS: [&str; 23] = [
     "get_workspace",
     "create_project",
     "update_project",
     "create_epic",
     "create_label",
     "create_recurrence",
+    "create_view",
     "list_recurrences",
     "list_issues",
     "get_issue",
@@ -1187,6 +1193,30 @@ async fn the_tour_calls_every_tool_the_server_lists() {
             .unwrap()["name"],
         "Zirkular 2"
     );
+
+    // views
+    let view = tour
+        .ok(
+            &forge,
+            "create_view",
+            json!({"project": "ZIR", "name": "Mine", "filters": filter("assignee", "is", "me")}),
+        )
+        .await;
+    let view_id = view["view"]["id"].as_str().unwrap().to_string();
+    let renamed = tour
+        .ok(
+            &forge,
+            "update_view",
+            json!({"view": view_id, "name": "My queue"}),
+        )
+        .await;
+    assert_eq!(renamed["view"]["name"], "My queue");
+    tour.ok(&forge, "delete_view", json!({"view": view_id}))
+        .await;
+    let back = tour
+        .ok(&forge, "restore_view", json!({"view": view_id}))
+        .await;
+    assert_eq!(back["view"]["name"], "My queue");
 
     // issues
     let made = tour
@@ -2095,9 +2125,9 @@ struct Keyed {
 }
 
 /// The text that tells one of those writes from another with the same key.
-const RENAMED: [&str; 4] = ["title", "title", "name", "title"];
+const RENAMED: [&str; 5] = ["title", "title", "name", "name", "title"];
 
-fn keyed_writes(project: &str, issue: &str, asked: &str) -> [Keyed; 4] {
+fn keyed_writes(project: &str, issue: &str, asked: &str) -> [Keyed; 5] {
     let blocks = json!([{"type": "choice", "id": "ok", "label": "Ship Acme?",
         "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]}]);
     [
@@ -2124,6 +2154,14 @@ fn keyed_writes(project: &str, issue: &str, asked: &str) -> [Keyed; 4] {
             body: json!({"name": "Acme"}),
             made: "epic",
             kind: "epic.created",
+        },
+        Keyed {
+            tool: "create_view",
+            args: json!({"project": project, "name": "Acme"}),
+            path: format!("/api/projects/{project}/views"),
+            body: json!({"name": "Acme"}),
+            made: "view",
+            kind: "view.created",
         },
         Keyed {
             tool: "ask_human",
@@ -5450,4 +5488,115 @@ async fn get_pulse_says_the_rest_answer_in_short() {
         .tool(&ana, "get_pulse", json!({"projects": ["NOPE"]}))
         .await;
     assert_eq!(unknown.code(), "not_found", "{}", unknown.json);
+}
+
+/// One filter with one value, as a `filters` list.
+fn filter(field: &str, op: &str, value: &str) -> Value {
+    json!([{"field": field, "op": op, "values": [value]}])
+}
+
+fn titles(listed: &Value) -> Vec<&str> {
+    let issues = listed["issues"].as_array().unwrap();
+    issues
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_agent_reads_a_projects_views_and_the_issues_each_holds() {
+    let server = Server::new();
+    let (ana, forge, project, _) = with_an_issue(&server).await;
+    for (title, assignee) in [
+        ("Forge's", my_id(&server, &forge).await),
+        ("Ana's", my_id(&server, &ana).await),
+    ] {
+        let args = json!({"project": project, "title": title, "assignee_id": assignee});
+        server.ok(&forge, "create_issue", args).await;
+    }
+    let args = json!({"project": "ZIR", "name": "Mine", "filters": filter("assignee", "is", "me")});
+    let mine = server.ok(&ana, "create_view", args).await["view"].clone();
+    let args = json!({"project": "ZIR", "name": "All", "display": {"group": "epic"}});
+    server.ok(&ana, "create_view", args).await;
+
+    let workspace = server
+        .ok(&forge, "get_workspace", json!({"project": "ZIR"}))
+        .await;
+    let views = workspace["views"].as_array().unwrap();
+    assert_eq!(views.len(), 2, "{workspace}");
+    assert_eq!(views[0]["name"], "Mine");
+    assert_eq!(views[0]["id"], mine["id"]);
+    assert_eq!(views[0]["filters"], filter("assignee", "is", "me"));
+    assert_eq!(views[1]["display"]["group"], "epic");
+    assert!(views[0].get("rank").is_none(), "{workspace}");
+
+    // `me` is whoever asks.
+    let args = json!({"view": mine["id"]});
+    let listed = server.ok(&forge, "list_issues", args.clone()).await;
+    assert_eq!(titles(&listed), ["Forge's"]);
+    assert_eq!(listed["total"], 1);
+    let listed = server.ok(&ana, "list_issues", args).await;
+    assert_eq!(titles(&listed), ["Ana's"]);
+
+    // Order is moved with the id of a neighbour.
+    let all = views[1]["id"].as_str().unwrap();
+    server
+        .ok(
+            &forge,
+            "update_view",
+            json!({"view": all, "before": mine["id"]}),
+        )
+        .await;
+    let workspace = server
+        .ok(&forge, "get_workspace", json!({"project": "ZIR"}))
+        .await;
+    assert_eq!(workspace["views"][0]["name"], "All");
+}
+
+#[tokio::test]
+async fn a_view_of_due_days_is_listed_with_the_readers_zone_over_the_tools() {
+    let server = Server::new();
+    let (_, forge, project, _) = with_an_issue(&server).await;
+    let args = json!({"project": project, "title": "Late", "due_date": "2000-01-01"});
+    server.ok(&forge, "create_issue", args).await;
+    let args = json!({"project": "ZIR", "name": "Late", "filters": filter("due", "is", "overdue")});
+    let view = server.ok(&forge, "create_view", args).await["view"]["id"].clone();
+
+    let unsaid = server
+        .tool(&forge, "list_issues", json!({"view": view}))
+        .await;
+    assert_eq!(unsaid.code(), "invalid");
+    let message = unsaid.json["error"]["message"].as_str().unwrap();
+    assert!(message.contains("tz=Europe/Madrid"), "{message}");
+    let listed = server
+        .ok(
+            &forge,
+            "list_issues",
+            json!({"view": view, "tz": "Europe/Madrid"}),
+        )
+        .await;
+    assert_eq!(titles(&listed), ["Late"]);
+}
+
+#[tokio::test]
+async fn a_view_sent_in_another_shape_is_taken_or_answered_with_a_right_one() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    server.project(&forge, "ZIR").await;
+    let args = json!({"project": "ZIR", "name": "Open",
+        "filters": [{"field": "status", "op": "is not", "values": "done"}]});
+    let view = server.ok(&forge, "create_view", args).await["view"].clone();
+    assert_eq!(view["filters"], filter("status", "is_not", "done"));
+
+    for filters in [
+        json!({"status": "todo"}),
+        json!([{"field": "status", "operator": "is", "values": ["todo"]}]),
+        json!("status is todo"),
+    ] {
+        let args = json!({"project": "ZIR", "name": "Bad", "filters": filters});
+        let refused = server.tool(&forge, "create_view", args).await;
+        assert_eq!(refused.code(), "invalid", "{filters}");
+        let message = refused.json["error"]["message"].as_str().unwrap();
+        assert!(message.contains(r#""op":"is_not""#), "{message}");
+    }
 }

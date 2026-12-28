@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Member } from '../api'
 import { applyEvents } from '../replica/reducer'
@@ -10,10 +10,14 @@ import { useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
 import { useSession } from '../session'
 import { menuSig, useMenu } from '../ui/menu'
+import { useUi } from '../ui/state'
 import { resetToasts, useToast } from '../ui/toast'
+import { Epics } from '../views/Epics'
+import { useViews } from '../views/saved/page'
 import { forgetUnsent } from '../views/unsent'
-import { EpicHeader, NewEpicHost } from './EpicUi'
-import { closeNewEpic, editEpicField, openNewEpic, stopEditingEpic, useEpicUi } from './epics'
+import { NewEpicHost } from './EpicUi'
+import { closeNewEpic, editEpicField, openNewEpic, stopEditingEpic } from './epics'
+import { useGlobalKeys } from './keys'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -29,22 +33,30 @@ const created = (description: string): LogEvent => ({
   payload: { id: 'e1', project_id: 'p1', name: 'Editor', description },
 })
 
+const project: LogEvent = { ...created(''), seq: 0, kind: 'project.created', payload: { id: 'p1', key: 'OPS', name: 'Ops' } }
+
 type View = HTMLElement & { editor: Editor }
 let root: Root
 let host: HTMLElement
 let saved: string[]
 
-const Page = () => {
-  const epic = useReplica((s) => s.view.epics.e1)
-  return epic ? <EpicHeader epic={epic} issues={[]} /> : null
-}
+const Page = () => (useGlobalKeys(), <Epics />)
 const show = async () => {
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
-  await act(async () => root.render(<MemoryRouter><Page /><NewEpicHost /></MemoryRouter>))
+  await act(async () => 
+    root.render(
+      <MemoryRouter initialEntries={['/home/project/p1/epics']}>
+        <Routes>
+          <Route path="/:workspace/project/:id/epics" element={<Page />} />
+        </Routes>
+        <NewEpicHost />
+      </MemoryRouter>,
+    ),
+  )
 }
 const open = async (description: string) => {
-  const base = applyEvents(EMPTY_REPLICA, [created(description)])
+  const base = applyEvents(EMPTY_REPLICA, [project, created(description)])
   useReplica.setState({ base, view: base, overlays: [], phase: 'ready', live: true, caughtUp: true })
   await show()
 }
@@ -81,18 +93,15 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-describe('the description of an epic on its page', () => {
-  it('reads formatted, and only a click outside its links starts an edit', async () => {
+describe('the description of an epic on the Epics page', () => {
+  it('reads formatted, and is written formatted in its place', async () => {
     await open(FORMATTED)
     const link = text().querySelector('a')!
     expect(link.href).toBe('https://example.com/plan')
     expect(link.target).toBe('_blank')
     expect(text().querySelector('strong')!.textContent).toBe('new')
     expect([...text().querySelectorAll('li')].map((li) => li.textContent)).toEqual(['one', 'two'])
-    link.addEventListener('click', (e) => e.preventDefault())
-    await act(async () => link.click())
-    expect(useEpicUi.getState().editing).toBeNull()
-    await act(async () => text().querySelector('li')!.click())
+    await edit()
     expect(field()!.querySelector('strong')!.textContent).toBe('new')
   })
 
@@ -116,6 +125,17 @@ describe('the description of an epic on its page', () => {
     await press('Enter', { metaKey: true })
     expect(field()).toBeNull()
     expect(saved).toEqual([`${FORMATTED} and three`, `${FORMATTED} and three\n* four`])
+  })
+
+  it('takes ⌘B for bold, and the project keeps its layout', async () => {
+    await open('')
+    const layouts = () => JSON.stringify([useUi.getState().layouts, useViews.getState()])
+    const before = layouts()
+    await edit()
+    await press('b', { ctrlKey: true })
+    await type('now')
+    expect(field()!.querySelector('strong')!.textContent).toBe('now')
+    expect(layouts()).toBe(before)
   })
 
   it('goes back on Escape, and an emptied one is saved as nothing', async () => {

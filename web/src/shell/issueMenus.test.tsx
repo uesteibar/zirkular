@@ -53,7 +53,7 @@ describe('the assignee menu', () => {
 
   it('ends with the way to a new agent, apart from the people, and picking it assigns nothing', () => {
     const menu = issueMenuConfig('assignee', 'ZIR-1')!
-    const last = menu.itemsNow!().at(-1)!
+    const last = menu.itemsNow!('').at(-1)!
     expect(last).toMatchObject({ label: 'Connect an agent…', divided: true })
     expect(menu.items.at(-1)!.id).toBe(last.id)
 

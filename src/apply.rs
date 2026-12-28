@@ -29,10 +29,11 @@ mod settle;
 pub use settle::SETTLE_MS;
 mod tracker;
 mod transfer;
+mod views;
 mod workspaces;
 
 pub use tracker::is_calendar_day;
-pub(crate) use tracker::no_epic;
+pub(crate) use tracker::{no_epic, zone_named};
 
 use serde::Serialize;
 
@@ -463,6 +464,10 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
         ),
         Command::DeleteEpic { id } => tracker::delete_epic(tx, who, now, id),
         Command::RestoreEpic { id } => restore::restore_epic(tx, who, now, id),
+        Command::CreateView { .. }
+        | Command::UpdateView { .. }
+        | Command::DeleteView { .. }
+        | Command::RestoreView { .. } => views::decide(tx, who, command, now),
         Command::CreateRecurrence(draft) => recurrences::create_recurrence(tx, who, now, draft),
         Command::UpdateRecurrence { id, patch } => {
             recurrences::update_recurrence(tx, who, now, id, patch)

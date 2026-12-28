@@ -1,47 +1,96 @@
-/* What stays while the workspace inside it changes: the bar across the top and the column of workspaces.
-   Both are the gray that the white panel sits on. A phone has neither. */
+/* What stays while the workspace inside it changes: the bar across the top, with the workspaces and the page's title.
+   It is the gray that the white panel sits on. A phone has none. */
 :root{--bar-h:42px;--win-top:0px}
-.frame{display:grid;grid-template:auto minmax(0,1fr) / auto minmax(0,1fr);height:100vh;height:100dvh;background:var(--side)}
-.frame > :is(.app,.auth){grid-column:2;grid-row:2}
+.frame{display:grid;grid-template:auto minmax(0,1fr) / minmax(0,1fr);height:100vh;height:100dvh;background:var(--side)}
+.frame > :is(.app,.auth){grid-row:2}
 /* None of this is text to select: a double click on the bar is for the window. */
-.bar,.wsrail,.win-strip{user-select:none;-webkit-user-select:none}
+.bar,.win-strip{user-select:none;-webkit-user-select:none}
 
-/* --lead is what the buttons at the left take. The search leaves it free on both sides, so it stays in the middle. */
-.bar{grid-column:1/-1;position:relative;display:flex;align-items:center;gap:2px;height:var(--bar-h);padding-left:var(--bar-room);--bar-room:10px;--lead:50px}
-.bar.has-history{--lead:110px}
-.b-btn{all:unset;box-sizing:border-box;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--t2);cursor:pointer}
+/* What is at the left takes at least the width of the sidebar, so the title starts where the page does and moves with
+   the sidebar's edge. The room at its end is the same folded or not: the title makes no jump for the line in it. */
+.bar{--bar-room:10px;position:relative;display:flex;align-items:center;height:var(--bar-h)}
+.bar-lead{flex:none;position:relative;display:flex;align-items:center;gap:2px;height:100%;min-width:calc(var(--side-w) + 18px);padding:0 28px 0 var(--bar-room)}
+.bar-lead:not(:last-child)::after{content:"";position:absolute;right:14px;top:50%;width:1px;height:16px;margin-top:-8px;background:var(--line2);opacity:0}
+.bar.rail .bar-lead::after{opacity:1}
+/* The same glide as the sidebar's own (.app), or as none. */
+.bar-lead{transition:min-width .22s var(--ease)}
+.bar-lead::after{transition:opacity .18s var(--ease)}
+.bar.side-dragging:not(.side-snapping) .bar-lead{transition:none}
+@media (prefers-reduced-motion:reduce){.bar-lead,.bar-lead::after{transition-duration:0s!important}}
+.b-btn{all:unset;box-sizing:border-box;flex:none;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--t2);cursor:pointer}
 .b-btn:enabled:hover{background:rgba(24,24,27,.07);color:var(--t1)}
 .b-btn:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
 .b-btn:disabled{color:var(--t4);cursor:default}
-.find{all:unset;box-sizing:border-box;position:absolute;left:50%;top:7px;transform:translateX(-50%);width:min(560px,calc(100% - 2*var(--lead)));height:28px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border:1px solid var(--line2);border-radius:7px;background:#fff;color:var(--t3);font-size:13px;cursor:text;transition:border-color .12s}
+
+/* The workspaces. */
+.bar-ws{flex:none;display:flex;align-items:center;gap:10px}
+.b-btn + .bar-ws{margin-left:12px}
+.w-btn{all:unset;box-sizing:border-box;position:relative;flex:none;width:22px;height:22px;border-radius:6px;cursor:pointer}
+.w-btn::after{content:"";position:absolute;inset:-6px -5px}
+.w-btn .ws-chip{width:22px;height:22px;border-radius:6px;font-size:11px;transition:transform .16s var(--ease)}
+.w-btn[aria-current]::before{content:"";position:absolute;inset:-3.5px;border:1.5px solid var(--ink);border-radius:9px}
+.w-btn:focus-visible{outline:2px solid #8e8e98;outline-offset:4px}
+.w-dot{position:absolute;right:-3px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--side);transform:scale(0);transition:transform .24s var(--ease)}
+.w-dot.show{transform:none}
+.w-more{all:unset;box-sizing:border-box;position:relative;flex:none;height:28px;padding:0 6px;border-radius:7px;font-size:12px;font-weight:500;line-height:28px;color:var(--t2);cursor:pointer}
+.w-more .w-dot{right:-1px;top:1px}
+.w-more:is(:hover,[data-menu-open]){background:rgba(24,24,27,.07);color:var(--t1)}
+.w-more:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+@media (prefers-reduced-motion:no-preference){
+  .w-btn:not([aria-current]):hover .ws-chip{transform:scale(1.08)}
+}
+
+/* The page's part. When room is short "Offline" gives up its words, then the search shrinks, and then the title: the
+   three shrink factors are far enough apart that one is done before the next starts. */
+.bar-page{--h-ctl:28px;--hover:#e7e7e8;--sel:#dedee1;--bg:var(--side);flex:1;min-width:0;height:100%;container-type:inline-size;display:flex;align-items:center;padding-right:10px}
+.bar-title{flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center}
+.bar-offline{flex:0 1e10 66px;min-width:14px;margin-left:14px}
+.find{all:unset;box-sizing:border-box;flex:0 1e6 280px;min-width:112px;margin-left:10px;height:28px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border:1px solid var(--line2);border-radius:7px;background:#fff;color:var(--t3);font-size:13px;cursor:text;transition:border-color .12s}
 .find:hover{border-color:var(--t4)}
 .find:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
 .find span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .find kbd{border:0;background:none;padding:0 2px;min-width:0}
-
-.wsrail{grid-column:1;grid-row:2;display:flex;flex-direction:column;align-items:center;gap:12px;box-sizing:border-box;width:60px;padding:6px 0 10px;overflow-y:auto;scrollbar-width:none}
-.wsrail::-webkit-scrollbar{display:none}
-.w-btn,.w-add{all:unset;box-sizing:border-box;position:relative;flex:none;width:34px;height:34px;border-radius:9px;cursor:pointer}
-.w-btn .ws-chip{width:34px;height:34px;border-radius:9px;font-size:15px;transition:transform .16s var(--ease)}
-.w-btn[aria-current]::before{content:"";position:absolute;inset:-4px;border:2px solid var(--ink);border-radius:13px}
-.w-btn:focus-visible{outline:2px solid #8e8e98;outline-offset:4px}
-.w-dot{position:absolute;right:-4px;top:-4px;width:10px;height:10px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2.5px var(--side);transform:scale(0);transition:transform .24s var(--ease)}
-.w-dot.show{transform:none}
-.w-add{display:grid;place-items:center;color:var(--t3)}
-.w-add:hover{background:rgba(24,24,27,.07);color:var(--t1)}
-.w-add:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
-@media (prefers-reduced-motion:no-preference){
-  .w-btn:not([aria-current]):hover .ws-chip{transform:scale(1.06)}
+.bar-acts{flex:none;display:flex;align-items:center;gap:6px}
+.bar-acts:has(> :not(.show-m)){margin-left:12px}
+.bar-acts .icon-btn{margin-left:0}
+/* The title: its names give way, its icons and buttons do not. */
+.bar .crumb-proj{min-width:14px}
+.bar .crumb-proj:has(.crumb-ico){min-width:21px}
+.bar .crumb-ico{width:28px;height:28px;margin:0 -5px 0 -7px}
+.bar .personal-people{height:28px}
+.bar .scope:not(:hover,.has,[data-menu-open]) .pu-tiles .pu-tile{box-shadow:0 0 0 1.5px var(--side)}
+/* The project filter of the Inbox keeps a picture and its arrow, and gives way after the names beside it. */
+.bar .scope-crumb{flex-shrink:.1;min-width:50px}
+.bar .scope .pu-tiles{flex:0 1 auto;min-width:0;overflow:hidden}
+.bar .scope .scope-words{flex-shrink:1000}
+.bar .scope > .i{flex:none}
+/* A name that is bare text beside its icon, as the project of an epic: only a block can end it in an ellipsis. */
+.bar .crumb-proj:not(:has(> :is(b,.crumb-name))){display:block;overflow:hidden;text-overflow:ellipsis}
+.bar .crumb-proj:not(:has(> :is(b,.crumb-name))) .i{display:inline-block;vertical-align:-2px;margin-right:7px}
+/* Little room is left beside a wide sidebar or many workspaces. First the buttons keep only the words that a phone shows;
+   the others stay in their names. The buttons with a key in them are the widest. Then the title is the one of a phone too,
+   and Copy link and Copy key are only in the "…" menu. */
+@container (max-width:620px){
+  .bar-acts:has(kbd) .btn .hide-m{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@container (max-width:480px){
+  .bar-title .crumb{gap:5px}
+  .bar-acts .btn .hide-m{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@container (max-width:450px){
+  .bar-acts .btn{padding:0 7px}
+  :is(.bar-acts,.bar .crumb) > .hide-m{display:none}
+  .bar .crumb > .show-m{display:inline!important}
 }
 
 .tip-key{margin-left:8px;font:11px var(--mono);opacity:.65}
 .tip-note{display:block;opacity:.75}
 
-/* Folded, the sidebar has room for one thing in its header: the workspace's chip or, when the column has that, New issue. */
-.frame:not(.with-column) .app.rail .ws-acts,.with-column .app.rail .ws-btn{opacity:0;visibility:hidden;transition:opacity .1s,visibility 0s .1s}
-.with-column .app.rail .ws-acts{right:5px}
+/* Folded, the sidebar has room for one thing in its header: the workspace's chip or, when the bar has that, New issue. */
+.frame:not(.many-ws) .app.rail .ws-acts,.many-ws .app.rail .ws-btn{opacity:0;visibility:hidden;transition:opacity .1s,visibility 0s .1s}
+.many-ws .app.rail .ws-acts{right:5px}
 
-/* The finder opens where the field is, with its input over it. */
+/* The finder opens at the top, in the middle. */
 @media (min-width:761px){
   .palette{top:4px;transform-origin:50% 0;animation:drop .18s var(--ease)}
   .palette input{height:44px}
@@ -53,15 +102,19 @@
 .win-strip{display:none}
 .win-buttons{--win-top:var(--bar-h)}
 .win-buttons .win-strip{display:block;position:fixed;inset:0 0 auto;height:var(--bar-h);background:var(--side)}
-.win-buttons .bar{background:var(--side);--bar-room:78px;--lead:178px}
+.win-buttons .bar{background:var(--side);--bar-room:78px}
 .win-buttons .rq-viewer-top{padding-left:78px}
-/* "Offline": out of the flow of the bar, so nothing moves when it comes or goes. */
+/* The bar is over that strip where a workspace is out of reach. */
+.bar ~ .auth{min-height:0;padding-top:24px}
+/* "Offline": in the bar its place is always kept, so nothing moves when it comes or goes. With no room for the word, that
+   wraps out of sight and the icon says it. */
 .offline-sign{display:inline-flex;align-items:center;gap:5px;font-size:var(--fs-xs);color:var(--t3);white-space:nowrap}
-.offline-sign.in-bar{position:absolute;right:12px;top:50%;transform:translateY(-50%)}
+.offline-sign.in-bar{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 5px;height:20px;line-height:20px;overflow:hidden}
+.offline-sign.in-bar .i{margin-block:3px}
 /* At 390 there is no bar: it sits in the header of the page, left of its buttons, which stay where they are. */
 .offline-sign.in-top{display:none}
 @media (max-width:760px){
   .offline-sign.in-top{display:inline-flex}
-  .bar,.wsrail{display:none}
+  .bar{display:none}
   .app{padding-top:var(--win-top)}
 }

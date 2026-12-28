@@ -29,6 +29,8 @@ export type MenuItem = {
   search?: string
   /** Picking it leaves the menu open. */
   stays?: boolean
+  /** Picking it opens another list in place of this one: no checkbox, and an arrow at its end. */
+  opens?: boolean
 }
 
 export type MenuConfig = {
@@ -38,8 +40,6 @@ export type MenuConfig = {
   title: string
   items: MenuItem[]
   selected: () => string[]
-  /** Opens to the right of its anchor instead of under it. */
-  beside?: boolean
   multi?: boolean
   search?: boolean
   /** On a phone the search field waits for a tap: its keyboard would cover the rows. */
@@ -55,14 +55,16 @@ export type MenuConfig = {
   startOnSelected?: boolean
   /** Called when the menu closes, so a dialog can take the focus back. */
   onClose?: () => void
-  /** Items can change while open (a label was just created). */
-  itemsNow?: () => MenuItem[]
+  /** Items can change while open (a label was just created), and with what is typed. */
+  itemsNow?: (typed: string) => MenuItem[]
   /** Calls back when `itemsNow` has something new that the replica does not know of. Returns how to stop. */
   onItemsChange?: (changed: () => void) => () => void
   /** Shows no more rows than this once the query has been applied. */
   maxItems?: number
   /** A part under the rows with its own controls, or null. Its changes are told by `onItemsChange`. */
   footer?: () => ReactNode
+  /** The list this one was opened from: its title becomes the way back, and so is Backspace with nothing typed. */
+  onBack?: () => void
   /** Escape is about to close the menu. */
   onEscape?: () => void
 }
@@ -78,8 +80,6 @@ export const useMenu = create<MenuStore>(() => ({ menu: null, lastClosed: null }
 
 /** The vertical padding of `.menu-list`. */
 const LIST_PAD_PX = 4
-/** The room between an anchor and the menu beside it. */
-const BESIDE_GAP_PX = 12
 const REOPEN_GUARD_MS = 250
 /** Where typing `@` opens the mention menu: a press there only closes it, and the caret stays. */
 const MENTION_HOSTS = '.ed-desc, .ed-comment'
@@ -101,12 +101,14 @@ function markOpener(el: Element | null) {
 
 /** Pressing the opener of a menu that just closed (the press that closed it) must not reopen it. */
 export function openMenu(anchor: Element, cfg: MenuConfig) {
-  const { lastClosed } = useMenu.getState()
+  const { lastClosed, menu: open } = useMenu.getState()
   if (lastClosed && lastClosed.sig === cfg.sig && Date.now() - lastClosed.at < REOPEN_GUARD_MS) return
   const current = cfg.startOnSelected ? cfg.selected()[0] : undefined
   const active = Math.max(0, current === undefined ? 0 : cfg.items.findIndex((x) => x.id === current))
   markOpener(anchor)
-  useMenu.setState({ menu: { ...cfg, anchor: anchor.getBoundingClientRect(), q: '', active } })
+  // A pick can take the opener away while its menu is open: the next list hangs where this one did.
+  const at = open && anchor.isConnected === false ? open.anchor : anchor.getBoundingClientRect()
+  useMenu.setState({ menu: { ...cfg, anchor: at, q: '', active } })
 }
 
 export function closeMenu() {
@@ -131,7 +133,7 @@ export const menuIsOpen = (kind?: MenuConfig['kind']) => {
 /** The rows a typed filter leaves, plus "Create …" when `onCreate` is set and nothing matches the text exactly. */
 export function filterItems(m: MenuConfig, text: string): MenuItem[] {
   const q = text.toLowerCase().trim()
-  const base = m.itemsNow ? m.itemsNow() : m.items
+  const base = m.itemsNow ? m.itemsNow(q) : m.items
   const items = base.filter((x) => !q || x.label.toLowerCase().includes(q) || !!x.search?.toLowerCase().includes(q)).slice(0, m.maxItems)
   if (m.onCreate && q && !base.some((x) => x.label.toLowerCase() === q)) {
     items.push({ id: '__create', label: m.createLabel ? m.createLabel(text.trim()) : `Create label “${text.trim()}”`, lead: <Icon name="plus" size="sm" />, create: true })
@@ -157,6 +159,9 @@ export function MenuHost() {
   return <MenuView menu={menu} />
 }
 
+/** Backspace with nothing typed leads back to the list this one was opened from. */
+const goesBack = (e: KeyboardEvent, m: OpenMenu) => e.key === 'Backspace' && !!m.onBack && !m.q
+
 function MenuView({ menu }: { menu: OpenMenu }) {
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -173,10 +178,6 @@ function MenuView({ menu }: { menu: OpenMenu }) {
     if (sheet || !ref.current) return
     const { offsetWidth: w, offsetHeight: h } = ref.current
     const r = menu.anchor
-    if (menu.beside) {
-      setPos({ left: r.right + BESIDE_GAP_PX, top: Math.max(8, Math.min(r.top, window.innerHeight - h - 8)), bottom: 0, up: false })
-      return
-    }
     const left = menu.kind === 'mention' ? Math.min(Math.max(8, r.left), window.innerWidth - w - 8) : popoverLeft(r, w, boundsFor(r))
     let top = r.bottom + 6
     let up = false
@@ -233,6 +234,9 @@ function MenuView({ menu }: { menu: OpenMenu }) {
           e.stopPropagation()
           pick(m, list[a]!)
         }
+      } else if (goesBack(e, m)) {
+        e.preventDefault()
+        m.onBack?.()
       } else if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -302,7 +306,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
         aria-label={menu.title}
         style={sheet ? undefined : pos?.up ? { left: pos.left, bottom: pos.bottom } : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
       >
-        {sheet && <div className="msheet-h">{menu.title}</div>}
+        <MenuTitle menu={menu} sheet={sheet} />
         {menu.search !== false && menu.kind !== 'mention' && (
           <div className="menu-search">
             <Icon name="search" size="sm" />
@@ -340,6 +344,25 @@ function MenuView({ menu }: { menu: OpenMenu }) {
   )
 }
 
+/** The way back to the list this one was opened from; else, on a sheet, what the list is of. */
+function MenuTitle({ menu: { title, onBack }, sheet }: { menu: OpenMenu; sheet: boolean }) {
+  if (onBack)
+    return (
+      <button className="menu-back" aria-label={`${title}: back`} aria-keyshortcuts="Backspace" onClick={onBack}>
+        <Icon name="arrow-left" size="sm" />
+        {title}
+      </button>
+    )
+  return sheet ? <div className="msheet-h">{title}</div> : null
+}
+
+/** The end of a row: a check, a hint, or the way to the list it opens. */
+function RowEnd({ item, checked, showHint }: { item: MenuItem; checked: boolean; showHint: boolean }) {
+  if (item.opens) return <Icon name="chevron-right" size="sm" className="mi-next" />
+  if (checked) return <Icon name="check" size="sm" className="mi-on" />
+  return item.hint && showHint ? <span className="mi-hint">{item.hint}</span> : null
+}
+
 /** One row of a picker: the check or checkbox, the lead, the label, and the hint when nothing is typed. */
 export function MenuRow({
   item: x,
@@ -363,6 +386,7 @@ export function MenuRow({
       className={'mi' + (active ? ' active' : '') + (x.disabled ? ' dis' : '') + (x.sub ? ' two' : '')}
       role="option"
       aria-selected={on}
+      aria-haspopup={x.opens ? 'listbox' : undefined}
       aria-disabled={x.disabled || undefined}
       data-tip={x.disabled ? x.reason : undefined}
       onPointerMove={onHover}
@@ -371,18 +395,14 @@ export function MenuRow({
         onPick()
       }}
     >
-      {multi && <span className={'mcheck' + (on ? ' on' : '')}>{on && <Icon name="check" />}</span>}
+      {multi && !x.opens && <span className={'mcheck' + (on ? ' on' : '')}>{on && <Icon name="check" />}</span>}
       {x.lead && <span className="mi-lead">{x.lead}</span>}
       <span className="mi-l">
         {x.label}
         {x.sub && <span className="mi-sub">{x.sub}</span>}
       </span>
       {x.count ? <span className="mi-n">{x.count}</span> : x.note && (multi || !on) && <span className="mi-note">{x.note}</span>}
-      {!multi && on ? (
-        <Icon name="check" size="sm" className="mi-on" />
-      ) : x.hint && showHint ? (
-        <span className="mi-hint">{x.hint}</span>
-      ) : null}
+      <RowEnd item={x} checked={!multi && on} showHint={showHint} />
     </div>
   )
 }

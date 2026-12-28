@@ -1,20 +1,17 @@
 import { EditorContent } from '@tiptap/react'
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import { TableTools } from '../editor/TableTools'
 import { useRichEditor } from '../editor/useRichEditor'
 import { describeEpic } from '../replica/actions'
 import type { Epic } from '../replica/types'
 import { menuSig } from '../ui/menu'
-import { Rich } from '../ui/rich'
 import { showToast } from '../ui/toast'
 import { writtenMarkdown } from '../views/decision/answerField'
 import { epicDescriptionDraft } from '../views/unsent'
-import { descriptionRefusal, editEpicField, stopEditingEpic, useEpicUi } from './epics'
+import { descriptionRefusal, stopEditingEpic } from './epics'
 
 const LABEL = 'Description'
 const PLACEHOLDER = 'Add a description…'
-/** What answers a click in the text by itself. */
-const CONTROL = 'a, button, input'
 
 /** An epic's description written in the app's editor: Markdown in, Markdown out, with no `@` menu and no files. */
 export function EpicDescriptionEditor({
@@ -45,40 +42,12 @@ export function EpicDescriptionEditor({
   )
 }
 
-/** The description on the epic's page: formatted text that becomes the editor in place. */
-export function EpicDescription({ epic }: { epic: Epic }) {
-  const editing = useEpicUi((s) => s.editing?.id === epic.id && s.editing.field === 'description')
-  const edit = () => editEpicField(epic.id, 'description')
-  if (editing) return <DescriptionEdit key={epic.id} epic={epic} />
-  if (!epic.description)
-    return (
-      <span className="epic-desc ep-view empty" role="button" tabIndex={0} aria-label="Edit description" onClick={edit} onKeyDown={(e) => onEnter(e, edit)}>
-        {PLACEHOLDER}
-      </span>
-    )
-  const onClick = (e: MouseEvent) => {
-    if (!(e.target as Element).closest(CONTROL)) edit()
-  }
-  // A group, not a button: the links in it stay links for a screen reader.
-  return (
-    <div className="epic-desc ep-view" role="group" tabIndex={0} aria-label="Edit description" onClick={onClick} onKeyDown={(e) => onEnter(e, edit)}>
-      <Rich text={epic.description} />
-    </div>
-  )
-}
-
-/** Enter opens the editor and is not also typed in it. On a link in the text, it is the link's. */
-function onEnter(e: KeyboardEvent, edit: () => void) {
-  if (e.key !== 'Enter' || e.target !== e.currentTarget) return
-  e.preventDefault()
-  edit()
-}
-
 /**
- * Leaving or ⌘↵ saves, Escape puts it back. A text the server would refuse is not sent: the editor stays open with it, and
- * it is kept as a draft, as a comment that did not go is.
+ * The description of an epic in the editor, where the description was. Leaving or ⌘↵ saves, Escape puts it back. A text
+ * the server would refuse is not sent: the editor stays open with it, and it is kept as a draft, as a comment that did
+ * not go is.
  */
-function DescriptionEdit({ epic }: { epic: Epic }) {
+export function EpicDescribe({ epic }: { epic: Epic }) {
   const [draft] = useState(() => epicDescriptionDraft(epic.id))
   const [opened] = useState(epic.description)
   const [content] = useState(() => draft.read()?.body ?? opened)

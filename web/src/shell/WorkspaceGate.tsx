@@ -10,6 +10,7 @@ import { useUi } from '../ui/state'
 import { useReply } from '../views/replyTarget'
 import { lastDeleted, restoreDeleted } from './deletedWorkspace'
 import { Frame } from './Frame'
+import { keepView } from './latestView'
 import { isAt, outside, pathIn, redirectTo } from './routes'
 import { EmptyPanels, Shell } from './Shell'
 import { useWaitingFeed } from './waiting'
@@ -47,6 +48,10 @@ function OpenWorkspace() {
     void startReplica(me, id, sessionLost)
     return leave
   }, [id, me])
+
+  useEffect(() => {
+    if (id) keepView(id, pathname)
+  }, [id, pathname])
 
   // `/connect` also shows the connect sheet, in the workspace it led to. It is asked for once and kept nowhere, so
   // that neither a reload nor Back opens it again.

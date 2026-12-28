@@ -1,0 +1,93 @@
+/* ZIR-366 saved views: the pills, the bar of unsaved changes, the filter chips, the form, and the Epics page. */
+
+/* The row that scrolls does not cut the ring of the pill in focus. */
+.view-head .tabs-scroll{padding:4px;margin:-4px}
+/* The open pill has a chevron: pressed again it opens the view's menu. */
+.ptabs button .i{width:12px;height:12px;margin-left:5px;margin-right:-3px;color:var(--t3)}
+.ptabs .ptab-add .i{width:14px;height:14px;margin:0;color:inherit}
+.ptab-name{max-width:280px;overflow:hidden;text-overflow:ellipsis}
+
+.vbar{display:flex;align-items:flex-start;gap:12px;padding:0 14px 10px 16px}
+.vbar-acts{display:flex;gap:6px;flex:none}
+.vbar-acts .btn{height:28px}
+.vchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1;min-width:0}
+.vchips .fadd{margin:0;height:28px;color:var(--t2)}
+.vchips .icon-btn.fadd{width:28px;border:0;background:none}
+.vchips .icon-btn.fadd:hover{background:var(--hover)}
+.vchips .btn.fadd{padding:0 8px}
+
+.vchip{display:inline-flex;align-items:center;height:28px;max-width:100%;border:1px solid var(--line2);border-radius:14px;background:#fff;font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;color:var(--t2)}
+.vchip > *{display:inline-flex;align-items:center;gap:5px;flex:none;height:100%;padding:0 7px;border:0;background:none;font:inherit}
+.vchip > * + *{border-left:1px solid var(--line)}
+.vchip button{cursor:pointer}
+.vchip button:hover{background:var(--hover);color:var(--t1)}
+.vchip button:focus-visible{outline-offset:-2px}
+.vchip .vk{padding-left:10px;color:var(--t3)}
+.vchip .vo{color:var(--t3)}
+.vchip .vv{display:block;flex:0 1 auto;min-width:0;max-width:320px;color:var(--t1);font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.vchip .vx{padding:0 8px 0 6px;color:var(--t4)}
+
+.vform:not(.modal){margin:0 14px 12px 16px;border:1px solid var(--line2);border-radius:11px;background:var(--wash)}
+.vform{display:grid;grid-template:"name acts" "filters filters" / minmax(0,1fr) auto}
+.vform-name{grid-area:name;min-width:0;padding:10px 6px 6px 14px;border:0;outline:0;background:none;font:600 15px/1.4 var(--font);color:var(--t1)}
+.vform-name::placeholder{color:var(--t4)}
+.vform-acts{grid-area:acts;display:flex;gap:6px;padding:10px 10px 6px 0}
+.vform-filters{grid-area:filters;display:flex;align-items:center;gap:10px;min-width:0;padding:4px 10px 10px 12px}
+.vform-count{flex:none;font-size:var(--fs-sm);color:var(--t3);font-variant-numeric:tabular-nums}
+
+/* A list of a menu that another list led to. */
+.menu-back{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 12px;font-weight:500;cursor:pointer;color:var(--t2)}
+.menu-back:hover{background:var(--hover)}
+.menu-back:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+.mi-next{flex:none;color:var(--t4)}
+
+/* The header of an epic's group: how far the whole epic is, and its menu. */
+.lane-bar .epic-prog{margin:0 2px 0 10px}
+.epic-more{width:26px;height:26px;margin:0;border:0;background:none;color:var(--t3);flex:none;position:relative}
+.epic-more:hover{background:var(--hover);color:var(--t1)}
+#list > .lane-h .lane-bar{flex:1}
+#list > .lane-h .epic-prog{margin-left:auto}
+.epic-name-edit{width:260px;max-width:100%;height:28px;margin:0;font-weight:500}
+
+.epics-page .m-row.epic-row{grid-template-columns:28px minmax(0,1fr) auto 30px}
+.epic-words{min-width:0}
+.epic-words .m-name{display:block;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.epic-row{position:relative}
+/* The whole row opens the epic; what can be pressed on its own stays over that. */
+.epic-open::after{content:"";position:absolute;inset:0}
+.epic-row > .epic-more,.epic-row :is(input,.ep-edit),.epic-desc :is(a,.md-table,.md-code){position:relative;z-index:1}
+.archived-row .m-name{text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.epics-h{margin:26px 0 10px;font-size:var(--fs-md);font-weight:600}
+.epics-none{display:grid;justify-items:center;gap:12px;padding:56px 20px;text-align:center;color:var(--t3)}
+.epics-none p{margin:0;max-width:320px}
+
+@media (max-width:760px){
+  .view-head .tabs-scroll{padding:4px 24px 4px 4px;margin:-4px 0 -4px -4px}
+  .ptab-name{max-width:46vw}
+  .vbar{flex-direction:column;align-items:stretch;gap:8px;padding:2px 12px 10px}
+  /* The chips keep to one row that scrolls, to the edges of the screen. */
+  .vchips{flex-wrap:nowrap;flex:none;overflow-x:auto;scrollbar-width:none;margin:0 -12px;padding:0 12px}
+  .vchips::-webkit-scrollbar{display:none}
+  .vchip,.vchips .fadd{flex:none;max-width:none}
+  .vchip{height:36px;border-radius:18px;font-size:var(--fs-md)}
+  .vchip > *{padding:0 10px}
+  .vchip .vk{padding-left:12px}
+  .vchip .vv{max-width:56vw}
+  .vchip .vx{padding:0 13px 0 11px}
+  .vchips .fadd{height:36px}
+  .vchips .icon-btn.fadd{width:40px}
+  .vbar-acts .btn{flex:1;height:40px}
+  .vform{grid-template:"title" "name" "filters" "acts" / minmax(0,1fr)}
+  .vform.modal{bottom:calc(8px + var(--kb,0px) + env(safe-area-inset-bottom))}
+  .vform .modal-h{grid-area:title}
+  .vform-name{padding:6px 16px 10px;font-size:17px}
+  .vform-filters{flex-direction:column;align-items:stretch;padding:4px 16px}
+  .vform-filters .vchips{margin:0 -16px;padding:0 16px}
+  .vform-acts{padding:12px 14px 14px;gap:10px}
+  .vform-acts .btn{flex:1;height:44px;font-size:15px}
+  .menu-back{height:46px;padding:0 18px;font-size:15px}
+  .epic-track{display:none}
+  .epic-more{width:36px;height:36px}
+  .epics-page .m-row.epic-row{grid-template-columns:28px minmax(0,1fr) auto 36px;gap:10px;padding:10px 8px 10px 14px}
+  .epic-name-edit,.epic-desc.ep-edit{font-size:16px}
+}

@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::recur::RuleKind;
 use crate::store::{AssigneeFilter, IssueFilter, ParentFilter, RequestFilter};
+use crate::views::View;
 
 const PROJECT_COLUMNS: &str = "id, key, name, next_number, created_at, owner_id, agents_restricted,
     icon, (SELECT json_group_array(member_id) FROM
@@ -85,6 +86,35 @@ pub fn epics(conn: &Connection, project_id: Option<&str>) -> Result<Vec<Epic>> {
          ORDER BY created_at, id"
     ))?;
     let rows = stmt.query_map([project_id], epic_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+const VIEW_COLUMNS: &str = "id, project_id, name, filters, display, rank, maker_id, created_at";
+
+fn view_from_row(r: &Row) -> rusqlite::Result<View> {
+    Ok(View {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        name: r.get(2)?,
+        filters: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+        display: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+        rank: r.get(5)?,
+        maker_id: r.get(6)?,
+        created_at: r.get(7)?,
+    })
+}
+
+pub fn view(conn: &Connection, id: &str) -> Result<Option<View>> {
+    let sql = format!("SELECT {VIEW_COLUMNS} FROM views WHERE id = ?1");
+    Ok(conn.query_row(&sql, [id], view_from_row).optional()?)
+}
+
+pub fn views(conn: &Connection, project_id: Option<&str>) -> Result<Vec<View>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {VIEW_COLUMNS} FROM views WHERE ?1 IS NULL OR project_id = ?1
+         ORDER BY project_id, rank, id"
+    ))?;
+    let rows = stmt.query_map([project_id], view_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

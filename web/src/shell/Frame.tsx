@@ -1,30 +1,42 @@
-import type { ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { SERVER_UNREACHABLE, type Workspace } from '../api'
 import { inDesktopApp } from '../push/desktop'
 import { useReplica } from '../replica/store'
 import { Icon } from '../ui/icons'
-import { useUi } from '../ui/state'
+import { MenuHost } from '../ui/menu'
+import { usePhone, useUi } from '../ui/state'
 import { Tooltips } from '../ui/tooltip'
 import { onMac, windowHandle } from './appWindow'
+import { BarSlotsContext } from './barSlots'
+import { BarWorkspaces } from './BarWorkspaces'
 import { HistoryButtons } from './HistoryButtons'
 import { OfflineSign } from './OfflineSign'
-import { WorkspaceColumn } from './WorkspaceColumn'
-import { inColumn, useWorkspaces } from './workspaces'
+import { useSidebarPlace } from './useSidebarPlace'
+import { inBar, useWorkspaces } from './workspaces'
 
 /**
- * What stays on screen while the workspace inside it changes: the bar across the top and the column of workspaces.
- * A workspace that cannot load shows only that. One that is only out of reach keeps the column, the way back to
- * a workspace that is kept here. On a phone neither of them shows.
+ * What stays on screen while the workspace inside it changes: the bar across the top, with my workspaces in it. The
+ * page inside puts its title there. A workspace that cannot load shows only that. One that is only out of reach keeps
+ * the workspaces, the way back to one that is kept here. A phone has no bar.
  */
 export function Frame({ workspace, children }: { workspace: Workspace; children: ReactNode }) {
   const failed = useReplica((s) => s.phase === 'failed')
   const outOfReach = useReplica((s) => s.error === SERVER_UNREACHABLE)
-  const column = useWorkspaces((s) => inColumn(s.list)) && (!failed || outOfReach)
+  const many = useWorkspaces((s) => inBar(s.list))
+  const phone = usePhone()
+  const [title, setTitle] = useState<HTMLElement | null>(null)
+  const [actions, setActions] = useState<HTMLElement | null>(null)
+  const slots = useMemo(() => (phone ? null : { title, actions }), [phone, title, actions])
+  const hasBar = !failed || (outOfReach && many)
   return (
-    <div className={'frame' + (column ? ' with-column' : '')}>
-      {!failed && <Bar name={workspace.name} />}
-      {column && <WorkspaceColumn here={workspace.id} />}
-      {children}
+    <div className={'frame' + (many ? ' many-ws' : '')}>
+      {hasBar && (
+        <Bar workspaces={many && <BarWorkspaces here={workspace.id} reachable={!failed} />}>
+          {!failed && <PagePart name={workspace.name} titleRef={setTitle} actionsRef={setActions} />}
+        </Bar>
+      )}
+      <BarSlotsContext value={slots}>{children}</BarSlotsContext>
+      <MenuHost />
       <Tooltips />
     </div>
   )
@@ -38,22 +50,47 @@ export function WindowStrip() {
   return <div className="win-strip" {...windowHandle} />
 }
 
-function Bar({ name }: { name: string }) {
+/** `children` is what belongs to the workspace on screen: without it there is no sidebar to fold and nowhere to go back to. */
+function Bar({ workspaces, children }: { workspaces: ReactNode; children: ReactNode }) {
+  const { state, style } = useSidebarPlace()
+  return (
+    <header className={'bar' + state} style={style} {...windowHandle}>
+      <div className="bar-lead">
+        {children && <FoldButton />}
+        {children && inDesktopApp() && <HistoryButtons />}
+        {workspaces}
+      </div>
+      {children}
+    </header>
+  )
+}
+
+function FoldButton() {
   const rail = useUi((s) => s.sideRail)
   const fold = rail ? 'Expand sidebar' : 'Collapse sidebar'
-  const app = inDesktopApp()
   return (
-    <header className={'bar' + (app ? ' has-history' : '')} {...windowHandle}>
-      <button className="b-btn" aria-label={fold} aria-expanded={!rail} data-tip={fold} data-tip-key="[" onClick={useUi.getState().toggleSideRail}>
-        <Icon name="panel-left" />
-      </button>
-      {app && <HistoryButtons />}
+    <button className="b-btn" aria-label={fold} aria-expanded={!rail} data-tip={fold} data-tip-key="[" onClick={useUi.getState().toggleSideRail}>
+      <Icon name="panel-left" />
+    </button>
+  )
+}
+
+type Slot = (el: HTMLElement | null) => void
+
+/** The page's title, the search and the page's buttons. The place of "Offline" is always kept, so nothing moves for it. */
+function PagePart({ name, titleRef, actionsRef }: { name: string; titleRef: Slot; actionsRef: Slot }) {
+  return (
+    <div className="bar-page">
+      <div className="bar-title" ref={titleRef} />
+      <div className="bar-offline">
+        <OfflineSign at="bar" />
+      </div>
       <button className="find" aria-haspopup="dialog" onClick={() => useUi.getState().setPalette(true)}>
         <Icon name="search" size="sm" />
         <span>Search {name}</span>
         <kbd aria-hidden>{onMac() ? '⌘K' : 'Ctrl+K'}</kbd>
       </button>
-      <OfflineSign at="bar" />
-    </header>
+      <div className="bar-acts" ref={actionsRef} />
+    </div>
   )
 }

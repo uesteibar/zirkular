@@ -1,5 +1,5 @@
-//! Law 40 for what a write makes: an issue, a recurring issue, an epic, a
-//! request or a file, sent with a key its writer made up, is made once. A
+//! Law 40 for what a write makes: an issue, a recurring issue, an epic, a view,
+//! a request or a file, sent with a key its writer made up, is made once. A
 //! comment keeps its own key in `tracker`, under the same rules.
 
 use serde_json::{json, Value};
@@ -39,6 +39,10 @@ pub(super) fn keyed(
         ),
         Command::CreateEpic { project_id, .. } => (
             events::EPIC_CREATED,
+            Some(Place::Project(named_project(tx, who, project_id)?.id)),
+        ),
+        Command::CreateView { project_id, .. } => (
+            events::VIEW_CREATED,
             Some(Place::Project(named_project(tx, who, project_id)?.id)),
         ),
         Command::CreateRequest { issue_key, .. } => (
@@ -118,6 +122,7 @@ fn repeated(tx: &mut dyn Tx, first: Event, sent: &str) -> Result<Decision> {
             ("recurring issue", id.clone(), tx.recurrence(&id)?.is_some())
         }
         events::EPIC_CREATED => ("epic", id.clone(), tx.epic(&id)?.is_some()),
+        events::VIEW_CREATED => ("view", id.clone(), tx.view(&id)?.is_some()),
         events::REQUEST_CREATED => ("request", id.clone(), tx.request(&id)?.is_some()),
         _ => ("file", id.clone(), tx.issue_file(&id)?.is_some()),
     };
@@ -201,6 +206,12 @@ fn fingerprint(command: &Command) -> Result<String> {
             name,
             description,
         } => json!({"name": name, "description": description}),
+        Command::CreateView {
+            project_id: _,
+            name,
+            filters,
+            display,
+        } => json!({"name": name, "filters": filters, "display": display}),
         Command::CreateRequest {
             issue_key: _,
             to,

@@ -760,9 +760,9 @@ q.sub{color:var(--t2)!important;font-size:var(--fs-sm)}
 
 /* list drag and drop */
 .kcell,.lrows{position:relative}
-.lgroup.empty{display:none}
-body.dragging .lgroup.empty{display:block}
-body.dragging .lgroup.empty .lrows{min-height:40px}
+.lgroup.vacant{display:none}
+body.dragging .lgroup.vacant{display:block}
+body.dragging .lgroup.vacant .lrows{min-height:40px}
 .lrows{transition:background .15s var(--ease)}
 .lrows.over{background:var(--wash)}
 .lgroup:has(.lrows.over) > .group-h{background:#efeff2}
@@ -923,37 +923,21 @@ a.pick{text-decoration:none}
   .prompt-more{display:block;margin:6px 0 0;padding:0;border:0;background:none;font:inherit;font-size:var(--fs-sm);color:var(--t3);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px;cursor:pointer}
 }
 
-/* Epics: the tab-end "+ Epic", the one-row header, the create popover */
+/* Epics: how far one is, the create popover */
 /* the tab strip scrolls; the seg keeps its width and `+ Epic` sits after it */
 .tabs-scroll{display:flex;align-items:center;gap:6px}
 .tabs-scroll .seg{flex:none}
-.epic-add{all:unset;flex:none;display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 8px 0 6px;border-radius:6px;font-size:var(--fs-sm);color:var(--t3);cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
-.epic-add:hover{background:var(--hover);color:var(--t1)}
-.epic-add:focus-visible{outline:2px solid #8e8e98}
-.epic-add .i{width:13px;height:13px}
-.epic-head{flex:none;display:flex;flex-direction:column;gap:6px;padding:0 18px 10px}
-.epic-head.bare{display:none}
-.ptab-edit{box-sizing:border-box;height:var(--h-ctl);width:160px;padding:0 12px;border:0;border-radius:15px;background:#fff;box-shadow:inset 0 0 0 1px #b4b4bb,0 0 0 3px #f1f1f3;font:500 var(--fs-md) var(--font);color:var(--t1);outline:0}
-.epic-prog.phone-only{display:none}
-.view-ctl .epic-prog{margin-right:8px}
-.epic-desc{font-size:var(--fs-md);color:var(--t3)}
-.epic-desc.ep-view{white-space:normal;text-overflow:clip}
-/* The longest description scrolls in itself, so the board or the list under it keeps its place. */
-.epic-desc:is(.ep-view,.ep-edit){box-sizing:border-box;max-height:30vh;overflow:hidden auto;overflow-wrap:anywhere}
+/* The longest description scrolls in its editor, so the rows under it keep near. */
+.epic-desc.ep-edit{box-sizing:border-box;max-height:30vh;overflow:hidden auto}
+.epic-desc{overflow-wrap:anywhere}
 :is(.epic-desc,.ep-desc-in) p{margin:0 0 6px}
 :is(.epic-desc,.ep-desc-in,.epic-desc .ProseMirror,.ep-desc-in .ProseMirror)>:first-child{margin-top:0!important}
 :is(.epic-desc,.epic-desc .ProseMirror)>:last-child{margin-bottom:0}
-/* The prompt to describe an empty epic shows only when the header is hovered or reached by keyboard. */
-.epic-desc.empty{color:var(--t4);opacity:0;transition:opacity .15s}
-.epic-head:hover .epic-desc.empty,.epic-desc.empty:focus-visible{opacity:1}
-.ep-view{display:block;flex:none;line-height:1.45;align-self:flex-start;max-width:100%;margin:0 -6px;padding:1px 6px;border-radius:6px;cursor:text;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:background .12s}
-.ep-view:hover{background:var(--hover)}
-.ep-view:focus-visible{outline:2px solid #8e8e98}
 .ep-edit{display:block;width:calc(100% + 12px);margin:0 -6px;padding:1px 6px;border:0;border-radius:6px;background:#fff;box-shadow:0 0 0 3px #f1f1f3,inset 0 0 0 1px var(--line2);font:inherit;letter-spacing:inherit;color:var(--t1);outline:0}
 .ep-edit::placeholder{color:var(--t4)}
 .epic-prog{flex:none;display:flex;align-items:center;gap:10px;margin-left:auto;font-size:var(--fs-sm);color:var(--t3);font-variant-numeric:tabular-nums;white-space:nowrap}
-.epic-prog .bar{width:96px;height:3px;border-radius:2px;background:var(--sel);overflow:hidden}
-.epic-prog .bar i{display:block;height:100%;background:var(--t3);border-radius:2px;transition:width .4s var(--ease)}
+.epic-track{width:96px;height:3px;border-radius:2px;background:var(--sel);overflow:hidden}
+.epic-track i{display:block;height:100%;background:var(--t3);border-radius:2px;transition:width .4s var(--ease)}
 .epic-pop{position:fixed;z-index:60;width:360px;max-width:calc(100vw - 16px);padding:0;background:#fff;border-radius:12px;box-shadow:var(--shadow-lg);animation:pop .18s var(--ease)}
 .epic-pop .modal-h{padding:12px 14px 0 18px}
 .epic-pop .ep-in-project{color:var(--t4)}
@@ -965,12 +949,6 @@ a.pick{text-decoration:none}
 /* Same rule as the issue description: a touch screen zooms into a field under 16px when it gets focus. */
 @media (pointer:coarse){.ep-edit,.ep-desc-in,.epic-pop input.title-in{font-size:16px}}
 @media (max-width:760px){
-  .epic-head{padding:0 14px 10px}
-  .epic-head.bare:has(.epic-prog){display:flex}
-  .epic-head.bare .epic-desc{display:none}
-  .epic-prog.desktop-only{display:none}
-  .epic-prog.phone-only{display:flex;margin:0}
-  .epic-desc.empty{display:none}
   .btn.icon-only-m .lbl{display:none}
   .btn.icon-only-m{width:32px;padding:0;justify-content:center}
 }
@@ -1012,7 +990,7 @@ a.pick{text-decoration:none}
 .icon-btn.crumb-more{margin-left:0;width:28px;height:28px;border:0;background:none;color:var(--t3);flex:none}
 .icon-btn.crumb-more:hover{background:var(--hover);color:var(--t1)}
 
-/* 8. Epics as pill tabs; 6 and 7. Filter and Display at the right of the same row. */
+/* 8. Views as pill tabs; 6 and 7. Filter and Display at the right of the same row. */
 .view-head{padding:10px 14px 8px 16px;gap:8px}
 .ptabs{display:flex;align-items:center;gap:4px}
 .ptabs button{all:unset;box-sizing:border-box;height:var(--h-ctl);padding:0 12px;border-radius:15px;border:1px solid var(--line);font-size:var(--fs-md);font-weight:500;color:var(--t3);cursor:pointer;white-space:nowrap;flex:none;display:inline-flex;align-items:center;transition:background .15s var(--ease),color .15s var(--ease)}
@@ -1026,14 +1004,6 @@ a.pick{text-decoration:none}
 .btn.view-btn.open,.btn.view-btn.has{background:var(--sel);color:var(--t1)}
 .view-badge{min-width:16px;height:16px;border-radius:8px;background:var(--ink);color:#fff;font:600 10.5px/16px var(--font);text-align:center;padding:0 4px}
 
-.fchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 16px 10px}
-.chip.fchip{height:28px;font-size:var(--fs-sm);cursor:pointer;gap:5px}
-.fchip-k{color:var(--t3)}
-.fchip .i:last-child{color:var(--t4)}
-.fchip:hover .i:last-child{color:var(--t1)}
-.fchip-clear{all:unset;font-size:var(--fs-sm);color:var(--t3);cursor:pointer;padding:2px 6px;border-radius:5px}
-.fchip-clear:hover{color:var(--t1);background:var(--hover)}
-.fchip-clear:focus-visible{outline:2px solid #8e8e98}
 
 /* The Display panel. */
 .pop{position:fixed;z-index:80;width:300px;max-width:calc(100vw - 16px);padding:10px;background:#fff;border-radius:12px;box-shadow:0 0 0 1px rgba(24,24,27,.07),0 12px 32px -8px rgba(24,24,27,.24),0 2px 6px rgba(24,24,27,.05);animation:menuin .14s var(--ease);transform-origin:top right}
@@ -1250,14 +1220,12 @@ button.disp-switch:focus-visible{outline:2px solid #8e8e98}
   .btn.view-btn .view-badge{position:absolute;top:6px;right:4px}
   .ptabs button{height:32px;padding:0 13px;border-radius:16px;font-size:var(--fs-md);position:relative}
   .ptabs .ptab-add{width:32px}
-  .fchips{padding:0 12px 8px}
-  .chip.fchip{height:32px;font-size:var(--fs-md);padding:0 10px;position:relative}
   .icon-btn.crumb-more{width:36px;height:36px}
   .disp-layout button{height:40px;font-size:14px}
   .disp-row,button.disp-switch{min-height:46px;font-size:15px}
   .disp-opts button{height:34px;padding:0 13px;font-size:14px;position:relative}
   /* visible sizes stay; the tappable area reaches 44px */
-  .ptabs button::after,.chip.fchip::after{content:"";position:absolute;inset:-6px -2px}
+  .ptabs button::after{content:"";position:absolute;inset:-6px -2px}
   .disp-opts button::after{content:"";position:absolute;inset:-5px 0}
   .group-h .group-add::after{inset:-9px}
   .mprops .chip::after{content:"";position:absolute;inset:-4px -2px}
@@ -1382,8 +1350,8 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 /* ZIR-157: a card's meta row caps a chip at the row's width so it never spills past the card. */
 .k-meta .chip,.props .labels .chip{max-width:100%;min-width:0;overflow:hidden}
 /* ZIR-295: no overflow here, a phone's chip has its hit area outside its box. */
-.mprops .chip,.chip.fchip{max-width:100%;min-width:0}
-.chip > .dot,.chip > .i,.fchip-k{flex:none}
+.mprops .chip{max-width:100%;min-width:0}
+.chip > .dot,.chip > .i{flex:none}
 /* ZIR-295: an issue key is never cut; the names around it give way. */
 .crumb .key{flex:none}
 .crumb > a:not(.crumb-proj){min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -1425,7 +1393,6 @@ button.chip[data-menu-open]{background:var(--hover);border-color:#cfcfd5}
 @media (max-width:760px){#list > .lane-h{margin-left:8px;margin-right:8px}}
 .lane-add{position:relative}
 @media (hover:none) and (pointer:coarse){.lane-add{opacity:1;width:34px;height:34px}.lane-add::after{content:'';position:absolute;inset:-5px}}
-.epic-archived{font-size:var(--fs-sm);color:var(--t3)}
 .link-btn{background:none;border:0;padding:0;font:inherit;color:var(--t2);text-decoration:underline;cursor:pointer}
 .m-row.archived-row{grid-template-columns:18px minmax(0,1fr) auto auto}
 

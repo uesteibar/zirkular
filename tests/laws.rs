@@ -44,6 +44,7 @@ use zirkular::model::{
 use zirkular::push::notify;
 use zirkular::push::payload::Message;
 use zirkular::store::{Snapshot, SqliteStore, Store, Tx, Viewer};
+use zirkular::views::{DisplayPatch, Due, Field, Filter, Layout, Op};
 use zirkular::Error;
 
 /// Cases per test when `PROPTEST_CASES` is not set. CI sets it to 256.
@@ -131,6 +132,11 @@ struct AnswerSpec {
     note: Option<String>,
 }
 
+/// A filter of a view: its field, `is` or `is_not`, and which values.
+type FilterSpec = (usize, bool, Vec<usize>);
+/// Some of a display: the layout, and whether to show canceled and sub-issues.
+type DisplaySpec = (usize, bool, bool);
+
 #[derive(Debug, Clone)]
 enum CommandSpec {
     JoinHuman {
@@ -188,6 +194,27 @@ enum CommandSpec {
     },
     DeleteEpic {
         epic: usize,
+    },
+    CreateView {
+        project: usize,
+        name: String,
+        filters: Vec<FilterSpec>,
+        display: Option<DisplaySpec>,
+    },
+    UpdateView {
+        view: usize,
+        name: Option<String>,
+        filters: Option<Vec<FilterSpec>>,
+        display: Option<DisplaySpec>,
+        /// Move before (`true`) or after the n-th view of its project.
+        place: Option<(usize, bool)>,
+    },
+    DeleteView {
+        view: usize,
+    },
+    /// The n-th view deleted on its own, as the log has them.
+    RestoreView {
+        deleted: usize,
     },
     CreateLabel {
         name: String,
@@ -714,6 +741,86 @@ const PULL_REQUEST_LINKS: [&str; 14] = [
     "not a link",
 ];
 
+fn view_command() -> impl Strategy<Value = CommandSpec> {
+    let place = prop::option::of((index(), any::<bool>()));
+    let changes = (
+        prop::option::of(view_name()),
+        prop::option::of(view_filters()),
+        prop::option::of(view_display()),
+        place,
+    );
+    prop_oneof![
+        3 => (index(), view_name(), view_filters(), prop::option::of(view_display())).prop_map(
+            |(project, name, filters, display)| CommandSpec::CreateView { project, name, filters, display }
+        ),
+        3 => (index(), changes).prop_map(|(view, (name, filters, display, place))| {
+            CommandSpec::UpdateView { view, name, filters, display, place }
+        }),
+        1 => index().prop_map(|view| CommandSpec::DeleteView { view }),
+        1 => index().prop_map(|deleted| CommandSpec::RestoreView { deleted }),
+    ]
+}
+
+/// The setup, then views as often as everything else.
+fn view_steps() -> impl Strategy<Value = Vec<Step>> {
+    let command = prop_oneof![view_command(), command_spec()];
+    let step = (actor_spec(), command).prop_map(|(actor, command)| Step { actor, command });
+    prop::collection::vec(step, 0..MAX_STEPS).prop_map(|steps| [setup(), steps].concat())
+}
+
+/// Now and then blank, which is refused.
+fn view_name() -> impl Strategy<Value = String> {
+    prop_oneof![9 => title(), 1 => Just("  ".to_string())]
+}
+
+fn view_filters() -> impl Strategy<Value = Vec<FilterSpec>> {
+    let values = prop::collection::vec(index(), 1..3);
+    prop::collection::vec((index(), any::<bool>(), values), 0..3)
+}
+
+fn view_display() -> impl Strategy<Value = DisplaySpec> {
+    (index(), any::<bool>(), any::<bool>())
+}
+
+fn view_display_patch((layout, canceled, sub_issues): DisplaySpec) -> DisplayPatch {
+    DisplayPatch {
+        layout: Some([Layout::List, Layout::Board, Layout::Daily][layout % 3]),
+        canceled: Some(canceled),
+        sub_issues: Some(sub_issues),
+        ..DisplayPatch::default()
+    }
+}
+
+/// Values that exist mostly, so most views are written; two filters of one
+/// field, or an unknown member, must be refused.
+fn view_filter(world: &Snapshot, project_id: &str, (field, is, values): &FilterSpec) -> Filter {
+    let field = Field::ALL[field % Field::ALL.len()];
+    let value = |n: usize| -> String {
+        let pick = |words: &[&str]| words[n % words.len()].to_string();
+        match field {
+            Field::Status => Status::ALL[n % Status::ALL.len()].as_str().into(),
+            Field::Assignee if n == UNKNOWN => NOBODY.into(),
+            Field::Assignee => nth(&world.members, n)
+                .filter(|_| n.is_multiple_of(2))
+                .map_or_else(|| pick(&["me", "none"]), |m| m.id.clone()),
+            Field::Epic => (world.epics.iter())
+                .filter(|e| e.project_id == project_id)
+                .nth(n)
+                .map_or("none".into(), |e| e.id.clone()),
+            Field::Label => {
+                nth(&world.workspace_labels, n).map_or("none".into(), |l| l.name.clone())
+            }
+            Field::Due => Due::ALL[n % Due::ALL.len()].as_str().into(),
+            Field::Complexity => pick(&["trivial", "mid", "deep", "none"]),
+        }
+    };
+    let mut values: Vec<String> = values.iter().map(|n| value(*n)).collect();
+    values.sort();
+    values.dedup();
+    let op = if *is { Op::Is } else { Op::IsNot };
+    Filter { field, op, values }
+}
+
 fn actor_spec() -> impl Strategy<Value = ActorSpec> {
     prop_oneof![
         3 => Just(ActorSpec::System),
@@ -761,6 +868,7 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
         4 => (index(), any::<bool>())
             .prop_map(|(epic, archived)| CommandSpec::UpdateEpic { epic, name: None, description: None, archived: Some(archived) }),
         1 => index().prop_map(|epic| CommandSpec::DeleteEpic { epic }),
+        8 => view_command(),
         3 => label_name().prop_map(|name| CommandSpec::CreateLabel { name }),
         14 => (
             index(),
@@ -1351,6 +1459,51 @@ impl CommandSpec {
                 archived: *archived,
             },
             CommandSpec::DeleteEpic { epic: e } => Command::DeleteEpic { id: epic(*e) },
+            CommandSpec::CreateView {
+                project: p,
+                name,
+                filters,
+                display,
+            } => Command::CreateView {
+                project_id: project(*p),
+                name: name.clone(),
+                filters: (filters.iter())
+                    .map(|f| view_filter(world, &project(*p), f))
+                    .collect(),
+                display: display.map(view_display_patch).unwrap_or_default(),
+            },
+            CommandSpec::UpdateView {
+                view: v,
+                name,
+                filters,
+                display,
+                place,
+            } => {
+                let view = nth(&world.views, *v);
+                let of = view.map_or(NOBODY, |v| v.project_id.as_str());
+                let own: Vec<_> = world.views.iter().filter(|o| o.project_id == of).collect();
+                let other = |before: bool| {
+                    place
+                        .filter(|(_, b)| *b == before)
+                        .and_then(|(n, _)| nth(&own, n).map(|o| o.id.clone()))
+                };
+                Command::UpdateView {
+                    id: view.map_or(NOBODY.into(), |v| v.id.clone()),
+                    name: name.clone(),
+                    filters: (filters.as_ref())
+                        .map(|some| some.iter().map(|f| view_filter(world, of, f)).collect()),
+                    display: display.map(view_display_patch),
+                    before: other(true),
+                    after: other(false),
+                }
+            }
+            CommandSpec::DeleteView { view: v } => Command::DeleteView {
+                id: nth(&world.views, *v).map_or(NOBODY.into(), |v| v.id.clone()),
+            },
+            CommandSpec::RestoreView { deleted: n } => Command::RestoreView {
+                id: nth(&deleted_ids(log, events::VIEW_DELETED), *n)
+                    .map_or(NOBODY.into(), Clone::clone),
+            },
             CommandSpec::CreateLabel { name } => Command::CreateLabel { name: name.clone() },
             CommandSpec::CreateIssue {
                 project: p,
@@ -2596,13 +2749,18 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
 /// issues, the project itself or its epics, except being told it was taken
 /// out of it.
 fn traces(store: &SqliteStore, member: &str, project_id: &str) -> Vec<String> {
+    let views: Vec<Value> = (log(store).iter())
+        .filter(|e| e.kind == events::VIEW_CREATED && e.payload["project_id"] == project_id)
+        .map(|e| e.payload["id"].clone())
+        .collect();
     let of_project = |e: &Event| {
         let told_out = e.kind == events::PROJECT_AGENT_REMOVED && e.payload["member"] == member;
         !told_out
             && (e.issue.as_ref().is_some_and(|i| i.project() == project_id)
                 || e.payload["id"] == project_id
                 || e.payload["project_id"] == project_id
-                || e.payload["epic"]["project_id"] == project_id)
+                || e.payload["epic"]["project_id"] == project_id
+                || (e.kind.starts_with("view.") && views.contains(&e.payload["id"])))
     };
     let mut found = vec![];
     let (streamed, _) = store.events_after_for(member, 0, ALL).unwrap();
@@ -2624,6 +2782,7 @@ fn traces(store: &SqliteStore, member: &str, project_id: &str) -> Vec<String> {
     }
     if seen.issues.iter().any(|i| i.project_id == project_id)
         || seen.epics.iter().any(|e| e.project_id == project_id)
+        || seen.views.iter().any(|v| v.project_id == project_id)
         || seen
             .comments
             .iter()
@@ -2878,6 +3037,20 @@ proptest! {
         store.rebuild_projections().unwrap();
 
         prop_assert_eq!(state(&store), live);
+    }
+
+    /// Law 41. Views: a view command writes about views alone and leaves every
+    /// issue as it was; nothing else rewrites a view, and one goes or comes
+    /// with another command only when its project does.
+    #[test]
+    fn law_41_views(steps in view_steps()) {
+        let mut failure = None;
+        run(&steps, |store, o| {
+            if failure.is_none() {
+                failure = views_broken(o, &world_of(store));
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
     }
 
     /// Law 2. Append-only: earlier events never change, `seq` rises with no gaps.
@@ -3320,6 +3493,33 @@ proptest! {
     }
 }
 
+/// How one step broke law 41, if it did.
+fn views_broken(o: &Outcome, after: &Snapshot) -> Option<String> {
+    let before = o.world_before;
+    let about_views = matches!(
+        o.command,
+        Command::CreateView { .. }
+            | Command::UpdateView { .. }
+            | Command::DeleteView { .. }
+            | Command::RestoreView { .. }
+    );
+    let broken = if about_views {
+        let others = o.events().iter().any(|e| !e.kind.starts_with("view."));
+        others || after.issues != before.issues || after.epics != before.epics
+    } else {
+        let there = |world: &Snapshot, id: &str| world.projects.iter().any(|p| p.id == id);
+        let kept = before
+            .views
+            .iter()
+            .all(|v| !there(after, &v.project_id) || after.views.iter().any(|other| other == v));
+        let came = (after.views.iter())
+            .filter(|v| !before.views.contains(v))
+            .all(|v| !there(before, &v.project_id));
+        !(kept && came)
+    };
+    broken.then(|| format!("after {:?}: {:?}", o.command, o.events()))
+}
+
 /// The ids a kind of delete event names, in log order (`issue_key` for issues).
 fn deleted_ids(events: &[Event], kind: &str) -> Vec<String> {
     events
@@ -3425,6 +3625,12 @@ fn outcome_shape(result: &Result<Vec<Event>, Error>) -> String {
                         fields.remove("id");
                         // A personal project is owned by the member who just joined.
                         fields.remove("owner_id");
+                    }
+                }
+                // A view says who made it.
+                if e.kind == events::VIEW_CREATED {
+                    if let Some(fields) = payload.as_object_mut() {
+                        fields.remove("maker_id");
                     }
                 }
                 // A file is a new id by whoever adds it, and says who did.
@@ -3542,6 +3748,8 @@ fn in_a_closed_project(world: &Snapshot, past: &[Event], command: &Command) -> b
         .epics
         .iter()
         .any(|e| in_one(&e.project_id) && named.contains(&format!("\"{}\"", e.id)))
+        || (world.views.iter())
+            .any(|v| in_one(&v.project_id) && named.contains(&format!("\"{}\"", v.id)))
         || world.requests.iter().any(|r| {
             named.contains(&format!("\"{}\"", r.id))
                 && issue_of(world, &r.issue_id).is_some_and(|i| in_one(&i.project_id))
@@ -3744,6 +3952,14 @@ enum Work {
         /// With a label of the workspace, if it has one.
         labelled: bool,
     },
+    /// A view of a project, named by its id.
+    View {
+        project: usize,
+    },
+    /// A new name for a view.
+    Rename {
+        view: usize,
+    },
     /// Names an account and, by its key, an issue.
     Comment {
         issue: usize,
@@ -3863,6 +4079,8 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
             .prop_map(|(project, to)| Work::Open { project, to }),
         4 => (0..12usize, any::<bool>())
             .prop_map(|(project, labelled)| Work::Issue { project, labelled }),
+        2 => (0..12usize).prop_map(|project| Work::View { project }),
+        2 => (0..6usize).prop_map(|view| Work::Rename { view }),
         3 => (issue(), who(), issue())
             .prop_map(|(issue, about, named)| Work::Comment { issue, about, named }),
         2 => (issue(), who()).prop_map(|(issue, to)| Work::Assign { issue, to }),
@@ -4017,6 +4235,8 @@ struct Town {
     projects: Vec<TownProject>,
     /// Every issue made, and its project.
     issues: Vec<(IssueId, usize)>,
+    /// Every view made, and its project.
+    views: Vec<(String, usize)>,
     labelled: BTreeMap<IssueId, String>,
     /// What was said on every issue, and the key each comment names.
     said: BTreeMap<IssueId, Vec<(String, String)>>,
@@ -4044,6 +4264,7 @@ impl Town {
             homes: vec![],
             projects: vec![],
             issues: vec![],
+            views: vec![],
             labelled: BTreeMap::new(),
             said: BTreeMap::new(),
             codes: vec![],
@@ -4196,9 +4417,12 @@ impl Town {
         };
         let place = match &op {
             TownOp::Work { what, .. } => match what {
-                Work::Issue { project, .. } | Work::Open { project, .. } => {
-                    Some(self.projects[self.project_at(*project)].home)
-                }
+                Work::Issue { project, .. }
+                | Work::Open { project, .. }
+                | Work::View { project } => Some(self.projects[self.project_at(*project)].home),
+                Work::Rename { view } => self
+                    .view(*view)
+                    .map(|(_, project)| self.projects[*project].home),
                 Work::Comment { issue, .. }
                 | Work::Assign { issue, .. }
                 | Work::Ask { issue, .. }
@@ -4825,6 +5049,7 @@ impl Town {
         let it = &self.projects[project];
         let history = log(&self.store).into_iter().filter(|e| match &e.issue {
             Some(issue) => issue.project() == it.id,
+            None if e.kind.starts_with("view.") => self.project_of(e) == Some(project),
             None => e.kind.starts_with("project.") && e.payload["id"] == it.id.as_str(),
         });
         let history: Vec<(String, String)> =
@@ -4988,6 +5213,28 @@ impl Town {
                 });
                 (Some(expected), command)
             }
+            // What a view takes is other laws'; here, only who reads of it.
+            Work::View { project } => {
+                let project = self.project_at(project);
+                let command = Command::CreateView {
+                    project_id: self.projects[project].id.clone(),
+                    name: word.into(),
+                    filters: vec![],
+                    display: DisplayPatch::default(),
+                };
+                (None, command)
+            }
+            Work::Rename { view } => {
+                let command = Command::UpdateView {
+                    id: self.view(view).map_or(NOBODY.into(), |(id, _)| id.clone()),
+                    name: Some(word.into()),
+                    filters: None,
+                    display: None,
+                    before: None,
+                    after: None,
+                };
+                (None, command)
+            }
             Work::Comment {
                 issue: at,
                 about,
@@ -5053,6 +5300,17 @@ impl Town {
         }
     }
 
+    /// The n-th view made, wrapping around.
+    fn view(&self, n: usize) -> Option<&(String, usize)> {
+        self.views.get(n % self.views.len().max(1))
+    }
+
+    /// Notes a word only this project holds, and says where it is.
+    fn marked(&mut self, project: usize, word: &str) -> Option<usize> {
+        self.projects[project].marks.push(word.into());
+        Some(self.projects[project].home)
+    }
+
     /// Keeps what a piece of work made, and says in which workspace it did.
     fn worked(
         &mut self,
@@ -5097,6 +5355,16 @@ impl Town {
                 }
                 self.issues.push((issue, project));
                 return touched(self, self.issues.len() - 1);
+            }
+            Work::View { project } => {
+                let project = self.project_at(project);
+                let id = events[0].payload["id"].as_str().unwrap();
+                self.views.push((id.to_string(), project));
+                return self.marked(project, word);
+            }
+            Work::Rename { view } => {
+                let project = self.view(view).unwrap().1;
+                return self.marked(project, word);
             }
             Work::Comment { issue, named, .. } => {
                 let issue = meant(self, issue).unwrap();
@@ -5156,6 +5424,10 @@ impl Town {
     }
 
     fn project_of(&self, event: &Event) -> Option<usize> {
+        if event.kind.starts_with("view.") {
+            let view = (self.views.iter()).find(|(id, _)| event.payload["id"] == id.as_str());
+            return view.map(|(_, project)| *project);
+        }
         match (&event.issue, event.kind.starts_with("project.")) {
             (Some(issue), _) => (self.issues.iter())
                 .find(|(i, _)| i == issue)
@@ -5292,6 +5564,14 @@ impl Town {
             (self.issues.iter())
                 .filter(|(_, p)| self.sees(account, *p, only))
                 .map(|(id, _)| id.as_str().to_string())
+                .collect(),
+        )?;
+        wants(
+            "views",
+            seen.views.iter().map(|v| v.id.clone()).collect(),
+            (self.views.iter())
+                .filter(|(_, p)| self.sees(account, *p, only))
+                .map(|(id, _)| id.clone())
                 .collect(),
         )?;
         wants(
@@ -5716,6 +5996,7 @@ enum Thing {
     Issue,
     Recurrence,
     Epic,
+    View,
     Request,
     File,
 }
@@ -5742,7 +6023,7 @@ enum MakeOp {
 fn make_op() -> impl Strategy<Value = MakeOp> {
     use Thing::*;
     let make = (
-        prop::sample::select(vec![Issue, Recurrence, Epic, Request, File]),
+        prop::sample::select(vec![Issue, Recurrence, Epic, View, Request, File]),
         0..3usize,
         0..2usize,
         prop::sample::select(vec![None, Some(" "), Some("k-1"), Some("k-2")]),
@@ -5822,6 +6103,12 @@ proptest! {
                     ..RecurrenceDraft::default()
                 }),
                 Thing::Epic => Command::CreateEpic { project_id: project, name: name.into(), description: None },
+                Thing::View => Command::CreateView {
+                    project_id: project,
+                    name: name.into(),
+                    filters: vec![],
+                    display: DisplayPatch::default(),
+                },
                 Thing::Request => Command::CreateRequest {
                     issue_key: host,
                     to: ids[0].clone(),
@@ -5905,6 +6192,7 @@ proptest! {
                                 Thing::Issue => event.issue_key.clone().map(|key| Command::DeleteIssue { key }),
                                 Thing::Recurrence => Some(Command::DeleteRecurrence { id }),
                                 Thing::Epic => Some(Command::DeleteEpic { id }),
+                                Thing::View => Some(Command::DeleteView { id }),
                                 Thing::Request => None,
                                 Thing::File => Some(Command::RemoveAttachment { id }),
                             };

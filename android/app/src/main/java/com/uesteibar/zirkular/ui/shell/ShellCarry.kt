@@ -20,6 +20,9 @@ class ShellCarry(val toasts: ZkToastState, val writeScope: CoroutineScope) {
     /** The root page last on screen, which the next workspace opens on. */
     var place: Place = Place.start
 
+    /** The workspace a shell showed last. Null as the app starts, so that only a switch restores a view. */
+    var shownWorkspace: String? = null
+
     /** What was being written and has not reached the server. */
     val drafts = KeptDrafts()
 

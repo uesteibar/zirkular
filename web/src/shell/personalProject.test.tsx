@@ -73,6 +73,6 @@ describe('the menu of a personal project', () => {
   it('offers renaming and the recurring list only, to someone who is not the owner', () => {
     useSession.setState({ member: { id: 'a1' } as Member })
     openPersonalMenu(useReplica.getState().view.projects.pp!, anchor)
-    expect(useMenu.getState().menu!.items.map((i) => i.id)).toEqual(['rename', 'recurring'])
+    expect(useMenu.getState().menu!.items.map((i) => i.id)).toEqual(['rename', 'recurring', 'epics'])
   })
 })

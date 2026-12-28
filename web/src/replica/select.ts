@@ -1,4 +1,4 @@
-import type { AgentRequest, Complexity, Issue, Member, Replica, Status } from './types'
+import type { AgentRequest, Complexity, Issue, Member, Replica, Status, View } from './types'
 
 export const STATUS_LABEL: Record<Status, string> = {
   in_review: 'In review',
@@ -53,6 +53,14 @@ export const everyEpic = inProject
 
 /** The archived epics of a project, in the order they were made. */
 export const archivedEpics = (r: Replica, projectId: string) => inProject(r, projectId).filter((e) => e.archived)
+
+const byViewRank = (a: View, b: View) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0)
+
+/** The saved views of a project, in the order of its pills. */
+export const projectViews = (r: Replica, projectId: string) =>
+  Object.values(r.views)
+    .filter((v) => v.project_id === projectId)
+    .sort(byViewRank)
 
 /** The recurrences anyone may see: those of a deleted project stay in the replica until it comes back or a snapshot. */
 export const visibleRecurrences = (r: Replica) => Object.values(r.recurrences).filter((x) => !!r.projects[x.project_id])

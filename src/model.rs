@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::decision::{AnswerDraft, App, Block, BlockValue};
+use crate::views::{DisplayPatch, Filter, ViewId};
 
 pub type MemberId = String;
 pub type ProjectId = String;
@@ -1519,6 +1520,29 @@ pub enum Command {
     /// Bring back a deleted epic and the issues it left. Human-only.
     RestoreEpic {
         id: EpicId,
+    },
+    CreateView {
+        project_id: ProjectId,
+        name: String,
+        filters: Vec<Filter>,
+        display: DisplayPatch,
+    },
+    /// `filters` replaces the whole list; `display` changes the keys it has;
+    /// `before` or `after`, the id of another view, moves it there.
+    UpdateView {
+        id: ViewId,
+        name: Option<String>,
+        filters: Option<Vec<Filter>>,
+        display: Option<DisplayPatch>,
+        before: Option<ViewId>,
+        after: Option<ViewId>,
+    },
+    DeleteView {
+        id: ViewId,
+    },
+    /// Bring back a deleted view.
+    RestoreView {
+        id: ViewId,
     },
     /// Labels are workspace-wide names.
     CreateLabel {

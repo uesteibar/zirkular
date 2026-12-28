@@ -24,6 +24,8 @@ pub const FIND_MEMBERS: &str =
     "`get_workspace` or `GET /api/members` lists the members and their ids";
 pub const FIND_EPICS: &str = "`get_workspace` with `project`, or `GET /api/projects/{id}/epics`, \
                               lists a project's epics and their ids";
+pub const FIND_VIEWS: &str = "`get_workspace` with `project`, or `GET /api/projects/{id}/views`, \
+                              lists a project's views and their ids";
 pub const FIND_LABELS: &str = "`get_workspace` or `GET /api/labels` lists the labels";
 
 /// What was sent, quoted where it would not read on its own: blank, or spaced.

@@ -71,7 +71,7 @@ describe('paletteResults', () => {
   it('offers Create epic only inside a project', () => {
     const r = replica([])
     expect(paletteResults(r, 'epic').commands).toEqual([])
-    expect(paletteResults(r, 'epic', null, 'p').commands.map((c) => c.id)).toEqual(['archived-epics', 'create-epic'])
+    expect(paletteResults(r, 'epic', null, 'p').commands.map((c) => c.id)).toEqual(['epics', 'create-epic'])
   })
 
   it('lists the pages on an empty finder, and keeps the rest for something typed', () => {
@@ -100,10 +100,10 @@ describe('paletteResults', () => {
     expect(found('settings').map((c) => c.id)).toEqual(['settings', 'notification-settings', 'device-settings'])
   })
 
-  it('offers the recurring issues and archived epics of the project it is in, and none outside one', () => {
+  it('offers the recurring issues and epics of the project it is in, and none outside one', () => {
     expect(found('recurring')).toEqual([])
-    expect(found('archived')).toEqual([])
-    expect([...found('recurring', 'p'), ...found('archived', 'p')].map((c) => c.to!())).toEqual(['/project/p/recurring', '/project/p/archived'])
+    expect(found('epics')).toEqual([])
+    expect([...found('recurring', 'p'), ...found('epics', 'p')].map((c) => c.to!())).toEqual(['/project/p/recurring', '/project/p/epics'])
   })
 
   it('offers Delete issue only while an issue is open', () => {

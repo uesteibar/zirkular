@@ -10,13 +10,15 @@ use crate::events::{
     MemberJoined, MemberRevoked, MemberUpdated, ProjectAgent, ProjectAgentAccess, ProjectCreated,
     ProjectDeleted, ProjectRestored, ProjectTransferred, ProjectUpdated, RecurrenceCreated,
     RecurrenceUpdated, RequestAnswered, RequestCreated, RequestReopened, RequestResolved,
-    ResolveOutcome, TextSettled, WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved,
-    WorkspaceRoleChanged, WorkspaceSeat, WorkspaceStanding, WorkspaceUpdated,
+    ResolveOutcome, TextSettled, ViewUpdated, WorkspaceCreated, WorkspaceMemberAdded,
+    WorkspaceMemberRemoved, WorkspaceRoleChanged, WorkspaceSeat, WorkspaceStanding,
+    WorkspaceUpdated,
 };
 use crate::model::{
     AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, IssueId,
     Recurrence, RequestState, Withdrawal,
 };
+use crate::views::View;
 
 /// Projection tables, children before parents, so they can be cleared in order.
 pub const PROJECTION_TABLES: &[&str] = &[
@@ -35,6 +37,7 @@ pub const PROJECTION_TABLES: &[&str] = &[
     "deleted_recurrences",
     "labels",
     "epics",
+    "views",
     "project_agents",
     "deleted_projects",
     "project_people",
@@ -274,6 +277,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             }
             conn.execute("DELETE FROM issues WHERE project_id = ?1", params![p.id])?;
             conn.execute("DELETE FROM epics WHERE project_id = ?1", params![p.id])?;
+            conn.execute("DELETE FROM views WHERE project_id = ?1", params![p.id])?;
             // Who could see it stays, for its events: `project_agents` keeps its rows.
             conn.execute(
                 "INSERT OR REPLACE INTO deleted_projects
@@ -283,43 +287,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             )?;
             conn.execute("DELETE FROM projects WHERE id = ?1", params![p.id])?;
         }
-        events::PROJECT_RESTORED => {
-            let p: ProjectRestored = serde_json::from_value(event.payload.clone())?;
-            let project = &p.contents.project;
-            conn.execute(
-                "INSERT INTO projects
-                   (id, key, name, next_number, created_at, owner_id, agents_restricted, icon, workspace_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                         (SELECT workspace_id FROM deleted_projects WHERE id = ?1))",
-                params![
-                    project.id,
-                    project.key,
-                    project.name,
-                    project.next_number,
-                    project.created_at,
-                    project.owner_id,
-                    project.agent_access == AgentAccess::Selected,
-                    project.icon
-                ],
-            )?;
-            conn.execute(
-                "DELETE FROM deleted_projects WHERE id = ?1",
-                params![project.id],
-            )?;
-            set_agents(conn, &project.id, &project.agents)?;
-            for epic in &p.contents.epics {
-                insert_epic(conn, epic)?;
-            }
-            for slice in &p.contents.issues {
-                restore_issue(conn, slice, event.seq)?;
-            }
-            // Its recurrences stayed, out of sight; the periods while it was
-            // deleted are skipped.
-            conn.execute(
-                "UPDATE recurrences SET counts_from = MAX(counts_from, ?1) WHERE project_id = ?2",
-                params![event.at, project.id],
-            )?;
-        }
+        events::PROJECT_RESTORED => restore_project(conn, event)?,
         events::EPIC_RESTORED => {
             let epic: Epic = serde_json::from_value(event.payload.clone())?;
             insert_epic(conn, &epic)?;
@@ -376,6 +344,14 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         events::EPIC_DELETED => {
             let p: EpicDeleted = serde_json::from_value(event.payload.clone())?;
             conn.execute("DELETE FROM epics WHERE id = ?1", params![p.id])?;
+        }
+        events::VIEW_CREATED | events::VIEW_RESTORED => {
+            insert_view(conn, &serde_json::from_value(event.payload.clone())?)?;
+        }
+        events::VIEW_UPDATED => update_view(conn, serde_json::from_value(event.payload.clone())?)?,
+        events::VIEW_DELETED => {
+            let view: View = serde_json::from_value(event.payload.clone())?;
+            conn.execute("DELETE FROM views WHERE id = ?1", params![view.id])?;
         }
         events::RECURRENCE_CREATED => {
             let p: RecurrenceCreated = serde_json::from_value(event.payload.clone())?;
@@ -975,6 +951,49 @@ fn project_recurrence_updated(conn: &Connection, at: i64, p: &RecurrenceUpdated)
     set("updated_at", &at)
 }
 
+/// Put a deleted project back with everything that was under it.
+fn restore_project(conn: &Connection, event: &Event) -> Result<()> {
+    let p: ProjectRestored = serde_json::from_value(event.payload.clone())?;
+    let project = &p.contents.project;
+    conn.execute(
+        "INSERT INTO projects
+           (id, key, name, next_number, created_at, owner_id, agents_restricted, icon, workspace_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                 (SELECT workspace_id FROM deleted_projects WHERE id = ?1))",
+        params![
+            project.id,
+            project.key,
+            project.name,
+            project.next_number,
+            project.created_at,
+            project.owner_id,
+            project.agent_access == AgentAccess::Selected,
+            project.icon
+        ],
+    )?;
+    conn.execute(
+        "DELETE FROM deleted_projects WHERE id = ?1",
+        params![project.id],
+    )?;
+    set_agents(conn, &project.id, &project.agents)?;
+    for epic in &p.contents.epics {
+        insert_epic(conn, epic)?;
+    }
+    for view in &p.contents.views {
+        insert_view(conn, view)?;
+    }
+    for slice in &p.contents.issues {
+        restore_issue(conn, slice, event.seq)?;
+    }
+    // Its recurrences stayed, out of sight; the periods while it was
+    // deleted are skipped.
+    conn.execute(
+        "UPDATE recurrences SET counts_from = MAX(counts_from, ?1) WHERE project_id = ?2",
+        params![event.at, project.id],
+    )?;
+    Ok(())
+}
+
 fn insert_epic(conn: &Connection, epic: &Epic) -> Result<()> {
     conn.execute(
         "INSERT INTO epics (id, project_id, name, description, created_at, archived)
@@ -986,6 +1005,47 @@ fn insert_epic(conn: &Connection, epic: &Epic) -> Result<()> {
             epic.description,
             epic.created_at,
             epic.archived
+        ],
+    )?;
+    Ok(())
+}
+
+fn insert_view(conn: &Connection, view: &View) -> Result<()> {
+    conn.execute(
+        "INSERT INTO views (id, project_id, name, filters, display, rank, maker_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            view.id,
+            view.project_id,
+            view.name,
+            serde_json::to_string(&view.filters)?,
+            serde_json::to_string(&view.display)?,
+            view.rank,
+            view.maker_id,
+            view.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+fn update_view(conn: &Connection, p: ViewUpdated) -> Result<()> {
+    let filters = p
+        .filters
+        .map(|d| serde_json::to_string(&d.to))
+        .transpose()?;
+    let display = p
+        .display
+        .map(|d| serde_json::to_string(&d.to))
+        .transpose()?;
+    conn.execute(
+        "UPDATE views SET name = COALESCE(?2, name), filters = COALESCE(?3, filters),
+           display = COALESCE(?4, display), rank = COALESCE(?5, rank) WHERE id = ?1",
+        params![
+            p.id,
+            p.name.map(|c| c.to),
+            filters,
+            display,
+            p.rank.map(|c| c.to)
         ],
     )?;
     Ok(())

@@ -25,25 +25,23 @@ import { openRepeat } from '../ui/RepeatPicker'
 import { dueWrite, isoDay } from '../ui/dueDate'
 import { useNow } from '../ui/time'
 import { dayTitle } from '../views/daily/days'
-import { useUi, type IssuePick } from '../ui/state'
+import { useUi } from '../ui/state'
 import { recurrenceToast, showToast } from '../ui/toast'
 import { GoneFiles } from '../views/GoneFiles'
+import { filtersOf } from '../views/saved/page'
 import { endUndiscard, showsNewIssue } from '../views/unsent'
 import { DueFromWords, DueSaid, RepeatFromWords, RepeatSaid } from './DueFromWords'
 import { assigneeItems, complexityItems, epicItems, labelItems, NONE, pickAssignee, statusItems } from './issueMenus'
-import { defaultAssignee, firstDay, keptPicks, recurrenceOf, type Picks } from './newIssue'
-import { freshDue } from './newIssueDue'
-import { freshRepeat } from './newIssueRepeat'
+import { defaultAssignee, firstDay, freshPicks, keptPicks, recurrenceOf, startOf, type Asked, type Picks, type Start } from './newIssue'
 import { NewIssueFiles } from './NewIssueFiles'
 import { NewIssueTitle } from './NewIssueTitle'
-import { epicAt, isAt, issueAt, path, projectAt, ROUTE } from './routes'
+import { isAt, issueAt, issuesPageAt, path, projectAt, ROUTE } from './routes'
 import { useKeptNewIssue } from './useKeptNewIssue'
 import { useNewIssueWords, useWordMarks } from './useNewIssueWords'
 import { workspaceLeft } from './workspace'
 
 /** The dialog offers the open statuses; canceled is for existing issues. */
 const MODAL_STATUS_COUNT = 5
-const DEFAULT_STATUS: Status = 'todo'
 const WAITING_FOR_UPLOADS = 'Waiting for uploads to finish'
 const EACH_PERIOD = 'Each period makes a copy in Todo, due that day.'
 
@@ -57,7 +55,7 @@ function dismissOwnAsk() {
   if (ask && 'title' in ask) dismissWaitingAsk()
 }
 
-/** The page the dialog opens from decides the project and the epic. */
+/** The page the dialog opens from decides the project. */
 function useOrigin() {
   const { pathname } = useLocation()
   const view = useReplica((s) => s.view)
@@ -66,23 +64,31 @@ function useOrigin() {
   const first = (me ? personalProject(view.projects, me)?.id : undefined) ?? sortedProjects(view)[0]?.id ?? ''
   const issue = issueAt(pathname)
   const project = projectAt(pathname) ?? (issue ? view.issues[issue]?.project_id : undefined) ?? first
-  return { project: view.projects[project] ? project : first, epic: epicAt(pathname) }
+  return view.projects[project] ? project : first
 }
 
 export function NewIssue() {
   const opener = useUi((s) => s.newIssue)
-  return opener ? <Dialog status={opener.status} project={opener.project} day={opener.due} pick={opener.pick} repeatFirst={!!opener.repeat} /> : null
+  if (!opener) return null
+  const { status, project, due: day, pick, lane, repeat } = opener
+  return <Dialog asked={{ status, day, lane, pick }} project={project} repeatFirst={!!repeat} />
+}
+
+/** What the filters of the page on screen give an issue of `project`; nothing for one of another project, or on another page. */
+function startHere(pathname: string, project: string, me: string): Start {
+  const page = issuesPageAt(pathname)
+  if (page?.projectId !== project) return {}
+  return startOf(useReplica.getState().view, { projectId: project, filters: filtersOf(page), me, today: isoDay(new Date()) })
 }
 
 /**
- * `day` comes from Daily: the day it showed, and the due date the issue starts with.
+ * The day in `asked` comes from Daily: the day it showed, and the due date the issue starts with.
  * Set to repeat, the dialog has no due date of its own: each copy is due on its period's day.
  * `repeatFirst` opens the Repeat picker at once: a new recurring issue.
  */
-function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: { status?: Status; project?: string; day?: string; pick?: IssuePick; repeatFirst: boolean }) {
+function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /** A project lane asks for its own project. */ project?: string; repeatFirst: boolean }) {
   const found = useOrigin()
-  // A project lane asks for its own project; the epic of the page it opened from belongs to another one.
-  const origin = asked ? { project: asked, epic: null } : found
+  const into = lanesProject ?? found
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const me = useSession((s) => s.member?.id)
@@ -94,8 +100,8 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   const kept = useKeptNewIssue(scope)
   const { saved } = kept
   /** What a dialog with no draft behind it starts with. */
-  const fresh = (): Picks => ({ ...origin, status: status ?? DEFAULT_STATUS, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], dueChoice: freshDue(day ? { day, time: null } : null), repeatChoice: freshRepeat(), ...(askedPick ? { ...askedPick, epic: null } : {}) })
-  const [draft, setDraft] = useState<Picks>(() => (saved ? keptPicks(saved, fresh(), { status, day, pick: askedPick }, view) : fresh()))
+  const fresh = (): Picks => freshPicks({ project: into, assignee: defaultAssignee(pathname, me), asked, start: startHere(pathname, into, me ?? '') })
+  const [draft, setDraft] = useState<Picks>(() => (saved ? keptPicks(saved, fresh(), asked, view) : fresh()))
   const [old, setOld] = useState(!!saved)
   const today = isoDay(new Date(useNow()))
   const [busy, setBusy] = useState(false)
