@@ -57,13 +57,13 @@ function moveOnBoard(board: Element, from: HTMLElement, move: BoardMove) {
 /** Pages that handle their own keys, Esc included. */
 const OWN_KEYS = [ROUTE.decisions, ROUTE.inbox]
 
-/** The app-wide keyboard shortcuts. Views with their own keys (Decisions, the Inbox) handle those themselves. */
 /** Where a key leads after G. */
 const GO_TO: Partial<Record<string, () => string>> = { d: () => path.decisions(), i: () => path.inbox(), p: () => path.pulse, m: () => path.my }
 
 /** The layout of the page on screen; on another page of the project, that of its All issues. */
 const swapLayout = (pathname: string, project: string) => toggleLayout(issuesPageAt(pathname) ?? { projectId: project, viewId: null })
 
+/** The app-wide keyboard shortcuts. Views with their own keys (Decisions, the Inbox) handle those themselves. */
 export function useGlobalKeys() {
   const navigate = useNavigate()
   const { pathname } = useLocation()

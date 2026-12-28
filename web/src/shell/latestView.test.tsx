@@ -22,7 +22,6 @@ type Fixture = {
   replica: {
     projects: string[]
     epics: Record<string, string>
-    views: Record<string, string>
     issues: Record<string, string>
     recurrences: Record<string, string>
     requests: Partial<AgentRequest>[]
@@ -42,7 +41,7 @@ const view = {
   ...EMPTY_REPLICA,
   projects: byId(replica.projects, (id) => ({ id })),
   epics: inProject(replica.epics),
-  views: inProject(replica.views),
+  views: inProject({ v1: 'p1' }),
   issues: inProject(replica.issues),
   recurrences: inProject(replica.recurrences),
   requests: byId(
@@ -94,6 +93,11 @@ describe('the latest view of a workspace', () => {
     keepView('w2', '/home/member/m1')
     goToWorkspace(workspace('w2', 'house'), '/house/my')
     expect(went).toEqual([['/house/member/m1', RESTORED]])
+  })
+
+  it('gives way to its list when its project is gone, not when only its view is', () => {
+    expect(['epics', 'view/v1', 'view/v9'].map((page) => listInstead(view, fixture.me, `/team/project/p1/${page}`))).toEqual([null, null, null])
+    expect(['epics', 'view/v1'].map((page) => listInstead(view, fixture.me, `/team/project/p9/${page}`))).toEqual(['projects', 'projects'])
   })
 
   it('is a page of the workspace: nothing else replaces it', () => {
