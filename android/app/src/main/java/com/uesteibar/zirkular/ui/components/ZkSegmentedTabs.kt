@@ -111,12 +111,12 @@ fun ZkSegmentedTabs(
     }
 }
 
-/** Scrolls the chosen tab into view, with room at its sides, each time it is another one. [onPlaced] runs before. */
+/** Scrolls the chosen tab into view, with room at its sides, each time it is another one or its name changes. [onPlaced] runs before. */
 @Composable
 private fun rememberTabInView(selected: Int, width: Dp?, onPlaced: () -> Unit): BringIntoViewRequester {
     val density = LocalDensity.current
     val intoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(selected, width != null) {
+    LaunchedEffect(selected, width) {
         if (width == null) return@LaunchedEffect
         withFrameNanos { }
         onPlaced()
