@@ -29,6 +29,7 @@ import { ClaimLine } from './Claim'
 import { MenuButton } from './IssueRow'
 import { RepeatButton } from './RepeatButton'
 import { NotFound } from './NotFound'
+import { wayBack } from './saved/page'
 import { Composer } from './Composer'
 import { flashCard } from './flash'
 import { useReply } from './replyTarget'
@@ -475,7 +476,7 @@ export function Issue() {
   const canPause = useReplica((s) => pauseOffered(s.view, key))
   if (!issue || !project) return <NotFound />
 
-  const back = epic ? path.project(project.id, epic.id) : path.project(project.id)
+  const back = wayBack(project.id)
   const paused = !!issue.paused_by
   const pause = () => void togglePause(issue.key)
   const remove = () => removeIssue(issue.key, navigate)
@@ -491,7 +492,7 @@ export function Issue() {
       <span className="show-m crumb-dot">·</span>
       {epic && (
         <>
-          <Link className="hide-m" to={path.project(project.id, epic.id)}>
+          <Link className="hide-m" to={path.epic(project.id, epic.id)}>
             {epic.name}
           </Link>
           <Sep />

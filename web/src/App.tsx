@@ -16,7 +16,7 @@ import { Inbox } from './views/inbox/Inbox'
 import { Issue } from './views/Issue'
 import { keepEditors } from './views/keepEditors'
 import { MyIssues, Projects } from './views/Lists'
-import { ArchivedEpics } from './views/ArchivedEpics'
+import { ArchivedAddress, Epics, OpenEpic } from './views/Epics'
 import { RecurrencePage } from './views/recurring/RecurrencePage'
 import { RecurringList } from './views/recurring/RecurringList'
 import { Project } from './views/Project'
@@ -59,8 +59,10 @@ export function App() {
               <Route path="all" element={<AllProjects />} />
               <Route path="projects" element={<Projects />} />
               <Route path="project/:id" element={<Project />} />
-              <Route path="project/:id/epic/:epicId" element={<Project />} />
-              <Route path="project/:id/archived" element={<ArchivedEpics />} />
+              <Route path="project/:id/view/:viewId" element={<Project />} />
+              <Route path="project/:id/epics" element={<Epics />} />
+              <Route path="project/:id/epic/:epicId" element={<OpenEpic />} />
+              <Route path="project/:id/archived" element={<ArchivedAddress />} />
               <Route path="project/:id/recurring" element={<RecurringList />} />
               <Route path="project/:id/recurring/:recurrenceId" element={<RecurrencePage />} />
               <Route path="issue/:key" element={<Issue />} />

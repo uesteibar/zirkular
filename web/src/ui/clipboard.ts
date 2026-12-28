@@ -10,9 +10,9 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** Copy the address of the page on screen, and say so in a toast. */
-export async function copyPageLink(): Promise<void> {
-  const ok = await copyText(window.location.href)
+/** Copy the address of the page on screen, or of another one of the app, and say so in a toast. */
+export async function copyPageLink(path?: string): Promise<void> {
+  const ok = await copyText(path ? window.location.origin + path : window.location.href)
   showToast(ok ? 'Link copied' : 'Copy failed', ok ? 'link' : 'x')
 }
 

@@ -17,7 +17,7 @@ export type EpicField = 'name' | 'description'
 export const useEpicUi = create<{
   creating: NewEpicRequest | null
   deleting: string | null
-  /** Header fields of the epic page. */
+  /** The field edited in place, on the Epics page or on the header of the epic's group. */
   editing: { id: string; field: EpicField } | null
 }>(() => ({ creating: null, deleting: null, editing: null }))
 

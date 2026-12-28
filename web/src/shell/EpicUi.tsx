@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
+import { useShallow } from 'zustand/react/shallow'
 import { useReplica } from '../replica/store'
-import type { Epic, Issue } from '../replica/types'
-import { epicAt, path } from './routes'
+import type { Epic } from '../replica/types'
+import { goTo } from './navigator'
+import { isAt, path, ROUTE } from './routes'
 import { Icon } from '../ui/icons'
 import { openMenu } from '../ui/menu'
 import { boundsFor, popoverLeft } from '../ui/place'
@@ -22,14 +24,17 @@ import {
   epicIssueCount,
   stopEditingEpic,
   useEpicUi,
+  type EpicField,
 } from './epics'
 import { sendAs, type SentAs } from '../views/unsent'
 
+const ONLY = 'only'
 const RENAME = 'rename'
 const EDIT_DESCRIPTION = 'edit-description'
 const DELETE = 'delete'
 const ARCHIVE = 'archive'
 const POPOVER_WIDTH = 360
+const UNANCHORED_TOP = 120
 
 function onEscape(close: () => void) {
   return (e: KeyboardEvent) => {
@@ -40,7 +45,7 @@ function onEscape(close: () => void) {
   }
 }
 
-/** The `…` menu of an epic, on its page in the top bar. */
+/** The `…` menu of an epic, on the Epics page and on its group's header. */
 export function openEpicMenu(id: string, anchor: Element) {
   const epic = useReplica.getState().view.epics[id]
   if (!epic) return
@@ -50,6 +55,7 @@ export function openEpicMenu(id: string, anchor: Element) {
     title: epic.name,
     search: false,
     items: [
+      { id: ONLY, label: 'Show only this epic', lead: <Icon name="funnel" size="sm" /> },
       { id: RENAME, label: 'Rename', lead: <Icon name="pencil" size="sm" /> },
       { id: EDIT_DESCRIPTION, label: 'Edit description', lead: <Icon name="align-left" size="sm" /> },
       epic.archived
@@ -59,12 +65,19 @@ export function openEpicMenu(id: string, anchor: Element) {
     ],
     selected: () => [],
     onPick: (item) => {
-      if (item === RENAME) editEpicField(id, 'name')
-      else if (item === EDIT_DESCRIPTION) editEpicField(id, 'description')
+      if (item === ONLY) goTo(path.epic(epic.project_id, id))
+      else if (item === RENAME) editEpicField(id, 'name')
+      else if (item === EDIT_DESCRIPTION) editDescription(epic)
       else if (item === ARCHIVE) toggleEpicArchived(id)
       else askDeleteEpic(id)
     },
   })
+}
+
+/** A description has its place on the Epics page only. */
+function editDescription({ id, project_id }: Epic) {
+  editEpicField(id, 'description')
+  if (!isAt(ROUTE.epics, window.location.pathname)) goTo(path.epics(project_id))
 }
 
 /** Archive or unarchive at once; the toast's Undo sends the opposite write. */
@@ -97,7 +110,9 @@ function NewEpic({ req }: { req: NonNullable<ReturnType<typeof useEpicUi.getStat
   const sent = useRef<SentAs>(undefined)
 
   useLayoutEffect(() => {
-    if (sheet || !req.anchor) return
+    if (sheet) return
+    // From the finder there may be nothing on the page to hang from.
+    if (!req.anchor) return setPos({ left: (window.innerWidth - POPOVER_WIDTH) / 2, top: UNANCHORED_TOP })
     const r = req.anchor.getBoundingClientRect()
     setPos({ left: popoverLeft(r, POPOVER_WIDTH, boundsFor(r)), top: r.bottom + 6 })
   }, [req.anchor, sheet])
@@ -121,7 +136,7 @@ function NewEpic({ req }: { req: NonNullable<ReturnType<typeof useEpicUi.getStat
     if (left()) return
     if (!id) return setBusy(false)
     closeNewEpic()
-    if (!req.assignKey) void navigate(path.project(req.projectId, id))
+    if (!req.assignKey) void navigate(path.epic(req.projectId, id))
   }
   const onEnter = (e: KeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -158,26 +173,21 @@ function NewEpic({ req }: { req: NonNullable<ReturnType<typeof useEpicUi.getStat
 export function DeleteEpicHost() {
   const id = useEpicUi((s) => s.deleting)
   const epic = useReplica((s) => (id ? s.view.epics[id] : undefined))
-  const navigate = useNavigate()
   const empty = !!epic && epicIssueCount(epic.id) === 0
   useEffect(() => {
     // Strict mode runs effects twice in development: the first run clears the request.
-    if (epic && empty && useEpicUi.getState().deleting === epic.id) removeEpicNow(epic, navigate)
-  }, [epic, empty, navigate])
+    if (epic && empty && useEpicUi.getState().deleting === epic.id) removeEpicNow(epic)
+  }, [epic, empty])
   return epic && !empty ? <ConfirmDeleteEpic epic={epic} /> : null
 }
 
-function removeEpicNow(epic: Epic, navigate: ReturnType<typeof useNavigate>) {
-  const here = epicAt(window.location.pathname) === epic.id
+function removeEpicNow(epic: Epic) {
   closeDeleteEpic()
   const pending = deleteEpic(epic.id)
-  if (!pending) return
-  if (here) void navigate(path.project(epic.project_id))
-  showUndo('Epic deleted', 'trash-2', pending)
+  if (pending) showUndo('Epic deleted', 'trash-2', pending)
 }
 
 function ConfirmDeleteEpic({ epic }: { epic: Epic }) {
-  const navigate = useNavigate()
   const project = useReplica((s) => s.view.projects[epic.project_id])
   const count = epicIssueCount(epic.id)
   useEffect(() => {
@@ -185,7 +195,7 @@ function ConfirmDeleteEpic({ epic }: { epic: Epic }) {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [])
-  const go = () => removeEpicNow(epic, navigate)
+  const go = () => removeEpicNow(epic)
   return (
     <>
       <div className="scrim" onClick={closeDeleteEpic} />
@@ -210,35 +220,7 @@ function ConfirmDeleteEpic({ epic }: { epic: Epic }) {
   )
 }
 
-/** A line of text that becomes an input in place. Enter or leaving saves, Escape puts it back. */
-function InlineText({
-  value,
-  placeholder,
-  label,
-  className,
-  required,
-  editing,
-  onEdit,
-  onSave,
-}: {
-  value: string
-  placeholder: string
-  label: string
-  className: string
-  required?: boolean
-  editing: boolean
-  onEdit: () => void
-  onSave: (to: string) => void
-}) {
-  if (!editing)
-    return (
-      <span className={className + ' ep-view' + (value ? '' : ' empty')} role="button" tabIndex={0} aria-label={`Edit ${label.toLowerCase()}`} onClick={onEdit} onKeyDown={(e) => e.key === 'Enter' && onEdit()}>
-        {value || placeholder}
-      </span>
-    )
-  return <InlineInput value={value} placeholder={placeholder} label={label} className={className} required={required} onSave={onSave} />
-}
-
+/** An input in the place of a text. Enter or leaving saves, Escape puts it back. */
 function InlineInput({ value, placeholder, label, className, required, onSave }: { value: string; placeholder: string; label: string; className: string; required?: boolean; onSave: (to: string) => void }) {
   const [text, setText] = useState(value)
   const ref = useRef<HTMLInputElement>(null)
@@ -277,12 +259,13 @@ function InlineInput({ value, placeholder, label, className, required, onSave }:
   )
 }
 
-/** "2 of 4 done" with a thin bar, for the tab row of an epic page. */
-export function EpicProgress({ issues, className }: { issues: Issue[]; className?: string }) {
+/** "2 of 4 done" with a thin bar, of all the issues of an epic: a page that shows some of them says the same. */
+export function EpicProgress({ epicId }: { epicId: string }) {
+  const issues = useReplica(useShallow((s) => Object.values(s.view.issues).filter((i) => i.epic_id === epicId)))
   const { done, total, share } = epicProgress(issues)
   if (!total) return null
   return (
-    <div className={'epic-prog' + (className ? ' ' + className : '')} aria-label={`${done} of ${total} done`}>
+    <div className="epic-prog">
       <span>
         {done} of {total} done
       </span>
@@ -293,30 +276,21 @@ export function EpicProgress({ issues, className }: { issues: Issue[]; className
   )
 }
 
-/** The name of an epic page is its active tab: renaming turns that tab into an input. */
-export function EpicTabRename({ epic }: { epic: Epic }) {
-  return <InlineInput value={epic.name} placeholder="Epic name" label="Name" className="ptab-edit" required onSave={(to) => void renameEpic(epic.id, to)} />
-}
+export const EpicMenuButton = ({ epic }: { epic: Epic }) => (
+  <button className="icon-btn ghost epic-more" data-tip="More" aria-label={`${epic.name} menu`} aria-haspopup="menu" onClick={(e) => openEpicMenu(epic.id, e.currentTarget)}>
+    <Icon name="ellipsis" size="sm" />
+  </button>
+)
 
-/** Whether the name of this epic is being edited in its tab. */
-export const useRenamingTab = (epicId: string | undefined) => useEpicUi((s) => !!epicId && s.editing?.id === epicId && s.editing.field === 'name')
+/** Whether this field of the epic is being edited in place. */
+export const useEditingEpic = (id: string, field: EpicField) => useEpicUi((s) => s.editing?.id === id && s.editing.field === field)
 
-/** The description under the tabs of an epic page. Without one it takes no room; the `…` menu adds it. */
-export function EpicHeader({ epic, issues }: { epic: Epic; issues: Issue[] }) {
-  const editing = useEpicUi((s) => (s.editing?.id === epic.id && s.editing.field === 'description' ? true : false))
-  const bare = !epic.description && !editing
-  return (
-    <div className={'epic-head' + (bare && !epic.archived ? ' bare' : '')}>
-      {epic.archived && (
-        <div className="epic-archived">
-          Archived <span aria-hidden="true">·</span>{' '}
-          <button type="button" className="link-btn" onClick={() => toggleEpicArchived(epic.id)}>
-            Unarchive
-          </button>
-        </div>
-      )}
-      <InlineText className="epic-desc" value={epic.description} placeholder="Add a description…" label="Description" editing={editing} onEdit={() => editEpicField(epic.id, 'description')} onSave={(to) => void describeEpic(epic.id, to)} />
-      <EpicProgress issues={issues} className="phone-only" />
-    </div>
-  )
-}
+/** The name of an epic as an input, where its name was. */
+export const EpicRename = ({ epic }: { epic: Epic }) => (
+  <InlineInput value={epic.name} placeholder="Epic name" label="Name" className="epic-name-edit" required onSave={(to) => void renameEpic(epic.id, to)} />
+)
+
+/** The description of an epic as an input, where the description was. */
+export const EpicDescribe = ({ epic }: { epic: Epic }) => (
+  <InlineInput value={epic.description} placeholder="Add a description…" label="Description" className="epic-desc-edit" onSave={(to) => void describeEpic(epic.id, to)} />
+)

@@ -8,7 +8,7 @@ import { useSession } from '../../session'
 import { useUi } from '../../ui/state'
 import { resetToasts } from '../../ui/toast'
 import { lastToast } from '../../ui/toast.testkit'
-import { cancelForm, changeDisplay, displayOf, filtersOf, isChanged, openEditForm, openNewForm, resetView, saveView, setFilters, setFormName, submitForm, useViews } from './page'
+import { cancelForm, changeDisplay, displayOf, filtersOf, isChanged, openEditForm, openNewForm, rememberPage, resetView, saveView, setFilters, setFormName, submitForm, toggleLayout, useViews, wayBack } from './page'
 
 const PROJECT = 'p1'
 const display: View['display'] = { layout: 'list', group: 'none', daily_group: 'status', done: false, canceled: false, sub_issues: true }
@@ -90,6 +90,26 @@ describe('a change to a view', () => {
     expect(displayOf(ALL)).toMatchObject({ layout: 'daily', group: 'assignee', canceled: true })
     expect(displayOf(V2)).toEqual(before)
     expect(isChanged('v2')).toBe(false)
+  })
+})
+
+describe('the layout toggle', () => {
+  it.each([['All issues', ALL], ['a view', V1]])('swaps Board and List on %s, and goes from Daily to Board', (_, page) => {
+    changeDisplay(page, { layout: 'list' })
+    const seen = [1, 2, 3].map(() => (toggleLayout(page), displayOf(page).layout))
+    changeDisplay(page, { layout: 'daily' })
+    toggleLayout(page)
+    expect([...seen, displayOf(page).layout]).toEqual(['board', 'list', 'board', 'board'])
+  })
+})
+
+describe('the way back to a project', () => {
+  it('is the view it showed last, while it is there', () => {
+    expect(wayBack(PROJECT)).toBe('/project/p1')
+    rememberPage(V1)
+    expect(wayBack(PROJECT)).toBe('/project/p1/view/v1')
+    receiveEvents([event('view.deleted', view('v1'))])
+    expect(wayBack(PROJECT)).toBe('/project/p1')
   })
 })
 

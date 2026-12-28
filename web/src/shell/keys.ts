@@ -11,9 +11,10 @@ import { QUIET_FOCUS_ATTR } from '../ui/layers'
 import { useMenu } from '../ui/menu'
 import { isMobile, useUi } from '../ui/state'
 import { removeIssue } from '../views/removeIssue'
+import { toggleLayout, wayBack } from '../views/saved/page'
 import { isCopyLinkChord } from './copyLinkChord'
 import { openIssueMenu, type IssueMenuKind } from './issueMenus'
-import { isAt, issueAt, path, projectAt, ROUTE } from './routes'
+import { isAt, issueAt, issuesPageAt, path, projectAt, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
 import { chordPlace, placeOf } from './workspaceKeys'
 import { openWorkspaceAt } from './WorkspaceSwitcher'
@@ -108,7 +109,7 @@ export function useGlobalKeys() {
       const project = projectAt(here.current)
       if (mod && e.key.toLowerCase() === 'b' && project) {
         e.preventDefault()
-        ui.toggleLayout(project)
+        toggleLayout(issuesPageAt(here.current) ?? { projectId: project, viewId: null })
         return
       }
       const t = e.target as HTMLElement
@@ -159,7 +160,7 @@ export function useGlobalKeys() {
         if (e.defaultPrevented || document.querySelector(DIALOG)) return
         if (openIssue) {
           const i = useReplica.getState().view.issues[openIssue]
-          void navigate(i ? path.project(i.project_id, i.epic_id) : path.decisions())
+          void navigate(i ? wayBack(i.project_id) : path.decisions())
         } else if (isAt(ROUTE.decision, route)) void navigate(path.decisions())
         return
       }

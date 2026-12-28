@@ -2,10 +2,12 @@ import { create } from 'zustand'
 import { useReplica } from '../../replica/store'
 import type { View, ViewDisplay, ViewFilter } from '../../replica/types'
 import { createView, updateView } from '../../replica/viewActions'
+import { path } from '../../shell/routes'
 import { workspaceLeft } from '../../shell/workspace'
 import { showToast } from '../../ui/toast'
 import { sameFilters } from '../filters'
 import { sendAs, type SentAs } from '../unsent'
+import type { FormOpener } from './focus'
 import { changeDevice, deviceDisplay, type DisplaySettings } from './device'
 
 /** A page that lists issues by filters: a view of a project, its All issues (no `viewId`), or All projects (`ALL_PAGE`). */
@@ -15,7 +17,7 @@ export type PageRef = { projectId: string; viewId: string | null }
 type Change = { filters?: ViewFilter[]; display?: Partial<ViewDisplay> }
 
 /** The form that names a view: a new one, or `viewId`. While it is open the page shows its filters and display. */
-export type ViewForm = PageRef & { mode: 'new' | 'edit'; name: string; filters: ViewFilter[]; display: ViewDisplay; busy: boolean; sent?: SentAs }
+export type ViewForm = PageRef & { mode: 'new' | 'edit'; name: string; filters: ViewFilter[]; display: ViewDisplay; busy: boolean; opener: FormOpener; sent?: SentAs }
 
 type Views = {
   /** By view. In memory: they last while the app is open. */
@@ -25,9 +27,11 @@ type Views = {
   /** Whether you folded Done in a view, whatever its switch says. */
   doneFolds: Record<string, boolean>
   form: ViewForm | null
+  /** The view each project's page showed last, null for All issues: where an issue leads back to. */
+  last: Record<string, string | null>
 }
 
-export const useViews = create<Views>(() => ({ changes: {}, filters: {}, doneFolds: {}, form: null }))
+export const useViews = create<Views>(() => ({ changes: {}, filters: {}, doneFolds: {}, form: null, last: {} }))
 
 const NO_FILTERS: ViewFilter[] = []
 
@@ -110,6 +114,17 @@ export function resetView(id: string) {
   useViews.setState((s) => ({ changes: without(s.changes, id) }))
 }
 
+export const rememberPage = ({ projectId, viewId }: PageRef) => useViews.setState((s) => ({ last: { ...s.last, [projectId]: viewId } }))
+
+/** The way back to a project's page: the view it showed last, or All issues when that is gone. */
+export function wayBack(projectId: string): string {
+  const id = useViews.getState().last[projectId] ?? null
+  return id && savedView(id) ? path.view(projectId, id) : path.project(projectId)
+}
+
+/** Board and List swap; Daily goes to Board. */
+export const toggleLayout = (page: PageRef) => changeDisplay(page, { layout: displayOf(page).layout === 'board' ? 'list' : 'board' })
+
 /** The project's All issues shows only this epic, in place of the filters it had. */
 export const showOnlyEpic = (projectId: string, epicId: string) => setFilters({ projectId, viewId: null }, [{ field: 'epic', op: 'is', values: [epicId] }])
 
@@ -131,12 +146,12 @@ export async function saveView(id: string) {
   hold(id, { ...change, ...since, display: { ...change.display, ...since?.display } })
 }
 
-const open = (page: PageRef, form: Pick<ViewForm, 'mode' | 'name'>) =>
+const open = (page: PageRef, form: Pick<ViewForm, 'mode' | 'name' | 'opener'>) =>
   useViews.setState({ form: { ...page, ...form, filters: filtersOf(page), display: displayOf(page) as ViewDisplay, busy: false } })
 
 /** A new view, from what is on screen. */
-export const openNewForm = (page: PageRef) => open(page, { mode: 'new', name: '' })
-export const openEditForm = (page: PageRef) => open(page, { mode: 'edit', name: savedView(page.viewId)?.name ?? '' })
+export const openNewForm = (page: PageRef, opener: FormOpener = 'add') => open(page, { mode: 'new', name: '', opener })
+export const openEditForm = (page: PageRef) => open(page, { mode: 'edit', name: savedView(page.viewId)?.name ?? '', opener: 'edit' })
 export const setFormName = (name: string) => patchForm({ name })
 export const cancelForm = () => useViews.setState({ form: null })
 
