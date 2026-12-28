@@ -101,7 +101,7 @@ function ViewHead({ at, page, count }: { at: PageRef; page: Page; count: number 
       <div className="view-head">
         <ViewPills page={at} />
         <div className="view-ctl">
-          <FilterButton target={targetOf(at)} count={below ? page.filters.length : 0} />
+          <FilterButton target={targetOf(at)} count={!form && unsaved ? page.filters.length : 0} />
           <DisplayButton display={page.display} />
         </div>
       </div>

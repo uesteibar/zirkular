@@ -269,7 +269,7 @@ export function EpicProgress({ epicId }: { epicId: string }) {
       <span>
         {done} of {total} done
       </span>
-      <span className="bar" role="presentation">
+      <span className="epic-track" role="presentation">
         <i style={{ width: `${Math.round(share * 100)}%` }} />
       </span>
     </div>

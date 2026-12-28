@@ -17,20 +17,6 @@ const STEP: Record<string, (at: number, count: number) => number> = {
   End: (_, count) => count - 1,
 }
 
-/** The arrows move between the pills and open the one they reach, as tabs do. */
-function onArrows(e: KeyboardEvent<HTMLElement>) {
-  const step = STEP[e.key]
-  if (!step || e.metaKey || e.ctrlKey || e.altKey) return
-  const pills = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')]
-  const at = pills.indexOf(e.target as HTMLElement)
-  if (at < 0) return
-  // Daily steps through its days with the same keys.
-  e.preventDefault()
-  const to = pills[step(at, pills.length)]!
-  to.focus()
-  if (to.getAttribute('aria-selected') !== 'true') to.click()
-}
-
 /** Pressed, a pill opens its view; the open one of a view opens its menu. */
 function Pill({ on, viewId, onOpen, children }: { on: boolean; viewId?: string; onOpen: () => void; children: ReactNode }) {
   return (
@@ -66,6 +52,22 @@ export function ViewPills({ page }: { page: PageRef }) {
     row.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
   }, [viewId, naming, views.length])
   const onOf = (id: string | null) => !naming && viewId === id
+  const addresses = [path.project(projectId), ...views.map((v) => path.view(projectId, v.id))]
+  /** The arrows move between the pills and open the one they reach, as tabs do. */
+  const onArrows = (e: KeyboardEvent<HTMLElement>) => {
+    const step = STEP[e.key]
+    if (!step || e.metaKey || e.ctrlKey || e.altKey) return
+    const pills = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')]
+    const from = pills.indexOf(e.target as HTMLElement)
+    if (from < 0) return
+    // Daily steps through its days with the same keys.
+    e.preventDefault()
+    const to = step(from, pills.length)
+    pills[to]!.focus()
+    // Arrows can come faster than the page is drawn, so this does not ask which pill is open.
+    // The pill of a view being made has no address yet.
+    if (addresses[to]) void navigate(addresses[to])
+  }
   return (
     <div className="tabs-scroll" ref={row}>
       <div className="ptabs" role="tablist" aria-label="Views" onKeyDown={onArrows}>

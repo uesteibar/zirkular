@@ -1,5 +1,7 @@
 /* ZIR-366 saved views: the pills, the bar of unsaved changes, the filter chips, the form, and the Epics page. */
 
+/* The row that scrolls does not cut the ring of the pill in focus. */
+.view-head .tabs-scroll{padding:4px;margin:-4px}
 /* The open pill has a chevron: pressed again it opens the view's menu. */
 .ptabs button .i{width:12px;height:12px;margin-left:5px;margin-right:-3px;color:var(--t3)}
 .ptabs .ptab-add .i{width:14px;height:14px;margin:0;color:inherit}
@@ -61,7 +63,8 @@
 .epics-none p{margin:0;max-width:320px}
 
 @media (max-width:760px){
-  .ptab-name{max-width:62vw}
+  .view-head .tabs-scroll{padding:4px 24px 4px 4px;margin:-4px 0 -4px -4px}
+  .ptab-name{max-width:46vw}
   .vbar{flex-direction:column;align-items:stretch;gap:8px;padding:2px 12px 10px}
   /* The chips keep to one row that scrolls, to the edges of the screen. */
   .vchips{flex-wrap:nowrap;flex:none;overflow-x:auto;scrollbar-width:none;margin:0 -12px;padding:0 12px}
@@ -84,7 +87,7 @@
   .vform-acts{padding:12px 14px 14px;gap:10px}
   .vform-acts .btn{flex:1;height:44px;font-size:15px}
   .menu-back{height:46px;padding:0 18px;font-size:15px}
-  .lane-bar .epic-prog .bar,.epic-row .epic-prog .bar{display:none}
+  .epic-track{display:none}
   .epic-more{width:36px;height:36px}
   .epics-page .m-row.epic-row{grid-template-columns:28px minmax(0,1fr) auto 36px;gap:10px;padding:10px 8px 10px 14px}
   .epic-name-edit,.epic-desc-edit{font-size:16px}

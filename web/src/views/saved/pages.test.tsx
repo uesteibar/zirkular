@@ -8,6 +8,7 @@ import { applyEvents } from '../../replica/reducer'
 import { receiveEvents, useReplica } from '../../replica/store'
 import { EMPTY_REPLICA, type LogEvent, type View } from '../../replica/types'
 import { useSession } from '../../session'
+import { PersonalProjectRow } from '../../shell/personalProject'
 import { DeleteEpicHost, NewEpicHost } from '../../shell/EpicUi'
 import { NavigatorBridge } from '../../shell/navigator'
 import { setCurrentWorkspace } from '../../shell/workspace'
@@ -58,6 +59,7 @@ const show = (address: string) =>
             <Route path="/:workspace/project/:id/archived" element={<ArchivedAddress />} />
           </Routes>
         </main>
+        <PersonalProjectRow project={useReplica.getState().view.projects.p1!} />
         <MenuHost />
         <NewEpicHost />
         <DeleteEpicHost />
@@ -163,6 +165,16 @@ describe('the pills', () => {
     expect(all('.ptabs [role="tab"]').filter((p) => p.tabIndex === 0)).toEqual([openPill()])
   })
 
+  it('open the one in focus also when two arrows come before the page is drawn', async () => {
+    await show('/home/project/p1/view/v1')
+    openPill().focus()
+    act(() => {
+      for (const name of ['ArrowRight', 'ArrowLeft']) document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+    })
+    await settle()
+    expect([at, document.activeElement!.textContent]).toEqual(['/home/project/p1/view/v1', 'Bugs'])
+  })
+
   it('open the menu of the open view, which offers only the ways it can move, and gives the focus back', async () => {
     await show('/home/project/p1/view/v1')
     await press(openPill())
@@ -233,6 +245,13 @@ describe('the form', () => {
     await press(named('New view'))
     await press(named('All issues', '[role="tab"]'))
     expect([at, useViews.getState().form]).toEqual(['/home/project/p1', null])
+  })
+})
+
+describe('the sidebar', () => {
+  it.each(['/home/project/p1', '/home/project/p1/view/v1', '/home/project/p1/epics'])('marks the project at %s', async (address) => {
+    await show(address)
+    expect(all('.nav-item.on').map((a) => a.textContent)).toEqual(['Ops'])
   })
 })
 

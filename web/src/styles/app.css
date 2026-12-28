@@ -930,8 +930,8 @@ a.pick{text-decoration:none}
 .ep-edit{display:block;width:calc(100% + 12px);margin:0 -6px;padding:1px 6px;border:0;border-radius:6px;background:#fff;box-shadow:0 0 0 3px #f1f1f3,inset 0 0 0 1px var(--line2);font:inherit;letter-spacing:inherit;color:var(--t1);outline:0}
 .ep-edit::placeholder{color:var(--t4)}
 .epic-prog{flex:none;display:flex;align-items:center;gap:10px;margin-left:auto;font-size:var(--fs-sm);color:var(--t3);font-variant-numeric:tabular-nums;white-space:nowrap}
-.epic-prog .bar{width:96px;height:3px;border-radius:2px;background:var(--sel);overflow:hidden}
-.epic-prog .bar i{display:block;height:100%;background:var(--t3);border-radius:2px;transition:width .4s var(--ease)}
+.epic-track{width:96px;height:3px;border-radius:2px;background:var(--sel);overflow:hidden}
+.epic-track i{display:block;height:100%;background:var(--t3);border-radius:2px;transition:width .4s var(--ease)}
 .epic-pop{position:fixed;z-index:60;width:360px;max-width:calc(100vw - 16px);padding:0;background:#fff;border-radius:12px;box-shadow:var(--shadow-lg);animation:pop .18s var(--ease)}
 .epic-pop .modal-h{padding:12px 14px 0 18px}
 .epic-pop .ep-in-project{color:var(--t4)}
