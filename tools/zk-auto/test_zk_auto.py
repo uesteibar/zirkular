@@ -161,6 +161,12 @@ elif argv[:1] == ["chat"]:
     if (model or "default") in os.environ.get("FAKE_HERMES_LIMITED", "").split():
         print(os.environ["FAKE_HERMES_LIMIT_RESULT"])
         sys.exit(1)
+    if os.environ.get("FAKE_HERMES_OPEN_TURN"):  # a question: the client leaves, the gateway keeps the turn
+        con.execute("CREATE TABLE IF NOT EXISTS session_admissions (target_session_id TEXT, status TEXT, "
+                    "payload_json TEXT)")
+        con.execute("INSERT INTO session_admissions VALUES (?, 'started', ?)",
+                    (resumed or sid, json.dumps({"finite": True})))
+        con.commit()
     print(os.environ.get("FAKE_HERMES_CHAT_RESULT", '{"type": "result"}'))
     sys.exit(int(os.environ.get("FAKE_HERMES_CHAT_EXIT", "0")))
 elif argv[:2] == ["sessions", "rename"]:
@@ -239,6 +245,11 @@ class FakeBoard:
         self.requests = []
         self.claim_conflicts = set()
         self.comment_failures = 0  # how many of the next comments are refused
+        self.members = [{"id": HUMAN, "name": "Alex", "short": "Alex", "kind": "human"},
+                        {"id": OTHER, "name": "Sam", "short": "Sam", "kind": "human"},
+                        {"id": ME, "name": "Agent", "short": "Agent", "kind": "agent"},
+                        {"id": AGENT, "name": "Forge", "short": "Forge", "kind": "agent"}]
+        self.owners = []  # of every workspace
         self.on_claim = self.on_release = None  # called with the issue, before the answer
         self.token = TOKEN
         board = self
@@ -313,15 +324,12 @@ class FakeBoard:
             return 404, {"error": "not found"}
         if path == "/api/me":
             return 200, {"id": ME, "name": "Agent", "workspaces": [
-                {"id": f"w_{w}", "slug": w, "name": w.title(), "role": "member", "owners": []} for w in self.workspaces]}
+                {"id": f"w_{w}", "slug": w, "name": w.title(), "role": "member", "owners": self.owners} for w in self.workspaces]}
         if path == "/api/projects":
             return 200, [{"workspace": FIRST, **p} for p in self.projects
                          if slug in (None, p.get("workspace", FIRST))]
         if path == "/api/members":
-            return 200, [{"id": HUMAN, "name": "Alex", "short": "Alex", "kind": "human"},
-                         {"id": OTHER, "name": "Sam", "short": "Sam", "kind": "human"},
-                         {"id": ME, "name": "Agent", "short": "Agent", "kind": "agent"},
-                         {"id": AGENT, "name": "Forge", "short": "Forge", "kind": "agent"}]
+            return 200, self.members
         if path == "/api/issues" and method == "GET":
             if "project" in q and slug is None and several:
                 return self.which_workspace()
@@ -685,6 +693,31 @@ class StartTests(ZkAutoCase):
         comment = self.board.calls("POST", "/comments")[0]
         self.assertEqual(comment["path"], "/api/issues/ZIR-1/comments")
         self.assertIn("exit 3", comment["body"]["body"])
+
+    def test_a_turn_that_needs_a_person_keeps_the_claim_asks_once_and_holds_comments(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1", creator_id=HUMAN)
+        said = "Input required; detached."
+        self.once(env={"FAKE_HERMES_OPEN_TURN": "1", "FAKE_HERMES_CHAT_EXIT": "3",
+                       "FAKE_HERMES_CHAT_RESULT": json.dumps({"type": "result", "error": said})})
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned)) and self.board.calls("POST", "/comments")))
+        [comment] = [c["body"]["body"] for c in self.board.calls("POST", "/comments")]
+        url = self.board.issues["ZIR-1"]["claim"]["url"]
+        for part in (f"@{{{HUMAN}}}", f"`{named('ZIR-1')}`", "Hermes", said, f"`{url}`", "**Open**",
+                     "keeps the claim"):
+            self.assertIn(part, comment)
+        self.assertTrue(url.startswith("hermes://open/sess-"))
+        self.assertFalse((self.state_dir / named("ZIR-1") / "failed.json").exists())
+
+        self.board.add_event("ZIR-1", "comment.created", body="Approved, go on")
+        self.assertEqual(self.once().pids, [])
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
+        with con:
+            con.execute("UPDATE session_admissions SET status = 'terminal'")
+        con.close()
+        self.assertEqual(len(self.once().pids), 1)
+        self.assertIn("Approved, go on", self.wait_chats(2)[1]["prompt"])
+        self.assertEqual(len(self.board.calls("POST", "/comments")), 1)
 
     def test_token_and_board_come_from_the_profile_env_file_when_the_process_has_none(self):
         self.add_project("zirkular", "Zirkular", [self.folder])
@@ -2745,7 +2778,7 @@ def turn(call, sid):
         self.once()
         self.turn_over(named("ZIR-1"))
         self.assertIsNotNone(self.board.issues["ZIR-1"]["claim"])
-        self.assertEqual(self.comments("ZIR-1"), [])
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
         self.toy_session("ZIR-4", asking=True)
         self.board.add_issue("ZIR-4", status="in_progress")
         self.toy_session("ZIR-5", asking=True)
@@ -2765,6 +2798,56 @@ def turn(call, sid):
         prompts = {c["key"]: c["prompt"] for c in self.calls("run")[1:]}
         self.assertIn("The grey ones", prompts["ZIR-1"])
         self.assertIn("comment c_1", prompts["ZIR-4"])
+
+    ASKS = """
+def turn(call, sid):
+    return {"outcome": "asking", "reason": "an OK for a protected file"}
+"""
+
+    def asked(self, key, **issue):
+        """Run the first turn of the issue ``key``, which asks, and return the comments on it."""
+        self.adapter(self.ASKS)
+        self.board.add_issue(key, **issue)
+        self.once("--max-running", "9")
+        self.turn_over(named(key))
+        return self.comments(key)
+
+    def test_the_comment_of_a_question_names_one_person_and_links_the_session(self):
+        self.board.members.append({"id": "u_gone", "name": "Jo", "kind": "human", "revoked_at": 1})
+        self.board.owners = [AGENT, OTHER]
+        for key, creator, person in (("ZIR-1", HUMAN, HUMAN), ("ZIR-2", AGENT, OTHER), ("ZIR-3", "u_gone", OTHER)):
+            with self.subTest(creator=creator):
+                [comment] = self.asked(key, creator_id=creator)
+                self.assertEqual(re.findall(r"@\{(\w+)\}", comment), [person])
+                self.assertIn("an OK for a protected file", comment)
+                self.assertRegex(comment, r"\]\(https://toy\.example/toy-\d+\)")
+                self.assertNotIn("**Open**", comment)
+                self.assertIsNotNone(self.board.issues[key]["claim"])
+
+    def test_a_question_with_no_person_to_ask_mentions_nobody(self):
+        [comment] = self.asked("ZIR-1", creator_id=AGENT)
+        self.assertNotIn("@", comment)
+        self.assertIn("waits for a person", comment)
+
+    def test_a_question_in_a_turn_without_the_claim_gives_no_link(self):
+        self.adapter(self.ASKS)
+        self.board.add_issue("ZIR-1", status="in_progress", creator_id=HUMAN)
+        self.once()  # the first pass only records the end of the feed
+        self.board.add_event("ZIR-1", "comment.created", id="c_1", body="@m_agent?", mentions=[ME])
+        self.once()
+        self.turn_over(named("ZIR-1"))
+        [comment] = self.comments("ZIR-1")
+        self.assertIn(f"@{{{HUMAN}}}", comment)
+        self.assertNotIn("toy.example", comment)
+        self.assertNotIn("claim", comment)
+
+    def test_a_comment_about_a_question_that_fails_changes_nothing_else(self):
+        self.board.comment_failures = 1
+        self.asked("ZIR-1")
+        self.assertIsNotNone(self.board.issues["ZIR-1"]["claim"])
+        self.assertFalse((self.state_dir / named("ZIR-1") / "failed.json").exists())
+        self.assertIn("could not comment", (self.state_dir / named("ZIR-1") / "zk-auto.log").read_text())
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
 
     def test_an_issue_that_waits_for_an_answer_inside_the_harness_leaves_the_slot_to_the_next_one(self):
         self.toy_session("ZIR-1", asking=True)

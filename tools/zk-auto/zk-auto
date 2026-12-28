@@ -38,7 +38,8 @@ notifying background process; a session idle while it waits on a person costs
 nothing.
 
 Asking: when the harness says a session waits on a person inside the harness itself, the claim stays,
-and wakes, mention answers and a start wait until it no longer does.
+and wakes, mention answers and a start wait until it no longer does. The turn that ends this way says
+so in one comment, which mentions the issue's creator, else a workspace owner, if that is a person.
 
 Usage limit: when the adapter says a turn stopped on the model provider's rate or usage limit
 (outcome `usage_limit`), zk-auto does not fail the turn.
@@ -131,6 +132,7 @@ VERB_TIMEOUT = {"describe": 60, "sessions": 60, "where": 60, "archive": 120}  # 
 EXIT_UNSUPPORTED = 2  # an adapter that does not know the verb or the contract version
 ENDED, ASKING, USAGE_LIMIT, FAILED = OUTCOMES = ("ended", "asking", "usage_limit", "failed")
 HARNESS_LOG = "harness.log"  # in an issue folder: what the adapter printed during its turns
+WEB_LINKS = ("https://", "http://", "mailto:")  # what the web app renders as a markdown link
 SERVICE_CMD_TIMEOUT = 60
 ROUTER_TIMEOUT = 10
 ROUTE_FIELDS = ("model", "provider", "reasoning")
@@ -1476,8 +1478,44 @@ def reset_time(record):
     return record.get("resets_at") if is_number(record.get("resets_at")) else None
 
 
-def finish_turn(args, board, issue, record, worked):
-    """Act on how the turn ended: hold on a usage limit, free the issue on a failure.
+def person_to_ask(board, issue, info):
+    """The id of the person a question about the issue ``info`` goes to: its creator, else an owner of
+    its workspace. None when neither is a person who is still there."""
+    people = {m["id"] for m in board.call("GET", "/api/members") or []
+              if m.get("kind") == "human" and not m.get("revoked_at")}
+    owners = next((w.get("owners") or [] for w in board.workspaces() if w["slug"] == issue.workspace), [])
+    return next((m for m in (info.get("creator_id"), *owners) if m in people), None)
+
+
+def session_link(url):
+    """The claim's ``url`` for a comment. Other schemes, such as `hermes://`, are no link on the web."""
+    if url.startswith(WEB_LINKS):
+        return f"[Open the session]({url})"
+    return f"Session: `{url}` (**Open** on the claim opens it)."
+
+
+def tell_asking(args, board, harness, issue, reason):
+    """Say once on the issue that the turn waits for a person inside the harness, and who must act."""
+    try:
+        info = get_issue(board, issue)
+        claim = info.get("claim") or {}
+        held = holds_claim(args, board, issue, claim)
+        person = person_to_ask(board, issue, info)
+        mention = f"@{{{person}}} " if person else ""
+        parts = [f"{mention}The session `{title(args, issue)}` on {harness.name} waits for a person."]
+        if reason:
+            parts.append(f"> {excerpt(reason, 300)}")
+        if held:
+            if claim.get("url"):
+                parts.append(session_link(claim["url"]))
+            parts.append("zk-auto keeps the claim and sends the session nothing until then.")
+        board.call("POST", issue_path(issue, "/comments"), {"body": "\n\n".join(parts)})
+    except ApiError as e:
+        log(f"{issue.ref}: could not comment on the question: {e}")
+
+
+def finish_turn(args, board, harness, issue, record, worked):
+    """Act on how the turn ended: hold on a usage limit, free the issue on a failure, say that it asks.
     ``worked``: it started with the claim on the issue."""
     run_dir = args.state_dir / issue.name
     outcome = record["outcome"]
@@ -1488,6 +1526,8 @@ def finish_turn(args, board, issue, record, worked):
         release_failed_claim(args, board, issue, why, run_dir / HARNESS_LOG, worked)
     else:
         end_failures(args, issue)
+        if outcome == ASKING:
+            tell_asking(args, board, harness, issue, record.get("reason"))
     return 0 if outcome in (ENDED, ASKING) else 1
 
 
@@ -1520,7 +1560,7 @@ def run_replacement(args, board, harness, issue, limited):
     log(f"{issue.ref}: new session on {harness.name}")
     record = run_turn(args, board, harness, issue, request, started)
     (run_dir / RETRY_FILE).unlink(missing_ok=True)
-    return finish_turn(args, board, issue, record, claimed)
+    return finish_turn(args, board, harness, issue, record, claimed)
 
 
 def fall_back(args, board, harness, issue, limited, record, worked):
@@ -1586,7 +1626,7 @@ def run_one(args, board, harness):
         return fall_back(args, board, harness, issue, routed, record, worked)
     if routed and record["outcome"] in (ENDED, ASKING):
         clear_fallback(args, routed, began)
-    return finish_turn(args, board, issue, record, worked)
+    return finish_turn(args, board, harness, issue, record, worked)
 
 
 def link_claim(args, board, issue, sid, url):
