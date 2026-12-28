@@ -233,31 +233,33 @@ private class FormSender {
         val project = page.project
         if (project == null || !form.isReady || sending != null) return
         val saved = page.saved
-        if (form.viewId != null) {
-            if (saved != null) tools.views.saveForm(saved, form)
-            return onForm(null)
-        }
-        val out = form.sending()
+        val out = if (form.viewId == null) form.sending() else form
         error = null
         sending = out
         onForm(out)
-        tools.views.create(
-            project.id,
-            out,
-            onCreated = { made ->
-                // Canceled while it was on its way: it is made all the same, and nobody waits for it here.
-                if (sending !== out) return@create
+        // Canceled while it was on its way: it is saved all the same, and nobody waits for it here.
+        val ifWaiting = { next: () -> Unit ->
+            if (sending === out) {
                 forget()
-                onForm(null)
-                // What the form was opened over is in the new view now.
-                if (saved != null) tools.ui.views.reset(saved.id) else page.ui.setFilters(page.projectScope, emptyList())
-                nav.view(made.id)
-            },
-            onRefused = {
-                if (sending !== out) return@create
-                forget()
-                error = it
-            },
-        )
+                next()
+            }
+        }
+        val close = {
+            onForm(null)
+            // What the form was opened over is in the view now.
+            if (saved != null) page.ui.views.reset(saved.id) else page.ui.setFilters(page.projectScope, emptyList())
+        }
+        val onRefused = { why: String -> ifWaiting { error = why } }
+        if (form.viewId != null && saved != null) {
+            tools.views.saveForm(saved, out, onSaved = { ifWaiting(close) }, onRefused)
+        } else {
+            val onCreated = { made: SavedView ->
+                ifWaiting {
+                    close()
+                    nav.view(made.id)
+                }
+            }
+            tools.views.create(project.id, out, onCreated, onRefused)
+        }
     }
 }

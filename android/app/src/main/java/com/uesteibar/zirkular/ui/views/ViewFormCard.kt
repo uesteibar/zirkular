@@ -176,7 +176,7 @@ private fun NameField(form: ViewForm, facts: ViewFormFacts, focus: FocusRequeste
 @Composable
 private fun FormButtons(form: ViewForm, facts: ViewFormFacts, on: ViewFormEvents, modifier: Modifier = Modifier) {
     ZkButton("Cancel", on.onCancel, modifier, kind = ZkButtonKind.Secondary)
-    ZkButton("Save view", on.onSave, modifier, enabled = form.isReady && facts.refused == null, busy = facts.busy)
+    ZkButton(if (form.viewId == null) "Create view" else "Save view", on.onSave, modifier, enabled = form.isReady && facts.refused == null, busy = facts.busy)
 }
 
 @Composable

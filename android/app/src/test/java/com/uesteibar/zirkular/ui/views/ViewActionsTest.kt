@@ -59,17 +59,44 @@ class ViewActionsTest {
     }
 
     @Test
-    fun `the form saves the name with the change that was open, and nothing when nothing was touched`() = runTest {
+    fun `the form saves the name with the change that was open, and leaves once the server has it`() = runTest {
         val page = Page(this)
-        page.actions.saveForm(page.view, ViewForm.edit(page.view, ViewChange()))
-        runCurrent()
-        assertTrue(page.h.http.sent.isEmpty())
-
         page.changes.filter(page.view) { listOf(ViewFilter("due", "is", listOf("today"))) }
-        page.actions.saveForm(page.view, ViewForm.edit(page.view, page.changes.of(page.view)).named("Now"))
+        val steps = mutableListOf<String>()
+        page.actions.saveForm(page.view, ViewForm.edit(page.view, page.changes.of(page.view)).named("Now"), { steps += "saved" }, { steps += it })
         runCurrent()
         assertEquals("""{"name":"Now","filters":[{"field":"due","op":"is","values":["today"]}]}""", page.h.http.sent.single().body)
-        assertFalse(page.changes.isChanged(page.view))
+        assertEquals(emptyList<String>(), steps)
+        page.h.http.sent.single().answer(answer)
+        runCurrent()
+        assertEquals(listOf("saved"), steps)
+        assertTrue(page.said.single(), page.said.single().startsWith("View saved for everyone in "))
+    }
+
+    @Test
+    fun `a form that is refused is told why, and the change it opened with stays`() = runTest {
+        val page = Page(this)
+        page.changes.show(page.view) { it.copy(layout = "board") }
+        val steps = mutableListOf<String>()
+        page.actions.saveForm(page.view, ViewForm.edit(page.view, page.changes.of(page.view)).named("Now"), { steps += "saved" }, { steps += it })
+        runCurrent()
+        page.changes.settle(page.h.view.views)
+        page.h.http.sent.single().refuse(400, "invalid", "No such label")
+        runCurrent()
+        assertEquals(listOf("No such label"), steps)
+        assertEquals("Bugs", page.view.name)
+        assertEquals("board", page.changes.shown(page.view).display.layout)
+        assertEquals(emptyList<String>(), page.said)
+    }
+
+    @Test
+    fun `a form with nothing touched sends nothing and leaves`() = runTest {
+        val page = Page(this)
+        val steps = mutableListOf<String>()
+        page.actions.saveForm(page.view, ViewForm.edit(page.view, ViewChange()), { steps += "saved" }, { steps += it })
+        runCurrent()
+        assertTrue(page.h.http.sent.isEmpty())
+        assertEquals(listOf("saved"), steps)
     }
 
     @Test

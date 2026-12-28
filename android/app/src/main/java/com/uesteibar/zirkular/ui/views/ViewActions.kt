@@ -28,28 +28,40 @@ class ViewActions(
     fun save(view: SavedView) {
         scope.launch {
             val change = changes.take(view)
-            send(view, change, change.toPatch())
-        }
-    }
-
-    /** Saves the [form] open on [view]. It has what was changed before it opened, so that goes with it. */
-    fun saveForm(view: SavedView, form: ViewForm) {
-        val patch = form.patch(view)
-        if (patch == ViewPatch()) return changes.reset(view.id)
-        scope.launch {
-            changes.reset(view.id)
-            send(view, form.change, patch)
-        }
-    }
-
-    private suspend fun send(view: SavedView, change: ViewChange, patch: ViewPatch) {
-        when (val answer = writes.updateView(view.id, patch)) {
-            is WriteResult.Ok -> saidSaved(view.projectId)
-            is WriteResult.Refused -> {
-                replica.state.value.view.views[view.id]?.let { changes.putBack(it, change) }
-                refused(answer)
+            when (val answer = writes.updateView(view.id, change.toPatch())) {
+                is WriteResult.Ok -> saidSaved(view.projectId)
+                is WriteResult.Refused -> {
+                    putBack(view.id, change)
+                    refused(answer)
+                }
             }
         }
+    }
+
+    /**
+     * Saves the [form] open on [view]. It has what was changed before it opened, so that goes with it. The form stays up
+     * until the server answers: a refusal is said in it, and what was changed is there again when it is canceled.
+     */
+    fun saveForm(view: SavedView, form: ViewForm, onSaved: () -> Unit, onRefused: (String) -> Unit) {
+        val patch = form.patch(view)
+        if (patch == ViewPatch()) return onSaved()
+        val held = changes.of(view)
+        scope.launch {
+            when (val answer = writes.updateView(view.id, patch)) {
+                is WriteResult.Ok -> {
+                    onSaved()
+                    saidSaved(view.projectId)
+                }
+                is WriteResult.Refused -> {
+                    putBack(view.id, held)
+                    onRefused(answer.message)
+                }
+            }
+        }
+    }
+
+    private fun putBack(id: String, change: ViewChange) {
+        replica.state.value.view.views[id]?.let { changes.putBack(it, change) }
     }
 
     /** Makes the view of a new [form]. The form stays up until the server answers: a refusal is said in it. */
