@@ -92,6 +92,8 @@ fun AppRoot(app: ZirkularApp) {
                                     workspaceActions = actions,
                                     api = app.sessions.api,
                                     pulse = app.pulse,
+                                    savedViews = app.savedViews,
+                                    onPersistView = app::persistView,
                                     savedScopes = app.savedScopes,
                                     onPersistScope = app::persistScope,
                                     savedLayouts = app.savedLayouts,
