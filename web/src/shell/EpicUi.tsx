@@ -93,6 +93,13 @@ export function NewEpicHost() {
   return req ? <NewEpic key={req.projectId + (req.assignKey ?? '')} req={req} /> : null
 }
 
+/** Under what opened it; from the finder there may be nothing on the page to hang from, and it is centred. */
+function placeUnder(anchor: Element | null) {
+  if (!anchor) return { left: (window.innerWidth - POPOVER_WIDTH) / 2, top: UNANCHORED_TOP }
+  const r = anchor.getBoundingClientRect()
+  return { left: popoverLeft(r, POPOVER_WIDTH, boundsFor(r)), top: r.bottom + 6 }
+}
+
 function NewEpic({ req }: { req: NonNullable<ReturnType<typeof useEpicUi.getState>['creating']> }) {
   const navigate = useNavigate()
   const project = useReplica((s) => s.view.projects[req.projectId])
@@ -110,11 +117,7 @@ function NewEpic({ req }: { req: NonNullable<ReturnType<typeof useEpicUi.getStat
   const sent = useRef<SentAs>(undefined)
 
   useLayoutEffect(() => {
-    if (sheet) return
-    // From the finder there may be nothing on the page to hang from.
-    if (!req.anchor) return setPos({ left: (window.innerWidth - POPOVER_WIDTH) / 2, top: UNANCHORED_TOP })
-    const r = req.anchor.getBoundingClientRect()
-    setPos({ left: popoverLeft(r, POPOVER_WIDTH, boundsFor(r)), top: r.bottom + 6 })
+    if (!sheet) setPos(placeUnder(req.anchor))
   }, [req.anchor, sheet])
   useEffect(() => nameIn.current?.focus({ preventScroll: true }), [])
   useEffect(() => {

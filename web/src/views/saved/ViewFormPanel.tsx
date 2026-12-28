@@ -9,6 +9,9 @@ import { focusOpener } from './focus'
 import { cancelForm, setFormName, submitForm, type ViewForm } from './page'
 import { targetOf } from './usePage'
 
+const WORDS = { new: { title: 'New view', submit: 'Create view' }, edit: { title: 'Edit view', submit: 'Save view' } } as const
+const AS_SHEET = { className: 'modal modal-sm dialog-sheet vform', role: 'dialog', 'aria-modal': true } as const
+const AS_CARD = { className: 'vform', role: 'form' } as const
 const LAYERS = '[role="dialog"], [role="alertdialog"]'
 
 /** Escape cancels, unless it is for something open over the form. */
@@ -44,9 +47,9 @@ export function ViewFormPanel({ form, count }: { form: ViewForm; count: number }
     const id = await submitForm()
     if (id && id !== form.viewId) void navigate(path.view(form.projectId, id))
   }
-  const title = mode === 'new' ? 'New view' : 'Edit view'
+  const { title, submit } = WORDS[mode]
   const panel = (
-    <form ref={own} className={sheet ? 'modal modal-sm dialog-sheet vform' : 'vform'} role={sheet ? 'dialog' : 'form'} aria-modal={sheet || undefined} aria-label={title} onSubmit={(e) => void save(e)}>
+    <form ref={own} {...(sheet ? AS_SHEET : AS_CARD)} aria-label={title} onSubmit={(e) => void save(e)}>
       {sheet && <div className="modal-h">{title}</div>}
       <input ref={input} className="vform-name" value={name} onChange={(e) => setFormName(e.target.value)} placeholder="View name" aria-label="View name" autoComplete="off" maxLength={VIEW_NAME_MAX} />
       <div className="vform-filters">
@@ -60,7 +63,7 @@ export function ViewFormPanel({ form, count }: { form: ViewForm; count: number }
           Cancel
         </button>
         <button type="submit" className="btn primary" disabled={!name.trim() || busy}>
-          {mode === 'new' ? 'Create view' : 'Save view'}
+          {submit}
         </button>
       </div>
     </form>

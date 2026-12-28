@@ -61,53 +61,9 @@ export function Board({ projectId, issues, display }: Props) {
       <div className={'bgrid' + (by === 'none' ? ' single' : '')} style={{ gridTemplateColumns: template, minWidth }}>
         {columns.map((s) => {
           const n = issues.filter((i) => i.status === s).length
-          return s === 'done' ? (
-            <div key={s} className="kh kh-done">
-              <button
-                className="kh-toggle"
-                aria-expanded={doneOpen}
-                title={`${doneOpen ? 'Collapse' : 'Expand'} Done`}
-                disabled={!toggleDone}
-                onClick={toggleDone}
-              >
-                <StatusIcon status={s} />
-                <span>{STATUS_LABEL[s]}</span>
-                <span className="n">{n}</span>
-                {toggleDone && <Icon name={doneOpen ? 'chevron-right' : 'chevron-down'} size="sm" />}
-              </button>
-            </div>
-          ) : s === CANCELED ? (
-            <div key={s} className="kh kh-done">
-              <button
-                className="kh-toggle"
-                aria-expanded
-                title="Hide Canceled"
-                disabled={!toggleCanceled}
-                onClick={toggleCanceled}
-              >
-                <StatusIcon status={s} />
-                <span>{STATUS_LABEL[s]}</span>
-                <span className="n">{n}</span>
-                {toggleCanceled && <Icon name="chevron-right" size="sm" />}
-              </button>
-            </div>
-          ) : (
-            <div key={s} className="kh" data-status={s}>
-              <StatusIcon status={s} />
-              <span>{STATUS_LABEL[s]}</span>
-              <span className="n">{n}</span>
-              <button
-                className="icon-btn"
-                data-act="new-issue"
-                data-status={s}
-                data-tip={`New issue in ${STATUS_LABEL[s]}`}
-                aria-label={`New issue in ${STATUS_LABEL[s]}`}
-                onClick={() => requestNewIssue(s)}
-              >
-                <Icon name="plus" size="sm" />
-              </button>
-            </div>
-          )
+          if (s === 'done') return <ClosedHead key={s} status={s} count={n} open={doneOpen} onToggle={toggleDone} />
+          if (s === CANCELED) return <ClosedHead key={s} status={s} count={n} open onToggle={toggleCanceled} />
+          return <OpenHead key={s} status={s} count={n} />
         })}
         {lanes.map((lane) => {
           const items = shown.filter(lane.match)
@@ -156,6 +112,37 @@ export function Board({ projectId, issues, display }: Props) {
           Show {canceled} canceled
         </button>
       )}
+    </div>
+  )
+}
+
+/** What pressing the header of Done or Canceled does. */
+const foldTitle = (status: Status, open: boolean) => (status === CANCELED ? 'Hide Canceled' : `${open ? 'Collapse' : 'Expand'} Done`)
+
+/** The header of a column that folds or goes. With no `onToggle` a filter asks for it by name, and it stays. */
+function ClosedHead({ status, count, open, onToggle }: { status: Status; count: number; open: boolean; onToggle?: () => void }) {
+  return (
+    <div className="kh kh-done">
+      <button className="kh-toggle" aria-expanded={open} title={onToggle && foldTitle(status, open)} disabled={!onToggle} onClick={onToggle}>
+        <StatusIcon status={status} />
+        <span>{STATUS_LABEL[status]}</span>
+        <span className="n">{count}</span>
+        {onToggle && <Icon name={open ? 'chevron-right' : 'chevron-down'} size="sm" />}
+      </button>
+    </div>
+  )
+}
+
+function OpenHead({ status, count }: { status: Status; count: number }) {
+  const label = `New issue in ${STATUS_LABEL[status]}`
+  return (
+    <div className="kh" data-status={status}>
+      <StatusIcon status={status} />
+      <span>{STATUS_LABEL[status]}</span>
+      <span className="n">{count}</span>
+      <button className="icon-btn" data-act="new-issue" data-status={status} data-tip={label} aria-label={label} onClick={() => requestNewIssue(status)}>
+        <Icon name="plus" size="sm" />
+      </button>
     </div>
   )
 }

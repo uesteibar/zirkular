@@ -38,6 +38,37 @@ type Props = {
   upcoming: { project?: string; narrow: (issues: Issue[]) => Issue[] }
 }
 
+const DAY_KEYS = [KEY_PREV, KEY_NEXT, KEY_TODAY]
+const withModifier = (e: KeyboardEvent) => e.metaKey || e.ctrlKey || e.altKey || e.shiftKey
+
+/** Whether a key pressed on `target` belongs to a field, a menu or a dialog. */
+function keysTaken(target: HTMLElement | null): boolean {
+  const { newIssue, palette, connect } = useUi.getState()
+  const menuOpen = !!useMenu.getState().menu || !!useDuePicker.getState().open
+  return pageKeysBlocked(target, { menuOpen, dialogOpen: !!(newIssue || palette || connect) })
+}
+
+/** The arrows step through the days, and a key leads back to today. */
+function useDayKeys(step: (days: number) => void, pick: (day: null) => void) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!DAY_KEYS.includes(e.key) || e.repeat || e.defaultPrevented || withModifier(e) || keysTaken(e.target as HTMLElement | null)) return
+      e.preventDefault()
+      if (e.key === KEY_TODAY) pick(null)
+      else step(e.key === KEY_NEXT ? 1 : -1)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [step, pick])
+}
+
+/** Completed is folded until opened, unless a filter asks for Done by name. */
+function useCompleted(asked: boolean): [open: boolean, toggle: () => void] {
+  const [pressed, setPressed] = useState<boolean | null>(null)
+  const open = pressed ?? asked
+  return [open, () => setPressed(!open)]
+}
+
 /**
  * The Daily layout: one day's issues under a week strip that opens into the month. Today also lists what is
  * overdue; the day's done issues fold into Completed when done issues are shown. Undated issues never show.
@@ -53,9 +84,7 @@ export function Daily({ issues: real, display, upcoming }: Props) {
   useEffect(() => setPicked(null), [todayAsked])
   const by = settings.daily_group
   const showDone = settings.done || doneAsked
-  // Folded until opened, unless a filter asks for Done by name.
-  const [completedPressed, setCompletedPressed] = useState<boolean | null>(null)
-  const completedOpen = completedPressed ?? doneAsked
+  const [completedOpen, toggleCompleted] = useCompleted(doneAsked)
   // Rows on their way out keep their place, as they were, until they have folded.
   const [leaving, setLeaving] = useState<Record<string, { was: Issue; to: Status }>>({})
   const me = useSession((s) => s.member!.id)
@@ -79,21 +108,7 @@ export function Daily({ issues: real, display, upcoming }: Props) {
   }, [day])
   useEffect(() => () => useUi.getState().setDailyDay(null), [])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return
-      if (e.key !== KEY_PREV && e.key !== KEY_NEXT && e.key !== KEY_TODAY) return
-      const ui = useUi.getState()
-      const menuOpen = !!useMenu.getState().menu || !!useDuePicker.getState().open
-      const dialogOpen = !!(ui.newIssue || ui.palette || ui.connect)
-      if (pageKeysBlocked(e.target as HTMLElement | null, { menuOpen, dialogOpen })) return
-      e.preventDefault()
-      if (e.key === KEY_TODAY) setPicked(null)
-      else step(e.key === KEY_NEXT ? 1 : -1)
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [step])
+  useDayKeys(step, setPicked)
 
   const shown = useMemo(() => (Object.keys(leaving).length ? issues.map((i) => leaving[i.key]?.was ?? i) : issues), [issues, leaving])
   const list = useMemo(() => dayIssues(shown, day, today, projectOrder), [shown, day, today, projectOrder])
@@ -165,7 +180,7 @@ export function Daily({ issues: real, display, upcoming }: Props) {
           {showDone && list.done.length > 0 && (
             <section className="dgroup" data-group="completed">
               <div className="group-h">
-                <button className="group-fold" aria-expanded={completedOpen} onClick={() => setCompletedPressed(!completedOpen)}>
+                <button className="group-fold" aria-expanded={completedOpen} onClick={toggleCompleted}>
                   <Chevron open={completedOpen} small />
                   <StatusIcon status="done" />
                   Completed <span className="n">{list.done.length}</span>

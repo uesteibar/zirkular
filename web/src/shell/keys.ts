@@ -58,6 +58,12 @@ function moveOnBoard(board: Element, from: HTMLElement, move: BoardMove) {
 const OWN_KEYS = [ROUTE.decisions, ROUTE.inbox]
 
 /** The app-wide keyboard shortcuts. Views with their own keys (Decisions, the Inbox) handle those themselves. */
+/** Where a key leads after G. */
+const GO_TO: Partial<Record<string, () => string>> = { d: () => path.decisions(), i: () => path.inbox(), p: () => path.pulse, m: () => path.my }
+
+/** The layout of the page on screen; on another page of the project, that of its All issues. */
+const swapLayout = (pathname: string, project: string) => toggleLayout(issuesPageAt(pathname) ?? { projectId: project, viewId: null })
+
 export function useGlobalKeys() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -109,7 +115,7 @@ export function useGlobalKeys() {
       const project = projectAt(here.current)
       if (mod && e.key.toLowerCase() === 'b' && project) {
         e.preventDefault()
-        toggleLayout(issuesPageAt(here.current) ?? { projectId: project, viewId: null })
+        swapLayout(here.current, project)
         return
       }
       const t = e.target as HTMLElement
@@ -127,10 +133,8 @@ export function useGlobalKeys() {
       const openIssue = issueAt(route)
       if (goPending.current) {
         goPending.current = false
-        if (e.key === 'd') void navigate(path.decisions())
-        if (e.key === 'i') void navigate(path.inbox())
-        if (e.key === 'p') void navigate(path.pulse)
-        if (e.key === 'm') void navigate(path.my)
+        const page = GO_TO[e.key]
+        if (page) void navigate(page())
         const place = placeOf(e)
         if (place !== null) {
           // Decisions and the Inbox listen on the window: a digit there answers the request on the page.

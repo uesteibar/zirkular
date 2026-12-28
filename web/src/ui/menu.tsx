@@ -163,6 +163,9 @@ export function MenuHost() {
   return <MenuView menu={menu} />
 }
 
+/** Backspace with nothing typed leads back to the list this one was opened from. */
+const goesBack = (e: KeyboardEvent, m: OpenMenu) => e.key === 'Backspace' && !!m.onBack && !m.q
+
 function MenuView({ menu }: { menu: OpenMenu }) {
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -239,9 +242,9 @@ function MenuView({ menu }: { menu: OpenMenu }) {
           e.stopPropagation()
           pick(m, list[a]!)
         }
-      } else if (e.key === 'Backspace' && m.onBack && !m.q) {
+      } else if (goesBack(e, m)) {
         e.preventDefault()
-        m.onBack()
+        m.onBack?.()
       } else if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -311,14 +314,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
         aria-label={menu.title}
         style={sheet ? undefined : pos?.up ? { left: pos.left, bottom: pos.bottom } : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
       >
-        {menu.onBack ? (
-          <button className="menu-back" aria-label={`${menu.title}: back`} aria-keyshortcuts="Backspace" onClick={menu.onBack}>
-            <Icon name="arrow-left" size="sm" />
-            {menu.title}
-          </button>
-        ) : (
-          sheet && <div className="msheet-h">{menu.title}</div>
-        )}
+        <MenuTitle menu={menu} sheet={sheet} />
         {menu.search !== false && menu.kind !== 'mention' && (
           <div className="menu-search">
             <Icon name="search" size="sm" />
@@ -354,6 +350,25 @@ function MenuView({ menu }: { menu: OpenMenu }) {
     </>,
     document.body,
   )
+}
+
+/** The way back to the list this one was opened from; else, on a sheet, what the list is of. */
+function MenuTitle({ menu: { title, onBack }, sheet }: { menu: OpenMenu; sheet: boolean }) {
+  if (onBack)
+    return (
+      <button className="menu-back" aria-label={`${title}: back`} aria-keyshortcuts="Backspace" onClick={onBack}>
+        <Icon name="arrow-left" size="sm" />
+        {title}
+      </button>
+    )
+  return sheet ? <div className="msheet-h">{title}</div> : null
+}
+
+/** The end of a row: a check, a hint, or the way to the list it opens. */
+function RowEnd({ item, checked, showHint }: { item: MenuItem; checked: boolean; showHint: boolean }) {
+  if (item.opens) return <Icon name="chevron-right" size="sm" className="mi-next" />
+  if (checked) return <Icon name="check" size="sm" className="mi-on" />
+  return item.hint && showHint ? <span className="mi-hint">{item.hint}</span> : null
 }
 
 /** One row of a picker: the check or checkbox, the lead, the label, and the hint when nothing is typed. */
@@ -395,12 +410,7 @@ export function MenuRow({
         {x.sub && <span className="mi-sub">{x.sub}</span>}
       </span>
       {x.count ? <span className="mi-n">{x.count}</span> : x.note && (multi || !on) && <span className="mi-note">{x.note}</span>}
-      {!multi && on ? (
-        <Icon name="check" size="sm" className="mi-on" />
-      ) : x.hint && showHint ? (
-        <span className="mi-hint">{x.hint}</span>
-      ) : null}
-      {x.opens && <Icon name="chevron-right" size="sm" className="mi-next" />}
+      <RowEnd item={x} checked={!multi && on} showHint={showHint} />
     </div>
   )
 }
