@@ -349,6 +349,27 @@ describe('groups in the list', () => {
   it('leave what this device groups by alone', () => expect(useUi.getState().groupBy).toBe('none'))
 })
 
+describe('the Done group of a view', () => {
+  const showView = async (filters: View['filters']) => {
+    act(() => receiveEvents([event('view.created', view('v4', 'Finished', 'z', { filters }))]))
+    await show('/home/project/p1/view/v4')
+  }
+  const doneRows = () => all('.lrows[data-status="done"] [data-key]').map((r) => r.dataset.key)
+  const doneHeader = () => document.querySelector<HTMLElement>('[data-status="done"] button.group-fold')
+
+  it('is open while a filter asks for it by name, whatever the switch says, and does not fold', async () => {
+    await showView([{ field: 'status', op: 'is', values: ['done'] }])
+    expect([doneRows(), doneHeader()]).toEqual([['OPS-3'], null])
+  })
+
+  it('folds for you alone: the view is not changed', async () => {
+    await showView([])
+    expect(doneRows()).toEqual([])
+    await press(doneHeader()!)
+    expect([doneRows(), all('.vbar')]).toEqual([['OPS-3'], []])
+  })
+})
+
 describe('All projects', () => {
   it('filters the same way, with nothing to save and no epic to pick', async () => {
     await show('/home/all')
