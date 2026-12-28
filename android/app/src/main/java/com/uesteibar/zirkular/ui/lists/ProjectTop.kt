@@ -129,6 +129,7 @@ fun ViewPills(page: ProjectPage, filterMenu: FilterMenuState, tools: ProjectTool
                 onSelect = { at -> if (at != openAt) nav.view(page.views.getOrNull(at - 1)?.id) },
                 trailingIcon = ZkIcons.Funnel,
                 trailingLabel = "Filter",
+                trailingCount = page.filterCount,
                 onTrailing = filterMenu::openFields,
                 onHold = { at -> held = page.views.getOrNull(at - 1)?.id },
                 holdLabel = "View menu",
@@ -157,7 +158,7 @@ fun ViewPills(page: ProjectPage, filterMenu: FilterMenuState, tools: ProjectTool
         }
         val settings = page.settings
         ViewBar(
-            visible = if (page.saved != null) page.isChanged else tools.ui.filtersFor(page.projectScope).isNotEmpty(),
+            visible = page.hasBar,
             replica = page.replica,
             filters = settings.filters,
             actions = barActions(page, tools, on),

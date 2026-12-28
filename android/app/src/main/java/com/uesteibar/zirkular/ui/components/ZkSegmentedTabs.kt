@@ -39,11 +39,14 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.ui.theme.zkFloating
@@ -57,8 +60,9 @@ private val TAB_MARGIN = 20.dp
 /**
  * Linear's text tabs: the chosen one sits on a white pill with a shadow that slides between
  * them, the others are plain grey text. The chosen tab can carry a trailing icon button
- * ([trailingIcon], such as a filter) after a thin divider. In a row that scrolls, the chosen one
- * is brought into view. [onHold] is a long press on a tab, and [overTab] is laid on it, such as the menu it opens.
+ * ([trailingIcon], such as a filter) after a thin divider, with [trailingCount] on its corner unless it is 0.
+ * In a row that scrolls, the chosen one is brought into view. [onHold] is a long press on a tab, and [overTab] is
+ * laid on it, such as the menu it opens.
  */
 @Composable
 fun ZkSegmentedTabs(
@@ -68,6 +72,7 @@ fun ZkSegmentedTabs(
     modifier: Modifier = Modifier,
     trailingIcon: ImageVector? = null,
     trailingLabel: String? = null,
+    trailingCount: Int = 0,
     onTrailing: () -> Unit = {},
     onHold: ((Int) -> Unit)? = null,
     holdLabel: String? = null,
@@ -83,7 +88,7 @@ fun ZkSegmentedTabs(
     val indicatorW by animateDpAsState(widths[selected] ?: 0.dp, motion, label = "tabW")
     val intoView = rememberTabInView(selected, widths[selected]) { settled = true }
 
-    val end: @Composable RowScope.() -> Unit = { if (trailingIcon != null) TabButton(trailingIcon, trailingLabel ?: "Filter", onTrailing) }
+    val end: @Composable RowScope.() -> Unit = { if (trailingIcon != null) TabButton(trailingIcon, trailingLabel ?: "Filter", trailingCount, onTrailing) }
     Box(modifier.height(ZkDimens.tab)) {
         if (widths[selected] != null) {
             Box(Modifier.offset { IntOffset(indicatorX.roundToPx(), 0) }.width(indicatorW).fillMaxHeight().zkFloating(CircleShape))
@@ -154,18 +159,31 @@ private fun Tab(
 }
 
 @Composable
-private fun RowScope.TabButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun RowScope.TabButton(icon: ImageVector, label: String, count: Int, onClick: () -> Unit) {
     val c = Zk.colors
     Spacer(Modifier.width(10.dp))
     Box(Modifier.width(1.dp).height(16.dp).background(c.line2))
-    ZkIconButton(
-        icon,
-        label,
-        onClick,
-        Modifier.padding(start = 2.dp).offset(x = 6.dp),
-        look = ZkButtonLook.Plain,
-        size = 30.dp,
-        iconSize = 16.dp,
-        tint = c.t2,
-    )
+    Box(Modifier.padding(start = 2.dp).offset(x = 6.dp)) {
+        ZkIconButton(
+            icon,
+            if (count > 0) "$label, $count" else label,
+            onClick,
+            look = ZkButtonLook.Plain,
+            size = 30.dp,
+            iconSize = 16.dp,
+            tint = c.t2,
+        )
+        if (count > 0) TabCount(count, Modifier.align(Alignment.TopEnd))
+    }
+}
+
+@Composable
+private fun TabCount(count: Int, modifier: Modifier) {
+    val c = Zk.colors
+    Box(
+        modifier.widthIn(min = 15.dp).clip(CircleShape).background(c.ink).padding(horizontal = 4.dp).clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        ZkText("$count", style = Zk.type.caption.copy(fontSize = 10.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold), color = c.onInk)
+    }
 }

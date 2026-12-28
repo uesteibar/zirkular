@@ -80,6 +80,8 @@ class ProjectPage(
     val views: List<SavedView>,
     /** The filters and the display on screen: those of the form while it is open. */
     val settings: PageSettings,
+    /** The form of a view is open. */
+    val editing: Boolean,
     /** Every issue of the project, for the ones a filter leaves out too. */
     val everyIssue: List<Issue>,
     val issues: List<Issue>,
@@ -95,6 +97,12 @@ class ProjectPage(
     /** Whose lanes and groups are folded: each view has its own. */
     val foldScope: String get() = saved?.id ?: projectScope
     val isChanged: Boolean get() = saved != null && ui.views.isChanged(saved)
+
+    /** The bar under the pills: a view while you changed it, and All issues while a filter is on. */
+    val hasBar: Boolean get() = if (saved != null) isChanged else ui.filtersFor(projectScope).isNotEmpty()
+
+    /** The number on Filter: how many filters the bar has. The form lists its own. */
+    val filterCount: Int get() = if (hasBar && !editing) settings.filters.size else 0
     val canWrite: Boolean get() = state.writeRefusedReason == null
 
     fun filled(today: LocalDate): FilledPicks =
@@ -126,5 +134,5 @@ fun rememberProjectPage(
         if (subIssues) passing else withoutSubIssues(passing, view.links)
     }
     val views = remember(view.views, project?.id) { project?.let { projectViews(view, it.id) }.orEmpty() }
-    return ProjectPage(state, tools.me, ui, project, saved, views, settings, everyIssue, issues, now)
+    return ProjectPage(state, tools.me, ui, project, saved, views, settings, form != null, everyIssue, issues, now)
 }
