@@ -13,6 +13,7 @@ import { sessionLost, useSession } from '../session'
 import { forgetViews, goToWorkspace, keepView, latestView, listInstead, RESTORED } from './latestView'
 import { setNavigator } from './navigator'
 import { RestoredPage } from './RestoredPage'
+import { leaveFor } from './WorkspaceDialogs'
 import { switchTo } from './WorkspaceSwitcher'
 import { useWorkspaces } from './workspaces'
 
@@ -78,6 +79,13 @@ describe('the latest view of a workspace', () => {
     window.history.pushState(null, '', '/team/pulse')
     switchTo(workspace('w2', 'home'))
     expect(went).toEqual([['/home/pulse', undefined]])
+  })
+
+  it('is where leaving or deleting a workspace lands, in the next one', () => {
+    keepView('w2', '/home/project/p1')
+    leaveFor(workspace('w1', 'team'))
+    expect(went).toEqual([['/home/project/p1', RESTORED]])
+    expect(useWorkspaces.getState().list.map((w) => w.id)).toEqual(['w2'])
   })
 
   it('outlives a new slug, as it goes by the id', () => {
