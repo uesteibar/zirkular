@@ -4,6 +4,13 @@ import { useReplica } from '../replica/store'
 import { showToast } from '../ui/toast'
 import { startAction } from './action'
 
+/** The server's limit, in Unicode characters of the trimmed Markdown (`MAX_EPIC_DESCRIPTION_CHARS`). */
+const DESCRIPTION_MAX = 1000
+
+/** What the server would answer to this description, in its words, or nothing when it takes it. */
+export const descriptionRefusal = (markdown: string): string | undefined =>
+  [...markdown.trim()].length > DESCRIPTION_MAX ? `description must have at most ${DESCRIPTION_MAX} characters` : undefined
+
 export type NewEpicRequest = {
   projectId: string
   /** Where the popover hangs from. */

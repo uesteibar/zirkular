@@ -234,6 +234,8 @@ fun SearchScreen(
         NewEpicSheet(
             visible = newEpicProjectId != null,
             project = newEpicProjectId?.let { view.projects[it] },
+            replica = view,
+            credentials = replica.activeSession()?.credentials,
             writeRefusedReason = writeRefused,
             actions = projectActions,
             onCreated = { created -> onOpenEpic(created.projectId, created.id) },
@@ -247,7 +249,6 @@ fun SearchScreen(
             fieldLabel = "Title",
             initialValue = editIssue?.title.orEmpty(),
             placeholder = "Issue title",
-            required = true,
             maxLength = TITLE_MAX,
             writeRefusedReason = writeRefused,
             onSave = { next ->
@@ -271,7 +272,6 @@ fun SearchScreen(
             fieldLabel = "Title",
             initialValue = "",
             placeholder = "Sub-issue title",
-            required = true,
             maxLength = TITLE_MAX,
             writeRefusedReason = writeRefused,
             onSave = { title ->

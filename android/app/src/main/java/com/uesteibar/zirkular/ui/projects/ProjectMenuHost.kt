@@ -3,6 +3,7 @@ package com.uesteibar.zirkular.ui.projects
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,26 +22,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.ui.components.Clamp
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.markdown.Markdown
+import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 
 private const val MENU_DISABLED_ALPHA = 0.4f
 private const val PROJECT_NAME_MAX = 80
 private const val EPIC_NAME_MAX_LEN = 80
-private const val EPIC_DESC_MAX_LEN = 200
+/** Longest an epic's description shows on its page before it is cut. */
+private const val EPIC_DESCRIPTION_LINES = 4
+/** The share of the screen's height it takes at most when it is open. The web keeps the same number. */
+private const val EPIC_DESCRIPTION_SHARE = 0.3f
 
 /**
  * Shared overlay state for project & epic management actions (used on both [ProjectsScreen] and
@@ -181,6 +191,7 @@ fun EpicMenuPopover(
 fun ProjectManagementOverlays(
     state: ProjectManagementState,
     replica: Replica,
+    credentials: Credentials?,
     writeRefusedReason: String?,
     actions: ProjectActions,
     onProjectDeleted: (Project) -> Unit = {},
@@ -194,7 +205,6 @@ fun ProjectManagementOverlays(
         fieldLabel = "Project name",
         initialValue = renameProject?.name.orEmpty(),
         placeholder = "Project name",
-        required = true,
         maxLength = PROJECT_NAME_MAX,
         writeRefusedReason = writeRefusedReason,
         onSave = { next -> renameProject?.let { actions.renameProject(it, next) } },
@@ -226,6 +236,8 @@ fun ProjectManagementOverlays(
     NewEpicSheet(
         visible = epicProject != null,
         project = epicProject,
+        replica = replica,
+        credentials = credentials,
         writeRefusedReason = writeRefusedReason,
         actions = actions,
         onCreated = onEpicCreated,
@@ -239,7 +251,6 @@ fun ProjectManagementOverlays(
         fieldLabel = "Epic name",
         initialValue = renameEpic?.name.orEmpty(),
         placeholder = "Epic name",
-        required = true,
         maxLength = EPIC_NAME_MAX_LEN,
         writeRefusedReason = writeRefusedReason,
         onSave = { next -> renameEpic?.let { actions.renameEpic(it, next) } },
@@ -247,16 +258,12 @@ fun ProjectManagementOverlays(
     )
 
     val describeEpic = state.describingEpicId?.let { replica.epics[it] }
-    TextEditCardSheet(
-        visible = describeEpic != null,
-        title = "Epic description",
-        fieldLabel = "Description",
-        initialValue = describeEpic?.description.orEmpty(),
-        placeholder = "Description (optional)",
-        required = false,
-        maxLength = EPIC_DESC_MAX_LEN,
+    EpicDescriptionSheet(
+        epic = describeEpic,
+        replica = replica,
+        credentials = credentials,
         writeRefusedReason = writeRefusedReason,
-        onSave = { next -> describeEpic?.let { actions.describeEpic(it, next) } },
+        actions = actions,
         onDismiss = { state.describingEpicId = null },
     )
 
@@ -280,6 +287,9 @@ fun ProjectManagementOverlays(
 @Composable
 fun EpicPageBanner(
     epic: Epic,
+    replica: Replica,
+    credentials: Credentials?,
+    links: MarkdownLinks,
     writeRefusedReason: String?,
     onUnarchive: () -> Unit,
     onEditDescription: () -> Unit,
@@ -311,13 +321,17 @@ fun EpicPageBanner(
             if (epic.description.isNotBlank()) Spacer(Modifier.height(4.dp))
         }
         if (epic.description.isNotBlank()) {
-            ZkText(
-                text = epic.description,
-                modifier = Modifier.clickable(enabled = canWrite, role = Role.Button, onClick = onEditDescription),
-                style = Zk.type.secondary,
-                color = c.t2,
-                maxLines = 4,
-            )
+            val style = Zk.type.secondary.copy(color = c.t2)
+            // Another epic's description starts cut again.
+            key(epic.id) {
+                // Open, it scrolls inside itself: the tabs and the issues under it stay on the screen.
+                val tallest = (LocalConfiguration.current.screenHeightDp * EPIC_DESCRIPTION_SHARE).dp
+                Clamp(EPIC_DESCRIPTION_LINES, lineHeight = style.lineHeight, openHeight = tallest) {
+                    Box(Modifier.fillMaxWidth().clickable(enabled = canWrite, role = Role.Button, onClick = onEditDescription)) {
+                        Markdown(epic.description, replica, credentials, links, style = style)
+                    }
+                }
+            }
         }
     }
 }

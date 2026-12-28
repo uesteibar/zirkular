@@ -38,10 +38,11 @@ fun writtenMarkdown(editor: EditorState): String =
     if (editor.doc.blocks.any { it.table != null || (it.kind != BlockKind.Rule && it.text.isNotBlank()) }) editor.sentMarkdown else ""
 
 /**
- * An answer written in the app's editor, inside the box of a field: Markdown in, Markdown out, with no `@` list
- * and no pictures. [id] names the field: its editor, with its own undo, lives as long as it does. A [value] from
+ * An answer, or an epic's description, written in the app's editor, inside the box of a field: Markdown in, Markdown
+ * out, with no `@` list and no pictures. [id] names the field: its editor, with its own undo, lives as long as it does. A [value] from
  * elsewhere (Undo, an answer that did not go) replaces what the editor shows. While it is not [enabled], the text
  * reads as it will be sent. [onWriting] gets the editor while it has the caret, for the page's table bar.
+ * [focusOnOpen] puts the caret at the end of the text when the field appears.
  */
 @Composable
 internal fun AnswerEditorField(
@@ -54,6 +55,7 @@ internal fun AnswerEditorField(
     minHeight: Dp,
     replica: Replica,
     credentials: Credentials?,
+    focusOnOpen: Boolean = false,
 ) {
     val c = Zk.colors
     val scope = rememberCoroutineScope()
@@ -65,6 +67,7 @@ internal fun AnswerEditorField(
             onChange(shown[0])
         }
     }
+    LaunchedEffect(editor) { if (focusOnOpen) editor.focusEnd() }
     val writing = editor.isFocused
     DisposableEffect(editor, writing) {
         if (writing) onWriting(editor)

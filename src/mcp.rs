@@ -270,7 +270,7 @@ struct CreateEpicArgs {
     workspace: Option<String>,
     /// Name of the epic.
     name: String,
-    /// What the epic is for, one or two lines.
+    /// What the epic is for, one or two lines, in Markdown: at most 1000 characters.
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     /// Keeps an epic from being created twice. Make up one per epic (a UUID) and send it from the first call on. If the call gets no answer, call again with the same key and the same content: you get the first epic back. A new epic needs a new key.
@@ -297,7 +297,7 @@ struct UpdateEpicArgs {
     /// The new name.
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    /// The new description; an empty string clears it.
+    /// The new description, in Markdown: at most 1000 characters. An empty string clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     /// `true` archives the epic (hidden from lists and pickers; its issues stay in it); `false` brings it back.

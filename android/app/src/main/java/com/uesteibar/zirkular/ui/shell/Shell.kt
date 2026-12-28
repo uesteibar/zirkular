@@ -812,6 +812,8 @@ fun Shell(
                             },
                             highlightedIssueKey = ctxMenuState.highlightedKey,
                             onIssueLongPress = { ctxMenuState.open(it) },
+                            onOpenMember = { mid -> nav.navigate("member/$mid") },
+                            onOpenProject = { pid -> nav.navigate("project/$pid") },
                         )
                     }
                     composable(

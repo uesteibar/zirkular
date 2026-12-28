@@ -53,8 +53,9 @@ export type NewIssueDraft = {
 export type Creating = { kind: 'issue' | 'recurrence'; project: string; title: string; had: string[] }
 
 /**
- * The drafts: what is being written and was not sent, one for each comment box and one for the New issue dialog, of each
- * member in each workspace. They are kept in the device's storage until they are sent, emptied or the session ends.
+ * The drafts: what is being written and was not sent, one for each comment box, one for the New issue dialog and one for
+ * each epic's description that was too long, of each member in each workspace. They are kept in the device's storage until
+ * they are sent, emptied or the session ends.
  */
 const DRAFT_PREFIX = 'zk-draft'
 /** The ids of the drafts that went out: a page that still shows one does not write it back. Cleared with the drafts. */
@@ -169,6 +170,9 @@ function slot<T>(what: string, worth: (content: T) => boolean, words: (content: 
 
 export const commentDraft = (issueKey: string) =>
   slot<CommentDraft>(issueKey, (d) => !!(d.body || d.reply || d.files.some((h) => !h.inline)))
+
+/** An epic's description that is too long to save. */
+export const epicDescriptionDraft = (epicId: string) => slot<{ body: string }>(`epic-${epicId}`, (d) => !!d.body)
 
 /** Picked properties alone are not a draft: they would come back with no words to explain them. */
 export const newIssueDraft = () =>

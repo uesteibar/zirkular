@@ -29,7 +29,7 @@
 .md-table th{font-weight:500;color:var(--t1);border-bottom-color:var(--line2)}
 .md-table tbody tr:last-child td{border-bottom:0}
 .md-table :is(th,td)>div{min-width:3ch;max-width:32ch;overflow-wrap:anywhere}
-.desc a,.card-b a,.req-body a,.ib-body a,.rq-text a{color:var(--t1);text-decoration-color:#b4b4bb;text-underline-offset:2px;overflow-wrap:anywhere}
+.desc a,.card-b a,.req-body a,.ib-body a,.rq-text a,.epic-desc a{color:var(--t1);text-decoration-color:#b4b4bb;text-underline-offset:2px;overflow-wrap:anywhere}
 
 /* A picture or video of an issue's file, on its own line at the width of the text. */
 .md-file{display:block;max-width:100%;margin:8px 0}

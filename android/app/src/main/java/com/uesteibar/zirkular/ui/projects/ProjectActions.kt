@@ -117,13 +117,24 @@ fun deleteEpicMessage(projectName: String?, issueCount: Int): String {
     return "Its $issueCount $verb in $target without an epic."
 }
 
+/** The server's limit, in Unicode characters of the trimmed Markdown (`MAX_EPIC_DESCRIPTION_CHARS`). */
+private const val EPIC_DESCRIPTION_MAX = 1_000
+
+/** What the server would answer to this description, in its words, or null when it takes it. */
+fun descriptionRefusal(markdown: String): String? {
+    val text = markdown.trim()
+    if (text.codePointCount(0, text.length) <= EPIC_DESCRIPTION_MAX) return null
+    return "description must have at most $EPIC_DESCRIPTION_MAX characters"
+}
+
 /**
  * Optimistic project and epic mutations with real inverse Undo writes.
  * Uses a shell-scoped [scope] so Undo outlives screens popped after delete.
  */
 class ProjectActions(
     private val writes: ReplicaWrites,
-    private val toastState: ZkToastState,
+    /** Where refusals and Undo show. A sheet that covers the page shows it too. */
+    val toastState: ZkToastState,
     private val scope: CoroutineScope,
 ) {
     fun createProject(
@@ -181,6 +192,13 @@ class ProjectActions(
             },
         )
         scope.launch { if (!deleting.await()) withdraw() }
+    }
+
+    /** Whether the server takes this description. One that is too long says so and is not to be sent. */
+    fun takesDescription(markdown: String): Boolean {
+        val refusal = descriptionRefusal(markdown) ?: return true
+        toastState.show(refusal, icon = ZkIcons.X)
+        return false
     }
 
     fun createEpic(

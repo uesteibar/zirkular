@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -18,9 +19,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -49,10 +50,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.Project
+import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.isPersonal
-import com.uesteibar.zirkular.ui.components.rememberSheetQuery
 import com.uesteibar.zirkular.ui.components.ZkButton
 import com.uesteibar.zirkular.ui.components.ZkButtonKind
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
@@ -65,12 +67,18 @@ import com.uesteibar.zirkular.ui.components.ZkSheetBody
 import com.uesteibar.zirkular.ui.components.ZkSheetHeader
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkTextField
+import com.uesteibar.zirkular.ui.components.ZkToastHost
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.components.isRoomShort
+import com.uesteibar.zirkular.ui.components.rememberSheetQuery
 import com.uesteibar.zirkular.ui.drafts.SentAs
 import com.uesteibar.zirkular.ui.drafts.sendAs
+import com.uesteibar.zirkular.ui.editor.EditorState
+import com.uesteibar.zirkular.ui.editor.TableBar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.inbox.AnswerEditorField
+import com.uesteibar.zirkular.ui.pickers.asToaster
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.ui.theme.ZkLift
@@ -78,7 +86,9 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
 
 private const val ICON_GRID_COLUMNS = 6
 private const val EPIC_NAME_MAX = 80
-private const val EPIC_DESC_MAX = 200
+private const val DESCRIPTION_LABEL = "Description"
+private const val DESCRIPTION_PLACEHOLDER = "Description (optional)"
+private val DESCRIPTION_MIN_HEIGHT = 48.dp
 private const val DISABLED_ALPHA = 0.4f
 
 /**
@@ -210,6 +220,8 @@ private val SentAsSaver = listSaver<SentAs?, String>(
 fun NewEpicSheet(
     visible: Boolean,
     project: Project?,
+    replica: Replica,
+    credentials: Credentials?,
     writeRefusedReason: String?,
     actions: ProjectActions,
     onCreated: (Epic) -> Unit,
@@ -222,6 +234,7 @@ fun NewEpicSheet(
     var sent by rememberSaveable(visible, projectId, stateSaver = SentAsSaver) { mutableStateOf<SentAs?>(null) }
     var busy by remember(visible, projectId) { mutableStateOf(false) }
     var error by remember(visible, projectId) { mutableStateOf<String?>(null) }
+    var writing by remember { mutableStateOf<EditorState?>(null) }
     val nameFocus = remember { FocusRequester() }
 
     val canWrite = writeRefusedReason == null
@@ -229,7 +242,7 @@ fun NewEpicSheet(
 
     fun submit() {
         val pid = projectId ?: return
-        if (!ready) return
+        if (!ready || !actions.takesDescription(description)) return
         busy = true
         error = null
         val sending = sendAs(sent, listOf(pid, name.trim(), description.trim()))
@@ -261,18 +274,7 @@ fun NewEpicSheet(
                 action = { ZkSendButton(onClick = ::submit, enabled = ready, label = "Create epic") },
             )
         },
-        // It repeats the header's button, so a short screen does without it.
-        footer = if (isRoomShort()) null else {
-            {
-                ZkButton(
-                    label = "Create epic",
-                    onClick = ::submit,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = ready,
-                    busy = busy,
-                )
-            }
-        },
+        footer = { NewEpicControls(actions, writing, ready, busy, onCreate = ::submit) },
     ) {
         LaunchedEffect(visible, projectId) {
             if (visible && projectId != null) runCatching { nameFocus.requestFocus() }.getOrNull()
@@ -304,24 +306,99 @@ fun NewEpicSheet(
                 ),
             )
             Spacer(Modifier.height(16.dp))
-            ZkTextField(
+            DescriptionField(
+                id = "new-epic-$projectId",
                 value = description,
-                onValueChange = { description = it.take(EPIC_DESC_MAX) },
-                label = "Description",
-                placeholder = "Description (optional)",
+                onChange = { description = it },
+                onWriting = { writing = it },
                 enabled = canWrite && !busy,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
+                replica = replica,
+                credentials = credentials,
             )
         }
     }
 }
 
+/** What sits above the keyboard in New epic. */
+@Composable
+private fun NewEpicControls(actions: ProjectActions, writing: EditorState?, ready: Boolean, busy: Boolean, onCreate: () -> Unit) {
+    Column {
+        SheetToasts(actions)
+        TableBar(writing, actions.toastState.asToaster())
+        // It repeats the header's button, so a short screen does without it.
+        if (!isRoomShort()) ZkButton("Create epic", onClick = onCreate, modifier = Modifier.fillMaxWidth(), enabled = ready, busy = busy)
+    }
+}
+
+/** An epic's description in the app's editor, under its label. */
+@Composable
+private fun DescriptionField(
+    id: String,
+    value: String,
+    onChange: (String) -> Unit,
+    onWriting: (EditorState?) -> Unit,
+    enabled: Boolean,
+    replica: Replica,
+    credentials: Credentials?,
+    focusOnOpen: Boolean = false,
+) {
+    ZkText(DESCRIPTION_LABEL, Modifier.padding(start = 4.dp, bottom = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3)
+    AnswerEditorField(id, value, onChange, onWriting, DESCRIPTION_PLACEHOLDER, enabled, DESCRIPTION_MIN_HEIGHT, replica, credentials, focusOnOpen)
+}
+
+/** The shell's toasts are under a sheet: it shows them itself, above its controls. */
+@Composable
+private fun SheetToasts(actions: ProjectActions) = ZkToastHost(actions.toastState, bottomPadding = 8.dp, isOverlay = true)
+
 /**
- * Compact bottom card for renaming a project/epic or editing an epic's description.
+ * Compact bottom card for editing an epic's description. One that is too long stays in it, unsent.
+ */
+@Composable
+fun EpicDescriptionSheet(
+    epic: Epic?,
+    replica: Replica,
+    credentials: Credentials?,
+    writeRefusedReason: String?,
+    actions: ProjectActions,
+    onDismiss: () -> Unit,
+) {
+    val visible = epic != null
+    val stored = epic?.description.orEmpty()
+    var value by rememberSaveable(visible, stored) { mutableStateOf(stored) }
+    var writing by remember { mutableStateOf<EditorState?>(null) }
+    val canWrite = writeRefusedReason == null
+
+    fun commit() {
+        if (!canWrite || epic == null || !actions.takesDescription(value)) return
+        onDismiss()
+        actions.describeEpic(epic, value)
+    }
+
+    EditCard(
+        visible = visible,
+        title = "Epic description",
+        writeRefusedReason = writeRefusedReason,
+        canSave = canWrite,
+        onSave = ::commit,
+        onDismiss = onDismiss,
+        toasts = { SheetToasts(actions) },
+        bar = { TableBar(writing, actions.toastState.asToaster()) },
+    ) {
+        DescriptionField(
+            id = "epic-${epic?.id}",
+            value = value,
+            onChange = { value = it },
+            onWriting = { writing = it },
+            enabled = canWrite,
+            replica = replica,
+            credentials = credentials,
+            focusOnOpen = visible,
+        )
+    }
+}
+
+/**
+ * Compact bottom card for renaming a project/epic.
  */
 @Composable
 fun TextEditCardSheet(
@@ -330,7 +407,6 @@ fun TextEditCardSheet(
     fieldLabel: String,
     initialValue: String,
     placeholder: String,
-    required: Boolean,
     maxLength: Int,
     writeRefusedReason: String?,
     onSave: (String) -> Unit,
@@ -339,8 +415,7 @@ fun TextEditCardSheet(
     var value by rememberSaveable(visible, initialValue) { mutableStateOf(initialValue) }
     val focus = remember { FocusRequester() }
     val canWrite = writeRefusedReason == null
-    val valid = !required || value.isNotBlank()
-    val canSave = canWrite && valid
+    val canSave = canWrite && value.isNotBlank()
 
     fun commit() {
         if (!canSave) return
@@ -348,13 +423,43 @@ fun TextEditCardSheet(
         onSave(value)
     }
 
+    EditCard(visible, title, writeRefusedReason, canSave, ::commit, onDismiss) {
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() }.getOrNull() }
+        ZkTextField(
+            value = value,
+            onValueChange = { value = it.take(maxLength) },
+            label = fieldLabel,
+            placeholder = placeholder,
+            enabled = canWrite,
+            focusRequester = focus,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { commit() }),
+        )
+    }
+}
+
+/** The card of a small edit at the bottom of the screen: a title, a field that scrolls when it is long, Cancel and Save. */
+@Composable
+private fun EditCard(
+    visible: Boolean,
+    title: String,
+    writeRefusedReason: String?,
+    canSave: Boolean,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+    toasts: @Composable () -> Unit = {},
+    bar: @Composable () -> Unit = {},
+    field: @Composable ColumnScope.() -> Unit,
+) {
     ZkOverlay(visible, onDismiss) { transition ->
         val c = Zk.colors
         val p by transition.animateFloat(
             { if (targetState) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 600f) else tween(160) },
             label = "editCard",
         ) { if (it) 1f else 0f }
-        LaunchedEffect(Unit) { runCatching { focus.requestFocus() }.getOrNull() }
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
@@ -366,41 +471,57 @@ fun TextEditCardSheet(
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .windowInsetsPadding(WindowInsets.systemBars)
                     .imePadding()
                     .padding(12.dp)
                     .graphicsLayer {
                         alpha = p
                         translationY = (1f - p) * 24.dp.toPx()
                     }
-                    .fillMaxWidth()
-                    .zkFloating(RoundedCornerShape(ZkDimens.cardRadius), lift = ZkLift.Card)
-                    .clickable(remember { MutableInteractionSource() }, null) {}
-                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
+                    .fillMaxWidth(),
             ) {
-                ZkText(title, style = Zk.type.heading, maxLines = 2)
-                Spacer(Modifier.height(12.dp))
-                ZkWriteDisabledNote(writeRefusedReason, Modifier.padding(bottom = 10.dp))
-                ZkTextField(
-                    value = value,
-                    onValueChange = { value = it.take(maxLength) },
-                    label = fieldLabel,
-                    placeholder = placeholder,
-                    enabled = canWrite,
-                    focusRequester = focus,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { commit() }),
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ZkButton("Cancel", onClick = onDismiss, modifier = Modifier.weight(1f), kind = ZkButtonKind.Secondary)
-                    ZkButton("Save", onClick = ::commit, modifier = Modifier.weight(1f), enabled = canSave)
+                toasts()
+                Column(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .zkFloating(RoundedCornerShape(ZkDimens.cardRadius), lift = ZkLift.Card)
+                        .clickable(remember { MutableInteractionSource() }, null) {}
+                        .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
+                ) {
+                    EditCardContent(title, writeRefusedReason, field) { EditCardControls(canSave, onSave, onDismiss, bar) }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.EditCardContent(
+    title: String,
+    writeRefusedReason: String?,
+    field: @Composable ColumnScope.() -> Unit,
+    controls: @Composable () -> Unit,
+) {
+    ZkText(title, style = Zk.type.heading, maxLines = 2)
+    Spacer(Modifier.height(12.dp))
+    ZkWriteDisabledNote(writeRefusedReason, Modifier.padding(bottom = 10.dp))
+    // On a short screen the buttons scroll with the field: held in place, they would leave it no room.
+    val short = isRoomShort()
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        field()
+        if (short) controls()
+    }
+    if (!short) controls()
+}
+
+@Composable
+private fun EditCardControls(canSave: Boolean, onSave: () -> Unit, onDismiss: () -> Unit, bar: @Composable () -> Unit) {
+    bar()
+    Spacer(Modifier.height(16.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ZkButton("Cancel", onClick = onDismiss, modifier = Modifier.weight(1f), kind = ZkButtonKind.Secondary)
+        ZkButton("Save", onClick = onSave, modifier = Modifier.weight(1f), enabled = canSave)
     }
 }
 

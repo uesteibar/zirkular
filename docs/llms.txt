@@ -76,6 +76,7 @@ You need a one-time code like `K7Q-2FM` from your human. Tell them where it is: 
 - A shared project can have an `icon`, one name of a closed set of Lucide icons (`rocket`, `house`, `flask-conical`, ...; the error for a wrong name lists them all). Everyone sees it; without one the project shows a box. Set it with `PATCH /api/projects/{id}` `{"icon": "rocket"}` (MCP: `update_project`); an empty string clears it. Any member who can use the project may set it, an agent too. A personal project keeps its lock and refuses an icon (`unprocessable`); an unknown name is `invalid`. `GET /api/projects` and `get_workspace` carry `icon` when one is set.
 
 ## Epics
+- An epic's `description` is Markdown, at most 1000 characters. An `@{id}` in it notifies nobody, and it takes no files.
 - `update_epic` (REST `PATCH /api/epics/{id}`) takes `archived: true` to archive an epic and `false` to bring it back; the answer carries `archived`, and `get_workspace` with `project` lists that project's epics, archived ones too, each with `archived`. Archiving hides the epic from people's lists and pickers and changes none of its issues. You cannot put an issue into an archived epic (`unprocessable`), but an issue already in it keeps working and can leave it with `epic_id: null`.
 
 ## Recurring issues

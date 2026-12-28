@@ -34,7 +34,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +83,8 @@ import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.pickers.Toaster
+import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
+import com.uesteibar.zirkular.ui.markdown.codeCopier
 import com.uesteibar.zirkular.ui.pickers.asToaster
 import com.uesteibar.zirkular.ui.projects.EpicPageBanner
 import com.uesteibar.zirkular.ui.projects.ProjectActions
@@ -128,6 +132,8 @@ fun ProjectScreen(
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
     occurrences: OccurrencesFetch? = null,
     onOpenRecurrence: (projectId: String, id: String) -> Unit = { _, _ -> },
+    onOpenMember: (String) -> Unit = {},
+    onOpenProject: (String) -> Unit = {},
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -139,6 +145,17 @@ fun ProjectScreen(
         toastState?.let { ProjectActions(writes, it, effectiveWriteScope) }
     }
     val mgmt = rememberProjectManagementState()
+    val uri = LocalUriHandler.current
+    val context = LocalContext.current
+    // Files belong to issues, so a description has no picture to open.
+    val descriptionLinks = MarkdownLinks(
+        onMember = onOpenMember,
+        onProject = onOpenProject,
+        onIssue = onOpenIssue,
+        onUrl = { runCatching { uri.openUri(it) } },
+        onPicture = {},
+        onCode = codeCopier(context) { onToast(it, null) },
+    )
 
     var displayOpen by rememberSaveable { mutableStateOf(false) }
     var filterOpen by rememberSaveable { mutableStateOf(false) }
@@ -443,6 +460,9 @@ fun ProjectScreen(
                         if (epic != null && projectActions != null) {
                             EpicPageBanner(
                                 epic = epic,
+                                replica = view,
+                                credentials = replica.activeSession()?.credentials,
+                                links = descriptionLinks,
                                 writeRefusedReason = state.writeRefusedReason,
                                 onUnarchive = { projectActions.toggleEpicArchived(epic) },
                                 onEditDescription = { mgmt.describingEpicId = epic.id },
@@ -607,6 +627,9 @@ fun ProjectScreen(
                         if (epic != null && projectActions != null) {
                             EpicPageBanner(
                                 epic = epic,
+                                replica = view,
+                                credentials = replica.activeSession()?.credentials,
+                                links = descriptionLinks,
                                 writeRefusedReason = state.writeRefusedReason,
                                 onUnarchive = { projectActions.toggleEpicArchived(epic) },
                                 onEditDescription = { mgmt.describingEpicId = epic.id },
@@ -675,6 +698,7 @@ fun ProjectScreen(
             ProjectManagementOverlays(
                 state = mgmt,
                 replica = view,
+                credentials = replica.activeSession()?.credentials,
                 writeRefusedReason = state.writeRefusedReason,
                 actions = projectActions,
                 onProjectDeleted = { onProjectDeleted() },
