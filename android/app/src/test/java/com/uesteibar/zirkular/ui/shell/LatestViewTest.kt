@@ -105,4 +105,20 @@ class LatestViewTest {
             assertNull(route, viewOf(route))
         }
     }
+
+    @Test
+    fun `a page that is there opens once, and is watched until the replica is caught up`() {
+        assertEquals(RestoreStep.Open(watch = true), restoreStep(opened = false, list = null, caughtUp = false))
+        assertEquals(RestoreStep.Open(watch = false), restoreStep(opened = false, list = null, caughtUp = true))
+        assertEquals(RestoreStep.Wait, restoreStep(opened = true, list = null, caughtUp = false))
+        assertEquals(RestoreStep.Done, restoreStep(opened = true, list = null, caughtUp = true))
+    }
+
+    @Test
+    fun `a missing page is given up only once the replica is caught up`() {
+        for (opened in listOf(false, true)) {
+            assertEquals(RestoreStep.Wait, restoreStep(opened, Place.Projects, caughtUp = false))
+            assertEquals(RestoreStep.GiveWayTo(Place.Projects), restoreStep(opened, Place.Projects, caughtUp = true))
+        }
+    }
 }

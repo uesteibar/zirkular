@@ -20,6 +20,23 @@ private data class Restoring(val view: LatestView, val pageEntry: String? = null
         if (pageEntry != null) now?.id == pageEntry else now?.destination?.route == view.place
 }
 
+/** What a restore does next. */
+internal sealed interface RestoreStep {
+    /** Open the page; [watch] it, as the replica may still say it is gone. */
+    data class Open(val watch: Boolean) : RestoreStep
+    data class GiveWayTo(val list: Place) : RestoreStep
+    data object Wait : RestoreStep
+    data object Done : RestoreStep
+}
+
+/** [list] is what to show in place of the page, null while the replica has what the page names. */
+internal fun restoreStep(opened: Boolean, list: Place?, caughtUp: Boolean): RestoreStep = when {
+    list == null && !opened -> RestoreStep.Open(watch = !caughtUp)
+    !caughtUp -> RestoreStep.Wait
+    list != null -> RestoreStep.GiveWayTo(list)
+    else -> RestoreStep.Done
+}
+
 /**
  * Where the shell of a workspace starts, and what it remembers of where it is. After a switch it opens the
  * view this workspace was on last, else the place the last workspace was on. A link wins over both.
@@ -44,12 +61,8 @@ internal fun LatestViewEffects(
     LaunchedEffect(Unit) {
         if (!placed) {
             val switched = carry.shownWorkspace.let { it != null && it != workspaceId }
-            val view = if (switched && !linked) latest() else null
-            val at = view?.root ?: carry.place
-            if (at != Place.start) nav.goTo(at)
-            if (view != null && at == Place.Inbox) {
-                inbox.segment = if (view.mentions) InboxSegment.Mentions else InboxSegment.Decisions
-            }
+            val view = latest().takeIf { switched && !linked }
+            nav.startOn(view, carry.place, inbox)
             restoring = view?.takeIf { it.page != null }?.let(::Restoring)
         }
         carry.shownWorkspace = workspaceId
@@ -58,34 +71,52 @@ internal fun LatestViewEffects(
     LaunchedEffect(linked) { if (linked) restoring = null }
     LaunchedEffect(restoring, replica.view, replica.caughtUp, entry) {
         val now = restoring ?: return@LaunchedEffect
-        if (!now.standsOn(nav.currentBackStackEntry)) {
-            restoring = null
-            return@LaunchedEffect
-        }
-        val list = now.view.listInstead(replica.view, me)
-        if (list == null && now.pageEntry == null) {
-            now.view.route?.let(nav::navigate)
-            restoring = now.copy(pageEntry = nav.currentBackStackEntry?.id).takeUnless { replica.caughtUp }
-        } else if (replica.caughtUp) {
-            restoring = null
-            if (list != null) {
-                // Popped first: going to a tab brings back what was on it, the gone page with it.
-                if (now.pageEntry != null) nav.popBackStack()
-                if (list == Place.Inbox) inbox.segment = InboxSegment.Decisions
-                nav.goTo(list)
-            }
-        }
+        restoring = nav.restore(now, now.view.listInstead(replica.view, me), replica.caughtUp, inbox)
     }
     LaunchedEffect(entry, openIssueKey, inbox.segment, placed, restoring) {
-        val route = nav.currentDestination?.route
         if (!placed) return@LaunchedEffect
-        Place.of(route)?.takeIf(Place::staysOnSwitch)?.let { carry.place = it }
-        if (restoring != null) return@LaunchedEffect
-        val argument = { name: String ->
-            openIssueKey.takeIf { name == "key" } ?: nav.currentBackStackEntry?.arguments?.getString(name)
-        }
-        latestViewOf(nav.rootPlace(), route, argument, inbox.segment == InboxSegment.Mentions)?.let(onRemember)
+        Place.of(nav.currentDestination?.route)?.takeIf(Place::staysOnSwitch)?.let { carry.place = it }
+        // The tab under a page still on its way is not where the reader was.
+        if (restoring == null) nav.viewOnScreen(openIssueKey, inbox.segment)?.let(onRemember)
     }
+}
+
+/** Goes to the tab of [view], on its side of the Inbox; with none remembered, to the place [carried] over. */
+private fun NavHostController.startOn(view: LatestView?, carried: Place, inbox: InboxUiState) {
+    val at = view?.root ?: carried
+    if (at != Place.start) goTo(at)
+    if (view?.root == Place.Inbox) inbox.segment = if (view.mentions) InboxSegment.Mentions else InboxSegment.Decisions
+}
+
+/** Takes one step of [now], and returns what is left to do. A reader who has moved on is left where they are. */
+private fun NavHostController.restore(now: Restoring, list: Place?, caughtUp: Boolean, inbox: InboxUiState): Restoring? {
+    if (!now.standsOn(currentBackStackEntry)) return null
+    return when (val step = restoreStep(now.pageEntry != null, list, caughtUp)) {
+        is RestoreStep.Open -> {
+            now.view.route?.let { navigate(it) }
+            now.copy(pageEntry = currentBackStackEntry?.id).takeIf { step.watch }
+        }
+        is RestoreStep.GiveWayTo -> {
+            giveWayTo(step.list, now.pageEntry != null, inbox)
+            null
+        }
+        RestoreStep.Wait -> now
+        RestoreStep.Done -> null
+    }
+}
+
+private fun NavHostController.giveWayTo(list: Place, opened: Boolean, inbox: InboxUiState) {
+    // Popped first: going to a tab brings back what was on it, the gone page with it.
+    if (opened) popBackStack()
+    if (list == Place.Inbox) inbox.segment = InboxSegment.Decisions
+    goTo(list)
+}
+
+private fun NavHostController.viewOnScreen(openIssueKey: String?, segment: InboxSegment): LatestView? {
+    val argument = { name: String ->
+        openIssueKey.takeIf { name == "key" } ?: currentBackStackEntry?.arguments?.getString(name)
+    }
+    return latestViewOf(rootPlace(), currentDestination?.route, argument, segment == InboxSegment.Mentions)
 }
 
 /** The place under the page on screen. The Inbox is under every other, so it is the answer only when alone. */
