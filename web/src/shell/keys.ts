@@ -23,6 +23,8 @@ const GO_WINDOW_MS = 900
 const TOGGLE_SIDEBAR_KEY = '['
 const PROPERTY_KEYS: Record<string, IssueMenuKind> = { s: 'status', a: 'assignee', l: 'labels', e: 'epic' }
 const TYPING = /^(input|textarea|select)$/i
+/** Where ⌘B is bold, also in the code of a text, which has none. */
+const EDITOR = '[contenteditable="true"]'
 const SELECTED = 'sel'
 const HOVERABLE = '.row[data-key], .kcard[data-key]'
 /** An open dialog may hold what someone typed. The finder holds nothing. */
@@ -113,7 +115,7 @@ export function useGlobalKeys() {
       }
       if (ui.palette || ui.connect || ui.newIssue || useMenu.getState().menu) return
       const project = projectAt(here.current)
-      if (mod && e.key.toLowerCase() === 'b' && project && !e.defaultPrevented) {
+      if (mod && e.key.toLowerCase() === 'b' && project && !(e.target as Element).closest(EDITOR)) {
         e.preventDefault()
         swapLayout(here.current, project)
         return

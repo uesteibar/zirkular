@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from 'react'
 import { create } from 'zustand'
 import { createEpic, updateIssue, patchLeft } from '../replica/actions'
 import { useReplica } from '../replica/store'
@@ -47,3 +48,13 @@ export async function createEpicFor(projectId: string, name: string, description
 
 /** How many issues an epic holds, for the confirmation. */
 export const epicIssueCount = (id: string) => Object.values(useReplica.getState().view.issues).filter((i) => i.epic_id === id).length
+
+/** Escape closes this, and nothing under it hears the key. */
+export function onEscape(close: () => void) {
+  return (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return
+    e.preventDefault()
+    e.stopPropagation()
+    close()
+  }
+}

@@ -23,6 +23,7 @@ import {
   descriptionRefusal,
   editEpicField,
   epicIssueCount,
+  onEscape,
   stopEditingEpic,
   useEpicUi,
   type EpicField,
@@ -36,15 +37,6 @@ const DELETE = 'delete'
 const ARCHIVE = 'archive'
 const POPOVER_WIDTH = 360
 const UNANCHORED_TOP = 120
-
-function onEscape(close: () => void) {
-  return (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
-    e.preventDefault()
-    e.stopPropagation()
-    close()
-  }
-}
 
 /** The `…` menu of an epic, on the Epics page and on its group's header. */
 export function openEpicMenu(id: string, anchor: Element) {

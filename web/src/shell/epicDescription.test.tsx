@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Editor } from '@tiptap/core'
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,9 +18,11 @@ import { forgetUnsent } from '../views/unsent'
 import { NewEpicHost } from './EpicUi'
 import { closeNewEpic, editEpicField, openNewEpic, stopEditingEpic } from './epics'
 import { useGlobalKeys } from './keys'
+import { goTo, NavigatorBridge } from './navigator'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const EPICS = '/home/project/p1/epics'
 const REFUSAL = 'description must have at most 1000 characters'
 const FORMATTED = 'The **new** editor, see [the plan](https://example.com/plan).\n\n* one\n* two'
 
@@ -46,12 +48,16 @@ const show = async () => {
   root = createRoot(host)
   await act(async () =>
     root.render(
-      <MemoryRouter initialEntries={['/home/project/p1/epics']}>
-        <Routes>
-          <Route path="/:workspace/project/:id/epics" element={<Page />} />
-        </Routes>
-        <NewEpicHost />
-      </MemoryRouter>,
+      <StrictMode>
+        <MemoryRouter initialEntries={[EPICS]}>
+          <NavigatorBridge />
+          <Routes>
+            <Route path="/:workspace/project/:id/epics" element={<Page />} />
+            <Route path="*" element={null} />
+          </Routes>
+          <NewEpicHost />
+        </MemoryRouter>
+      </StrictMode>,
     ),
   )
 }
@@ -61,6 +67,7 @@ const open = async (description: string) => {
   await show()
 }
 const away = () => act(async () => (root.unmount(), host.remove()))
+const go = (to: string) => act(async () => goTo(to))
 const text = () => host.querySelector<HTMLElement>('.epic-desc')!
 const field = () => document.querySelector<View>('.ProseMirror')
 const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
@@ -127,7 +134,43 @@ describe('the description of an epic on the Epics page', () => {
     expect(saved).toEqual([`${FORMATTED} and three`, `${FORMATTED} and three\n* four`])
   })
 
-  it('takes ⌘B for bold, and the project keeps its layout', async () => {
+  it('is saved when the page is left with the caret in it, and Escape or no change still writes nothing', async () => {
+    await open('Old')
+    await edit()
+    await go('/home/members')
+    await go(EPICS)
+    expect(field()).toBeNull()
+    await edit()
+    await write('Dropped')
+    await press('Escape')
+    await go('/home/members')
+    await go(EPICS)
+    expect(saved).toEqual([])
+    await edit()
+    await write('New')
+    await go('/home/members')
+    expect(saved).toEqual(['New'])
+    await go(EPICS)
+    expect(text().textContent).toBe('New')
+  })
+
+  it('too long is kept when the page is left with the caret in it, but not once its epic is gone, as at a sign-out', async () => {
+    const long = 'x'.repeat(1001)
+    await open('Old')
+    await edit()
+    await write(long)
+    await go('/home/members')
+    expect([saved, toasts()]).toEqual([[], [REFUSAL]])
+    await go(EPICS)
+    await frame()
+    expect(field()!.textContent).toBe(long)
+    forgetUnsent()
+    await act(async () => useReplica.setState({ base: EMPTY_REPLICA, view: EMPTY_REPLICA }))
+    expect(field()).toBeNull()
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('zk-draft'))).toEqual([])
+  })
+
+  it('takes ⌘B for bold, or for nothing in code, and the project keeps its layout', async () => {
     await open('')
     const layouts = () => JSON.stringify([useUi.getState().layouts, useViews.getState()])
     const before = layouts()
@@ -135,6 +178,9 @@ describe('the description of an epic on the Epics page', () => {
     await press('b', { ctrlKey: true })
     await type('now')
     expect(field()!.querySelector('strong')!.textContent).toBe('now')
+    await write('<pre><code>let a</code></pre>')
+    await press('b', { ctrlKey: true })
+    expect(field()!.querySelector('pre')!.textContent).toContain('let a')
     expect(layouts()).toBe(before)
   })
 

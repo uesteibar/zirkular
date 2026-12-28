@@ -1,14 +1,15 @@
 import { EditorContent } from '@tiptap/react'
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FocusEvent } from 'react'
 import { TableTools } from '../editor/TableTools'
 import { useRichEditor } from '../editor/useRichEditor'
 import { describeEpic } from '../replica/actions'
+import { useReplica } from '../replica/store'
 import type { Epic } from '../replica/types'
 import { menuSig } from '../ui/menu'
 import { showToast } from '../ui/toast'
 import { writtenMarkdown } from '../views/decision/answerField'
 import { epicDescriptionDraft } from '../views/unsent'
-import { descriptionRefusal, stopEditingEpic } from './epics'
+import { descriptionRefusal, onEscape, stopEditingEpic } from './epics'
 
 const LABEL = 'Description'
 const PLACEHOLDER = 'Add a description…'
@@ -53,6 +54,7 @@ export function EpicDescribe({ epic }: { epic: Epic }) {
   const [content] = useState(() => draft.read()?.body ?? opened)
   const written = useRef(content)
   const settled = useRef(false)
+  const box = useRef<HTMLDivElement>(null)
   const close = () => {
     settled.current = true
     draft.write({ body: '' })
@@ -69,18 +71,21 @@ export function EpicDescribe({ epic }: { epic: Epic }) {
     close()
     if (written.current !== opened) void describeEpic(epic.id, written.current)
   }
+  // The page can go with the caret still in the text, and then no blur comes. Strict mode also runs this with the editor
+  // in place, and an epic that is gone has nothing to save.
+  useEffect(() => {
+    const at = box.current!
+    return () => {
+      if (!at.isConnected && useReplica.getState().view.epics[epic.id]) save()
+    }
+    // What `save` reads does not change while the editor is open.
+  }, [])
   // A press on the `/` menu takes the focus nowhere, and only until the pick.
   const onBlur = (e: FocusEvent) => {
     if (e.relatedTarget || !menuSig()) save()
   }
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
-    e.preventDefault()
-    e.stopPropagation()
-    close()
-  }
   return (
-    <div onKeyDown={onKeyDown} onBlur={onBlur}>
+    <div ref={box} onKeyDown={onEscape(close)} onBlur={onBlur}>
       <EpicDescriptionEditor
         content={content}
         placeholder={PLACEHOLDER}
