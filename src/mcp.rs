@@ -114,7 +114,7 @@ const WORKSPACE_FIELD: &str = "The workspace this happens in: a `slug` from `wor
 struct WorkspaceArgs {
     /// The `slug` of one of your `workspaces`, like `home`: show that one. Leave it out to learn the slugs: you get `workspaces`, and when you are in only one, all of it.
     workspace: Option<String>,
-    /// Project id or key: also return its epics and saved views.
+    /// Project id or key: also return its epics and saved views. A view there is only its filters: for the issues in it, call `list_issues` with `view`.
     project: Option<String>,
 }
 
@@ -942,7 +942,7 @@ struct ConnectArgs {
 #[tool_router]
 impl Zirkular {
     #[tool(
-        description = "Your `workspaces`, and the projects, members and labels of one: your only one, or the one you name. `me` is your member id. `project` adds its epics and saved views. Ids for `assignee_id`, `ask_human.to`, `@{id}`.",
+        description = "Your `workspaces`, and the projects, members and labels of your only one or the named one. `me` is your member id. `project` adds its epics and saved views (a view's issues: `list_issues` with `view`). Ids for `assignee_id`, `ask_human.to`, `@{id}`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_workspace(
