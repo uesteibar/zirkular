@@ -44,7 +44,7 @@ const Page = () => (useGlobalKeys(), <Epics />)
 const show = async () => {
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
-  await act(async () => 
+  await act(async () =>
     root.render(
       <MemoryRouter initialEntries={['/home/project/p1/epics']}>
         <Routes>
