@@ -229,7 +229,7 @@ function StatusGroups({ issues, display, lane, keyColumn }: { issues: Issue[]; d
         const open = s !== 'done' || display.doneOpen
         const recent = s === 'done' ? doneRecent(items, now) : 0
         return (
-          <section key={s} className={'lgroup' + (items.length ? '' : ' empty')} data-status={s}>
+          <section key={s} className={'lgroup' + (items.length ? '' : ' vacant')} data-status={s}>
             <div className="group-h">
               <GroupName status={s} count={items.length} open={open} onFold={foldOf(s, display)} />
               {recent > 0 && <span className="group-sum">{recent} in the last 24h</span>}

@@ -760,9 +760,9 @@ q.sub{color:var(--t2)!important;font-size:var(--fs-sm)}
 
 /* list drag and drop */
 .kcell,.lrows{position:relative}
-.lgroup.empty{display:none}
-body.dragging .lgroup.empty{display:block}
-body.dragging .lgroup.empty .lrows{min-height:40px}
+.lgroup.vacant{display:none}
+body.dragging .lgroup.vacant{display:block}
+body.dragging .lgroup.vacant .lrows{min-height:40px}
 .lrows{transition:background .15s var(--ease)}
 .lrows.over{background:var(--wash)}
 .lgroup:has(.lrows.over) > .group-h{background:#efeff2}
