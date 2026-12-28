@@ -163,6 +163,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private val ISSUE_TOAST_CLEARANCE = 84.dp
@@ -350,7 +351,7 @@ fun Shell(
         onDispose { gone[0] = true }
     }
     val projectRoutes = remember(nav) { ProjectRoutes(nav, isOpen = { !gone[0] }) }
-    LaunchedEffect(replicaState.view.views) { listsUi.views.settle(replicaState.view.views) }
+    LaunchedEffect(replica, listsUi) { listsUi.views.follow(replica.state.map { it.view.views }) }
     val context = LocalContext.current
     val projectTools = remember(session, replica, writes, toastState, scope, listsUi, projectActions, recurrenceReads, context) {
         ProjectTools(

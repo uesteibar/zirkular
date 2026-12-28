@@ -9,6 +9,8 @@ import com.uesteibar.zirkular.replica.SavedView
 import com.uesteibar.zirkular.replica.ViewDisplay
 import com.uesteibar.zirkular.replica.ViewDisplayPatch
 import com.uesteibar.zirkular.replica.ViewFilter
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.Serializable
 
 /** What you changed in a view and did not save: only what you touched, so that the rest follows the server. */
@@ -92,6 +94,12 @@ class ViewChanges {
         val next = byView.mapValues { (id, change) -> views[id]?.let(change::against) ?: change }.filterValues { !it.isEmpty }
         if (next != byView) byView = next
     }
+
+    /**
+     * Settles as [views] go by, for as long as it runs. It reads them as they are now, not as a page last drew them: a
+     * save refused within one frame was drawn as saved, and would take the change that just came back with it.
+     */
+    suspend fun follow(views: Flow<Map<String, SavedView>>) = views.distinctUntilChanged().collect { settle(it) }
 
     private fun put(id: String, change: ViewChange) {
         byView = if (change.isEmpty) byView - id else byView + (id to change)

@@ -7,6 +7,8 @@ import com.uesteibar.zirkular.replica.logged
 import com.uesteibar.zirkular.replica.projectViews
 import com.uesteibar.zirkular.ui.components.ZkToastState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -56,6 +58,27 @@ class ViewActionsTest {
         assertEquals("list", page.view.display.layout)
         assertEquals("board", page.changes.shown(page.view).display.layout)
         assertEquals(listOf("No such label"), page.said)
+    }
+
+    @Test
+    fun `a change that came back stays while the page follows the views, also when saved and refused were never drawn`() = runTest {
+        val page = Page(this)
+        page.changes.show(page.view) { it.copy(layout = "board") }
+        page.actions.save(page.view)
+        runCurrent()
+        val follow = backgroundScope.launch { page.changes.follow(page.h.store.state.map { it.view.views }) }
+        page.h.http.sent.single().refuse(400, "invalid", "No such label")
+        runCurrent()
+        assertEquals("board", page.changes.shown(page.view).display.layout)
+
+        page.changes.reset("v1")
+        page.changes.filter(page.view) { listOf(ViewFilter("due", "is", listOf("today"))) }
+        page.actions.save(page.view)
+        runCurrent()
+        page.h.http.sent[1].answer(answer)
+        runCurrent()
+        assertFalse(page.changes.isChanged(page.view))
+        follow.cancel()
     }
 
     @Test
