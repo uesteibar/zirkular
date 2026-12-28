@@ -1,14 +1,17 @@
 package com.uesteibar.zirkular.ui.lists
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.uesteibar.zirkular.replica.ViewFilter
 import com.uesteibar.zirkular.session.layoutPrefKey
 import com.uesteibar.zirkular.session.sanitizeLayoutForPage
 import com.uesteibar.zirkular.ui.daily.DailyGrouping
 import com.uesteibar.zirkular.ui.daily.availableDailyGroupings
 import com.uesteibar.zirkular.ui.daily.defaultDailyGrouping
+import com.uesteibar.zirkular.ui.views.ViewChanges
 import java.time.LocalDate
 
 /** Layout of a list-capable page (My issues offers List & Daily; project/all-projects offer List, Board & Daily). */
@@ -41,7 +44,13 @@ class ListsUiState(
     var timelineNewestFirst by mutableStateOf(true)
         private set
 
-    /** Project, epic and all-projects pages list sub-issues; one setting for every page, saved on this phone. */
+    /** What you changed in saved views and did not save. */
+    val views = ViewChanges()
+
+    /** A view that opens with its form, asked for from another page of its project. */
+    var viewToEdit by mutableStateOf<String?>(null)
+
+    /** Project and all-projects pages list sub-issues; one setting for every page, saved on this phone. */
     var showSubIssues by mutableStateOf(initialShowSubIssues)
         private set
 
@@ -50,7 +59,9 @@ class ListsUiState(
     private var doneOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var canceledOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var laneClosed by mutableStateOf<Map<String, Boolean>>(emptyMap())
-    private var filtersByProject by mutableStateOf<Map<String, IssueFilters>>(emptyMap())
+    private var filtersByProject by mutableStateOf<Map<String, List<ViewFilter>>>(emptyMap())
+    private var doneFolded by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    private val pillScrolls = HashMap<String, ScrollState>()
     private var boardColumnByScope by mutableStateOf<Map<String, String>>(emptyMap())
     private var dailyGroupingByKey by mutableStateOf<Map<String, DailyGrouping>>(emptyMap())
     private var dailyDayByKey by mutableStateOf<Map<String, LocalDate>>(emptyMap())
@@ -102,12 +113,12 @@ class ListsUiState(
         if (updated != dailyDayByKey) dailyDayByKey = updated
     }
 
-    fun isDailyCompletedOpen(scope: String, dayIso: String): Boolean =
-        dailyCompletedOpen["$scope:$dayIso"] == true
+    /** [asked]: a filter names the done issues, so they are open until you close them. */
+    fun isDailyCompletedOpen(scope: String, dayIso: String, asked: Boolean = false): Boolean =
+        dailyCompletedOpen["$scope:$dayIso"] ?: asked
 
-    fun toggleDailyCompleted(scope: String, dayIso: String) {
-        val k = "$scope:$dayIso"
-        dailyCompletedOpen = dailyCompletedOpen + (k to !(dailyCompletedOpen[k] == true))
+    fun toggleDailyCompleted(scope: String, dayIso: String, asked: Boolean = false) {
+        dailyCompletedOpen = dailyCompletedOpen + ("$scope:$dayIso" to !isDailyCompletedOpen(scope, dayIso, asked))
     }
 
     fun rememberStatusBeforeDone(issueKey: String, status: String) {
@@ -139,11 +150,10 @@ class ListsUiState(
         if (onAll) groupByAll = next else groupBy = next
     }
 
-    fun groupingFor(onAll: Boolean, onEpic: Boolean): Grouping {
+    fun groupingFor(onAll: Boolean): Grouping {
         val raw = if (onAll) groupByAll else groupBy
-        val allowed = availableGroupings(onAll = onAll, onEpic = onEpic)
-        val eff = effectiveGrouping(raw, onEpic)
-        return if (eff in allowed) eff else allowed.first()
+        val allowed = availableGroupings(onAll)
+        return if (raw in allowed) raw else allowed.first()
     }
 
     fun isDoneOpen(scope: String): Boolean = doneOpen[doneKey(scope)] == true
@@ -152,6 +162,16 @@ class ListsUiState(
         val k = doneKey(scope)
         doneOpen = doneOpen + (k to !(doneOpen[k] == true))
     }
+
+    /** The Done group as its header left it, where that is not the setting itself: null while nobody touched it. */
+    fun doneFold(scope: String): Boolean? = doneFolded[scope]
+
+    fun foldDone(scope: String, folded: Boolean?) {
+        doneFolded = if (folded == null) doneFolded - scope else doneFolded + (scope to folded)
+    }
+
+    /** Where a project's row of pills is scrolled to: each pill is a page of its own, and the row stays put. */
+    fun pillScroll(projectId: String): ScrollState = pillScrolls.getOrPut(projectId) { ScrollState(0) }
 
     fun isCanceledOpen(scope: String): Boolean = canceledOpen[canceledKey(scope)] == true
 
@@ -168,16 +188,11 @@ class ListsUiState(
         laneClosed = laneClosed + (k to !(laneClosed[k] == true))
     }
 
-    fun filtersFor(projectScope: String): IssueFilters =
-        filtersByProject[projectScope] ?: IssueFilters.NONE
+    /** The filters of All issues last as long as the app does. */
+    fun filtersFor(projectScope: String): List<ViewFilter> = filtersByProject[projectScope].orEmpty()
 
-    fun toggleFilter(projectScope: String, kind: FilterKind, value: String) {
-        val current = filtersFor(projectScope)
-        filtersByProject = filtersByProject + (projectScope to toggleFilter(current, kind, value))
-    }
-
-    fun clearFilters(projectScope: String) {
-        filtersByProject = filtersByProject - projectScope
+    fun setFilters(projectScope: String, filters: List<ViewFilter>) {
+        filtersByProject = if (filters.isEmpty()) filtersByProject - projectScope else filtersByProject + (projectScope to filters)
     }
 
     /** Last viewed status column on the board for [projectScope], remembered while the app runs. */

@@ -10,7 +10,7 @@ import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
-import com.uesteibar.zirkular.replica.archivedEpics
+import com.uesteibar.zirkular.replica.projectEpics
 import com.uesteibar.zirkular.replica.projectRecurrences
 import com.uesteibar.zirkular.replica.choosesAgents
 import com.uesteibar.zirkular.replica.isPersonal
@@ -27,9 +27,8 @@ enum class ProjectMenuAction {
     Rename,
     ChangeIcon,
     AgentAccess,
-    NewEpic,
+    Epics,
     Recurring,
-    ArchivedEpics,
     Transfer,
     Delete,
 }
@@ -43,6 +42,7 @@ data class ProjectMenuEntry(
 
 /** Items offered by an epic's `⋯` menu, matching `web/src/shell/EpicUi.tsx`. */
 enum class EpicMenuAction {
+    ShowOnly,
     Rename,
     EditDescription,
     ToggleArchive,
@@ -53,12 +53,12 @@ data class EpicMenuEntry(
     val action: EpicMenuAction,
     val label: String,
     val destructive: Boolean = false,
+    val requiresWrite: Boolean = true,
 )
 
 /** [canTransfer]: there is another workspace to take a project to ([transferTargets]). */
 fun projectMenuEntries(replica: Replica, project: Project, me: Member?, canTransfer: Boolean = false): List<ProjectMenuEntry> {
     val personal = isPersonal(project)
-    val archivedCount = archivedEpics(replica, project.id).size
     return buildList {
         add(ProjectMenuEntry(ProjectMenuAction.Rename, "Rename", requiresWrite = true))
         if (!personal) {
@@ -67,12 +67,9 @@ fun projectMenuEntries(replica: Replica, project: Project, me: Member?, canTrans
         if (choosesAgents(project, me)) {
             add(ProjectMenuEntry(ProjectMenuAction.AgentAccess, "Agent access", requiresWrite = false))
         }
-        add(ProjectMenuEntry(ProjectMenuAction.NewEpic, "New epic", requiresWrite = true))
-        // Shown at 0 too, so a member finds where recurring issues live.
+        // Both are shown at 0 too, so a member finds where epics and recurring issues live.
+        add(ProjectMenuEntry(ProjectMenuAction.Epics, "Epics (${projectEpics(replica, project.id).size})", requiresWrite = false))
         add(ProjectMenuEntry(ProjectMenuAction.Recurring, "Recurring (${projectRecurrences(replica, project.id).size})", requiresWrite = false))
-        if (archivedCount > 0) {
-            add(ProjectMenuEntry(ProjectMenuAction.ArchivedEpics, "Archived epics ($archivedCount)", requiresWrite = false))
-        }
         if (!personal && canTransfer) {
             add(ProjectMenuEntry(ProjectMenuAction.Transfer, "Transfer to workspace…", requiresWrite = true))
         }
@@ -82,7 +79,9 @@ fun projectMenuEntries(replica: Replica, project: Project, me: Member?, canTrans
     }
 }
 
-fun epicMenuEntries(epic: Epic): List<EpicMenuEntry> = listOf(
+/** [inAList]: the menu is on the epic's group in a list of issues, which can be narrowed to it. */
+fun epicMenuEntries(epic: Epic, inAList: Boolean = false): List<EpicMenuEntry> = listOfNotNull(
+    EpicMenuEntry(EpicMenuAction.ShowOnly, "Show only this epic", requiresWrite = false).takeIf { inAList },
     EpicMenuEntry(EpicMenuAction.Rename, "Rename"),
     EpicMenuEntry(EpicMenuAction.EditDescription, "Edit description"),
     EpicMenuEntry(
@@ -241,13 +240,12 @@ class ProjectActions(
     }
 
     /** Deletes immediately and offers a real `restoreEpic` Undo write. */
-    fun deleteEpic(epic: Epic, onAfterStart: () -> Unit = {}) {
+    fun deleteEpic(epic: Epic) {
         val deleting = scope.async {
             val res = writes.deleteEpic(epic.id)
             if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
             res !is WriteResult.Refused
         }
-        onAfterStart()
         val withdraw = toastState.show(
             message = "Epic deleted",
             actionLabel = "Undo",

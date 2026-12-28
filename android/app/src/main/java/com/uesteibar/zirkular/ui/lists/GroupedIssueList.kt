@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.lists
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,13 +17,16 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Issue
@@ -94,6 +98,8 @@ fun buildGroupedListItems(
     lanes: List<Lane>? = null,
     grouping: Grouping = Grouping.None,
     isLaneClosed: (String) -> Boolean = { false },
+    /** False where a filter asks for the canceled issues: they cannot be put away then. */
+    canceledCloses: Boolean = true,
 ): List<GroupedListItem> {
     if (issues.isEmpty()) return emptyList()
     val out = ArrayList<GroupedListItem>(issues.size + 16)
@@ -116,7 +122,7 @@ fun buildGroupedListItems(
                 laneId = laneId,
                 status = status,
                 count = group.size,
-                collapsible = isDone || isCanceled,
+                collapsible = isDone || (isCanceled && canceledCloses),
                 open = open,
                 recentDoneCount = if (isDone) doneRecent(group, nowMs) else 0,
             )
@@ -230,6 +236,7 @@ fun LazyListScope.groupedIssueListItems(
     onOpenIssue: (String) -> Unit,
     highlightedIssueKey: String? = null,
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
+    epicLaneEnd: EpicLaneEnd? = null,
 ) {
     items(
         items = items,
@@ -248,6 +255,7 @@ fun LazyListScope.groupedIssueListItems(
                     count = entry.count,
                     closed = entry.closed,
                     onToggle = { onToggleLane(entry.lane.id) },
+                    epicEnd = epicLaneEnd,
                 )
             }
             is GroupedListItem.StatusHeader -> {
@@ -340,6 +348,12 @@ private fun StatusGroupHeader(
     }
 }
 
+/** What ends the header of an epic's group: how far along the epic is, and its menu. */
+typealias EpicLaneEnd = @Composable (epicId: String) -> Unit
+
+private val EPIC_LANE_INSET = 12.dp
+private val EPIC_LANE_SHAPE = RoundedCornerShape(12.dp)
+
 @Composable
 fun ListLaneHeader(
     lane: Lane,
@@ -349,14 +363,19 @@ fun ListLaneHeader(
     closed: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    epicEnd: EpicLaneEnd? = null,
+    /** Room at the sides of the header: a board's column has its own. */
+    inset: Dp = EPIC_LANE_INSET,
 ) {
     val c = Zk.colors
+    val onEpicLane = grouping == Grouping.Epic && epicEnd != null
     Row(
         modifier
             .fillMaxWidth()
+            .then(if (onEpicLane) Modifier.padding(horizontal = inset, vertical = 4.dp).clip(EPIC_LANE_SHAPE).background(c.wash) else Modifier)
             .heightIn(min = 42.dp)
             .clickable(role = Role.Button, onClick = onToggle)
-            .padding(horizontal = ZkDimens.page, vertical = 8.dp),
+            .padding(horizontal = if (onEpicLane) ZkDimens.page - EPIC_LANE_INSET else ZkDimens.page, vertical = if (onEpicLane) 0.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -368,15 +387,11 @@ fun ListLaneHeader(
         LaneLeadIcon(lane = lane, grouping = grouping, view = view)
         ZkText(
             text = lane.label,
-            modifier = Modifier.semantics { heading() },
+            modifier = Modifier.weight(1f, fill = onEpicLane).semantics { heading() },
             style = Zk.type.label,
             color = c.t1,
         )
-        ZkText(
-            text = "$count",
-            style = Zk.type.secondary,
-            color = c.t4,
-        )
+        if (onEpicLane && lane.id != NO_LANE) epicEnd(lane.id) else ZkText("$count", style = Zk.type.secondary, color = c.t4)
     }
 }
 

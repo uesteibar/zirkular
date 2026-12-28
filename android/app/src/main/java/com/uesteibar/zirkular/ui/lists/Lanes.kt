@@ -70,13 +70,8 @@ data class Lane(
     val match: (Issue) -> Boolean,
 )
 
-/** On an epic page every issue shares that epic, so grouping by epic collapses to None. */
-fun effectiveGrouping(grouping: Grouping, onEpic: Boolean): Grouping =
-    if (grouping == Grouping.Epic && onEpic) Grouping.None else grouping
-
 /** Available groupings for a project or all-projects scope. */
-fun availableGroupings(onAll: Boolean, onEpic: Boolean): List<Grouping> =
-    if (onAll) ALL_PROJECT_GROUPINGS else PROJECT_GROUPINGS.filterNot { it == Grouping.Epic && onEpic }
+fun availableGroupings(onAll: Boolean): List<Grouping> = if (onAll) ALL_PROJECT_GROUPINGS else PROJECT_GROUPINGS
 
 /**
  * Computes non-empty lanes for a project (or all projects when [projectId] is null),

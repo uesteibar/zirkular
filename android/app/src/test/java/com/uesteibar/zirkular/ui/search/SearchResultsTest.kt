@@ -165,14 +165,14 @@ class SearchResultsTest {
             issues = mapOf("ZIR-1" to issue(1, "Fix login", 1)),
         )
         assertEquals(emptyList<SearchCommandId>(), goTo("recurring", replica = r))
-        assertEquals(emptyList<SearchCommandId>(), goTo("archived", replica = r))
+        assertEquals(emptyList<SearchCommandId>(), goTo("epics", replica = r))
         assertEquals(emptyList<SearchCommandId>(), goTo("", SearchContext(projectId = "p1"), r).filter { it.name.startsWith("GoRecurring") })
 
         listOf(SearchContext(projectId = "p1"), SearchContext(openIssueKey = "ZIR-1")).forEach { context ->
             val recurring = searchResults(r, "u1", "recurring", context).goTo.single()
             assertEquals(SearchCommandId.GoRecurring to "p1", recurring.id to recurring.projectId)
-            val archived = searchResults(r, "u1", "archived", context).goTo.single()
-            assertEquals(SearchCommandId.GoArchivedEpics to "p1", archived.id to archived.projectId)
+            val epics = searchResults(r, "u1", "epics", context).goTo.single()
+            assertEquals(SearchCommandId.GoEpics to "p1", epics.id to epics.projectId)
         }
     }
 

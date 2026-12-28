@@ -327,13 +327,13 @@ fun ProjectBoard(
     view: Replica,
     me: String,
     by: Grouping,
-    hideEpic: Boolean,
     nowMs: Long,
     doneOpen: Boolean,
     canceledOpen: Boolean,
     isLaneClosed: (String) -> Boolean,
     onToggleDone: () -> Unit,
-    onToggleCanceled: () -> Unit,
+    /** Null where a filter asks for the canceled issues: their column stays then. */
+    onToggleCanceled: (() -> Unit)?,
     onToggleLane: (String) -> Unit,
     onOpenIssue: (String) -> Unit,
     writeRefusedReason: String?,
@@ -344,6 +344,7 @@ fun ProjectBoard(
     onColumnChanged: (String) -> Unit = {},
     highlightedIssueKey: String? = null,
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
+    epicLaneEnd: EpicLaneEnd? = null,
 ) {
     val c = Zk.colors
     val density = LocalDensity.current
@@ -717,7 +718,6 @@ fun ProjectBoard(
                                         collapsedDone = isCollapsedDone,
                                         view = view,
                                         marks = marks,
-                                        hideEpic = hideEpic,
                                         withProject = withProject,
                                         nowMs = nowMs,
                                         now = now,
@@ -739,7 +739,6 @@ fun ProjectBoard(
                                         onToggleLane = onToggleLane,
                                         view = view,
                                         marks = marks,
-                                        hideEpic = hideEpic,
                                         withProject = withProject,
                                         nowMs = nowMs,
                                         now = now,
@@ -748,6 +747,7 @@ fun ProjectBoard(
                                         highlightedIssueKey = highlightedIssueKey,
                                         onIssueLongPress = onIssueLongPress,
                                         onOpenIssue = onOpenIssue,
+                                        epicLaneEnd = epicLaneEnd,
                                         modifier = Modifier.fillMaxWidth().weight(1f),
                                     )
                                 }
@@ -775,7 +775,6 @@ fun ProjectBoard(
                                 issue = activeDrag.issue,
                                 view = view,
                                 marks = marks,
-                                hideEpic = hideEpic,
                                 withProject = withProject,
                                 nowMs = nowMs,
                                 now = now,
@@ -821,7 +820,7 @@ private fun BoardStatusStrip(
     stripState: LazyListState,
     doneOpen: Boolean,
     onToggleDone: () -> Unit,
-    onToggleCanceled: () -> Unit,
+    onToggleCanceled: (() -> Unit)?,
     onSelectColumn: (Int) -> Unit,
 ) {
     val c = Zk.colors
@@ -918,7 +917,6 @@ private fun GroupedStatusColumn(
     onToggleLane: (String) -> Unit,
     view: Replica,
     marks: IssueMarksIndex,
-    hideEpic: Boolean,
     withProject: Boolean,
     nowMs: Long,
     now: ZonedDateTime,
@@ -927,6 +925,7 @@ private fun GroupedStatusColumn(
     highlightedIssueKey: String?,
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)?,
     onOpenIssue: (String) -> Unit,
+    epicLaneEnd: EpicLaneEnd?,
     modifier: Modifier = Modifier,
 ) {
     DisposableEffect(status) {
@@ -1001,6 +1000,8 @@ private fun GroupedStatusColumn(
                         modifier = Modifier.onPlaced { coords ->
                             dragState.laneSectionRefs[cellKey] = LaneSectionRef(entry.lane, status, coords)
                         },
+                        epicEnd = epicLaneEnd,
+                        inset = 0.dp,
                     )
                 }
                 is GroupedBoardColumnItem.DropGap -> {
@@ -1017,7 +1018,6 @@ private fun GroupedStatusColumn(
                                 status = status,
                                 view = view,
                                 marks = marks,
-                                hideEpic = hideEpic,
                                 withProject = withProject,
                                 nowMs = nowMs,
                                 now = now,
@@ -1037,7 +1037,6 @@ private fun GroupedStatusColumn(
                             status = status,
                             view = view,
                             marks = marks,
-                            hideEpic = hideEpic,
                             withProject = withProject,
                             nowMs = nowMs,
                             now = now,
@@ -1062,7 +1061,6 @@ private fun UngroupedColumn(
     collapsedDone: Boolean,
     view: Replica,
     marks: IssueMarksIndex,
-    hideEpic: Boolean,
     withProject: Boolean,
     nowMs: Long,
     now: ZonedDateTime,
@@ -1148,7 +1146,6 @@ private fun UngroupedColumn(
                             status = status,
                             view = view,
                             marks = marks,
-                            hideEpic = hideEpic,
                             withProject = withProject,
                             nowMs = nowMs,
                             now = now,
@@ -1169,7 +1166,6 @@ private fun UngroupedColumn(
                     status = status,
                     view = view,
                     marks = marks,
-                    hideEpic = hideEpic,
                     withProject = withProject,
                     nowMs = nowMs,
                     now = now,
@@ -1253,7 +1249,6 @@ private fun TrackedBoardCard(
     status: String,
     view: Replica,
     marks: IssueMarksIndex,
-    hideEpic: Boolean,
     withProject: Boolean,
     nowMs: Long,
     now: ZonedDateTime,
@@ -1285,7 +1280,6 @@ private fun TrackedBoardCard(
         issue = issue,
         view = view,
         marks = marks,
-        hideEpic = hideEpic,
         withProject = withProject,
         nowMs = nowMs,
         now = now,
@@ -1317,7 +1311,6 @@ fun BoardCard(
     issue: Issue,
     view: Replica,
     marks: IssueMarksIndex,
-    hideEpic: Boolean,
     withProject: Boolean,
     nowMs: Long,
     now: ZonedDateTime,
@@ -1335,7 +1328,7 @@ fun BoardCard(
     val hasActiveClaim = activeClaim(issue, nowMs) != null
     val isPaused = !issue.pausedBy.isNullOrEmpty()
     val waiting = marks.waitingByIssue[issue.key]
-    val epic = if (!hideEpic) issue.epicId?.let { view.epics[it] } else null
+    val epic = issue.epicId?.let { view.epics[it] }
     val parentTitle = marks.parentTitleByChild[issue.key]
     val subProgress = marks.subProgressByParent[issue.key]
     val isBlocked = issue.key in marks.hasOpenBlockers

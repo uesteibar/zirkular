@@ -3,6 +3,7 @@
   "replica": {
     "projects": ["p1"],
     "epics": { "e1": "p1" },
+    "views": { "v1": "p1" },
     "issues": { "ZIR-1": "p1" },
     "recurrences": { "c1": "p1" },
     "requests": [
@@ -22,6 +23,11 @@
     { "name": "a gone epic", "web": "project/p1/epic/e9", "list": "projects" },
     { "name": "the archived epics of a project", "web": "project/p1/archived", "list": null },
     { "name": "the archived epics of a gone project", "web": "project/p9/archived", "list": "projects" },
+    { "name": "the epics of a project", "web": "project/p1/epics", "list": null },
+    { "name": "the epics of a gone project", "web": "project/p9/epics", "list": "projects" },
+    { "name": "a view that is there", "web": "project/p1/view/v1", "list": null },
+    { "name": "a gone view", "web": "project/p1/view/v9", "list": null },
+    { "name": "a view of a gone project", "web": "project/p9/view/v1", "list": "projects" },
     { "name": "the recurring issues of a project", "web": "project/p1/recurring", "list": null },
     { "name": "the recurring issues of a gone project", "web": "project/p9/recurring", "list": "projects" },
     { "name": "a recurring issue that is there", "web": "project/p1/recurring/c1", "list": null },

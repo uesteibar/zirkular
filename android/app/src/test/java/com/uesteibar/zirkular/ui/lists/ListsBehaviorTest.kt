@@ -1,7 +1,6 @@
 package com.uesteibar.zirkular.ui.lists
 
 import com.uesteibar.zirkular.replica.withoutSubIssues
-import com.uesteibar.zirkular.replica.FILTER_NONE
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Claim
@@ -112,7 +111,7 @@ class ListsBehaviorTest {
     }
 
     @Test
-    fun withoutSubIssuesDropsIssuesWithAParentLinkEvenWhenAFilterSelectsThem() {
+    fun withoutSubIssuesDropsIssuesWithAParentLink() {
         val parent = issue("ZIR-1")
         val sub = issue("ZIR-2", assigneeId = ada.id)
         val plain = issue("ZIR-3", assigneeId = ada.id)
@@ -120,8 +119,6 @@ class ListsBehaviorTest {
             links = listOf(IssueLink(kind = LinkKind.PARENT, from = sub.key, to = parent.key)),
         )
         assertEquals(listOf("ZIR-1", "ZIR-3"), withoutSubIssues(listOf(parent, sub, plain), replica.links).map { it.key })
-        val filtered = applyFilters(listOf(parent, sub, plain), IssueFilters(assignee = listOf(ada.id)))
-        assertEquals(listOf("ZIR-3"), withoutSubIssues(filtered, replica.links).map { it.key })
     }
 
     @Test
@@ -147,31 +144,6 @@ class ListsBehaviorTest {
     }
 
     @Test
-    fun filtersOrWithinKindAndAcrossKinds() {
-        val i1 = issue("ZIR-1", epicId = epicActive.id, assigneeId = ada.id, labels = listOf("android"))
-        val i2 = issue("ZIR-2", epicId = null, assigneeId = bot.id, labels = listOf("android", "bug"))
-        val i3 = issue("ZIR-3", epicId = epicActive.id, assigneeId = null, labels = listOf("ux"))
-        val all = listOf(i1, i2, i3)
-
-        // Single kind: OR
-        val byAssignee = toggleFilter(toggleFilter(IssueFilters.NONE, FilterKind.Assignee, ada.id), FilterKind.Assignee, FILTER_NONE)
-        assertEquals(listOf("ZIR-1", "ZIR-3"), applyFilters(all, byAssignee).map { it.key })
-
-        // Combined epic + assignee + label: AND across kinds
-        val combined = IssueFilters(epic = listOf(epicActive.id), assignee = listOf(ada.id), label = listOf("android"))
-        assertEquals(listOf("ZIR-1"), applyFilters(all, combined).map { it.key })
-
-        // FILTER_NONE matches unassigned / no epic
-        val noEpicAndBug = IssueFilters(epic = listOf(FILTER_NONE), label = listOf("bug"))
-        assertEquals(listOf("ZIR-2"), applyFilters(all, noEpicAndBug).map { it.key })
-
-        // Toggle off restores empty
-        val toggledOff = toggleFilter(toggleFilter(IssueFilters.NONE, FilterKind.Label, "ux"), FilterKind.Label, "ux")
-        assertTrue(toggledOff.isEmpty())
-        assertEquals(all, applyFilters(all, toggledOff))
-    }
-
-    @Test
     fun timelineOrderDefaultsToNewestAndToggles() {
         val state = ListsUiState()
         assertTrue(state.timelineNewestFirst)
@@ -182,17 +154,12 @@ class ListsBehaviorTest {
     }
 
     @Test
-    fun epicRouteDropsEpicFilterAndCollapsesEpicGrouping() {
+    fun eachPageOffersItsOwnGroupings() {
         val state = ListsUiState()
         state.selectGrouping(onAll = false, Grouping.Epic)
-        assertEquals(Grouping.Epic, state.groupingFor(onAll = false, onEpic = false))
-        assertEquals(Grouping.None, state.groupingFor(onAll = false, onEpic = true))
-        assertEquals(listOf(Grouping.None, Grouping.Assignee), availableGroupings(onAll = false, onEpic = true))
-        assertEquals(listOf(Grouping.Project, Grouping.None, Grouping.Assignee), availableGroupings(onAll = true, onEpic = false))
-
-        val filters = IssueFilters(epic = listOf(epicActive.id), assignee = listOf(ada.id))
-        assertEquals(1, filters.count(includeEpic = false))
-        assertEquals(IssueFilters(assignee = listOf(ada.id)), filters.withoutEpic())
+        assertEquals(Grouping.Epic, state.groupingFor(onAll = false))
+        assertEquals(Grouping.Project, state.groupingFor(onAll = true))
+        assertEquals(listOf(Grouping.Project, Grouping.None, Grouping.Assignee), availableGroupings(onAll = true))
     }
 
     @Test

@@ -12,9 +12,13 @@ import java.net.URLEncoder
 import kotlinx.serialization.Serializable
 
 private const val REQUEST_PAGE = "request/{id}"
-private const val PROJECT_PAGE = "project/{id}"
-private const val EPIC_PAGE = "project/{id}/epic/{epicId}"
-private const val ARCHIVED_PAGE = "project/{id}/archived"
+internal const val PROJECT_PAGE = "project/{id}"
+internal const val VIEW_PAGE = "project/{id}/view/{viewId}"
+internal const val EPICS_PAGE = "project/{id}/epics"
+
+/** Addresses from before epics lost their pages: they lead on to where an epic and the epics are now. */
+internal const val EPIC_PAGE = "project/{id}/epic/{epicId}"
+internal const val ARCHIVED_PAGE = "project/{id}/archived"
 private const val MEMBER_PAGE = "member/{id}"
 
 /** The pages that are remembered over a tab, each with the arguments its route takes. */
@@ -22,6 +26,8 @@ private val PAGES: Map<String, List<String>> = mapOf(
     ISSUE_ROUTE_PATTERN to listOf("key"),
     REQUEST_PAGE to listOf("id"),
     PROJECT_PAGE to listOf("id"),
+    VIEW_PAGE to listOf("id", "viewId"),
+    EPICS_PAGE to listOf("id"),
     EPIC_PAGE to listOf("id", "epicId"),
     ARCHIVED_PAGE to listOf("id"),
     RECURRING_LIST_ROUTE to listOf("id"),
@@ -70,7 +76,8 @@ fun LatestView.listInstead(replica: Replica, me: String): Place? {
         REQUEST_PAGE -> Place.Inbox.takeIf {
             linkedRequest(id.orEmpty(), replica.requests, me, caughtUp = true) == LinkedRequest.Missing
         }
-        PROJECT_PAGE, ARCHIVED_PAGE, RECURRING_LIST_ROUTE -> Place.Projects.takeIf { !project }
+        // The project's page takes a gone view to All issues itself.
+        PROJECT_PAGE, VIEW_PAGE, EPICS_PAGE, ARCHIVED_PAGE, RECURRING_LIST_ROUTE -> Place.Projects.takeIf { !project }
         EPIC_PAGE -> Place.Projects.takeIf { !project || args["epicId"] !in replica.epics }
         RECURRING_ROUTE -> Place.Projects.takeIf { !project || replica.recurrences[args["recurrenceId"]]?.projectId != id }
         MEMBER_PAGE -> Place.Members.takeIf { replica.members[id].let { it == null || it.revokedAt != null } }

@@ -74,9 +74,8 @@ fun ProjectsScreen(
     writeScope: CoroutineScope,
     onOpenAllProjects: () -> Unit,
     onOpenProject: (String) -> Unit,
-    onOpenEpic: (projectId: String, epicId: String) -> Unit,
     onOpenProjectAgents: (String) -> Unit,
-    onOpenArchivedEpics: (String) -> Unit,
+    onOpenEpics: (String) -> Unit,
     onOpenRecurring: (String) -> Unit = {},
     /** Null while there is no other workspace to take a project to. */
     onTransferProject: ((String) -> Unit)? = null,
@@ -155,7 +154,7 @@ fun ProjectsScreen(
                                 project = personal,
                                 mgmt = mgmt,
                                 onOpenProjectAgents = onOpenProjectAgents,
-                                onOpenArchivedEpics = onOpenArchivedEpics,
+                                onOpenEpics = onOpenEpics,
                                 onOpenRecurring = onOpenRecurring,
                                 onTransferProject = onTransferProject,
                             )
@@ -193,7 +192,7 @@ fun ProjectsScreen(
                                     project = project,
                                     mgmt = mgmt,
                                     onOpenProjectAgents = onOpenProjectAgents,
-                                    onOpenArchivedEpics = onOpenArchivedEpics,
+                                    onOpenEpics = onOpenEpics,
                                     onOpenRecurring = onOpenRecurring,
                                     onTransferProject = onTransferProject,
                                 )
@@ -248,7 +247,6 @@ fun ProjectsScreen(
             replica = view,
             writeRefusedReason = writeRefused,
             actions = actions,
-            onEpicCreated = { epic -> onOpenEpic(epic.projectId, epic.id) },
         )
     }
 }
@@ -359,7 +357,7 @@ internal fun handleProjectMenuAction(
     project: Project,
     mgmt: ProjectManagementState,
     onOpenProjectAgents: (String) -> Unit,
-    onOpenArchivedEpics: (String) -> Unit,
+    onOpenEpics: (String) -> Unit,
     onOpenRecurring: (String) -> Unit,
     onTransferProject: ((String) -> Unit)?,
 ) {
@@ -367,9 +365,8 @@ internal fun handleProjectMenuAction(
         ProjectMenuAction.Rename -> mgmt.renamingProjectId = project.id
         ProjectMenuAction.ChangeIcon -> mgmt.pickingIconProjectId = project.id
         ProjectMenuAction.AgentAccess -> onOpenProjectAgents(project.id)
-        ProjectMenuAction.NewEpic -> mgmt.creatingEpicProjectId = project.id
         ProjectMenuAction.Recurring -> onOpenRecurring(project.id)
-        ProjectMenuAction.ArchivedEpics -> onOpenArchivedEpics(project.id)
+        ProjectMenuAction.Epics -> onOpenEpics(project.id)
         ProjectMenuAction.Transfer -> onTransferProject?.invoke(project.id)
         ProjectMenuAction.Delete -> mgmt.deletingProjectId = project.id
     }
@@ -381,12 +378,13 @@ internal fun handleEpicMenuAction(
     replica: Replica,
     mgmt: ProjectManagementState,
     actions: ProjectActions,
-    onDeleted: () -> Unit = {},
+    onShowOnly: () -> Unit = {},
 ) {
     when (action) {
+        EpicMenuAction.ShowOnly -> onShowOnly()
         EpicMenuAction.Rename -> mgmt.renamingEpicId = epic.id
         EpicMenuAction.EditDescription -> mgmt.describingEpicId = epic.id
         EpicMenuAction.ToggleArchive -> actions.toggleEpicArchived(epic)
-        EpicMenuAction.Delete -> mgmt.startDeleteEpic(replica, epic, actions, onDeleted)
+        EpicMenuAction.Delete -> mgmt.startDeleteEpic(replica, epic, actions)
     }
 }

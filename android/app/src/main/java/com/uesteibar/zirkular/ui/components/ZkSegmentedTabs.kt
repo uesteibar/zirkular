@@ -3,23 +3,33 @@ package com.uesteibar.zirkular.ui.components
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,15 +43,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.ui.theme.zkFloating
 
+/** A longer name ends in an ellipsis, so that one tab does not fill the row. */
+private val TAB_LABEL_MAX = 200.dp
+
 /**
  * Linear's text tabs: the chosen one sits on a white pill with a shadow that slides between
  * them, the others are plain grey text. The chosen tab can carry a trailing icon button
- * ([trailingIcon], such as a filter) after a thin divider.
+ * ([trailingIcon], such as a filter) after a thin divider. In a row that scrolls, the chosen one
+ * is brought into view. [onHold] is a long press on a tab, and [overTab] is laid on it, such as the menu it opens.
  */
 @Composable
 fun ZkSegmentedTabs(
@@ -52,53 +65,97 @@ fun ZkSegmentedTabs(
     trailingIcon: ImageVector? = null,
     trailingLabel: String? = null,
     onTrailing: () -> Unit = {},
+    onHold: ((Int) -> Unit)? = null,
+    holdLabel: String? = null,
+    overTab: @Composable BoxScope.(Int) -> Unit = {},
 ) {
-    val c = Zk.colors
     val density = LocalDensity.current
     val starts = remember { mutableStateMapOf<Int, Dp>() }
     val widths = remember { mutableStateMapOf<Int, Dp>() }
-    val motion = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+    // The pill slides between tabs, and is just there under the one the row opens with.
+    var settled by remember { mutableStateOf(false) }
+    val motion = if (settled) spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow) else snap()
     val indicatorX by animateDpAsState(starts[selected] ?: 0.dp, motion, label = "tabX")
     val indicatorW by animateDpAsState(widths[selected] ?: 0.dp, motion, label = "tabW")
+    val intoView = remember { BringIntoViewRequester() }
+    val placed = widths[selected] != null
+    LaunchedEffect(selected, placed) {
+        if (!placed) return@LaunchedEffect
+        withFrameNanos { }
+        settled = true
+        intoView.bringIntoView()
+    }
 
     Box(modifier.height(ZkDimens.tab)) {
-        if (widths[selected] != null) {
+        if (placed) {
             Box(Modifier.offset { IntOffset(indicatorX.roundToPx(), 0) }.width(indicatorW).fillMaxHeight().zkFloating(CircleShape))
         }
         Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
             tabs.forEachIndexed { i, label ->
-                val isSelected = i == selected
-                Row(
+                Box(
                     Modifier
-                        .fillMaxHeight()
                         .onPlaced {
                             starts[i] = with(density) { it.positionInParent().x.toDp() }
                             widths[i] = with(density) { it.size.width.toDp() }
                         }
-                        .clip(CircleShape)
-                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(i) }
-                        .semantics { this.selected = isSelected }
-                        .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .then(if (i == selected) Modifier.bringIntoViewRequester(intoView) else Modifier),
                 ) {
-                    ZkText(label, style = Zk.type.label, color = if (isSelected) c.t1 else c.t3)
-                    if (isSelected && trailingIcon != null) {
-                        Spacer(Modifier.width(10.dp))
-                        Box(Modifier.width(1.dp).height(16.dp).background(c.line2))
-                        ZkIconButton(
-                            trailingIcon,
-                            trailingLabel ?: "Filter",
-                            onTrailing,
-                            Modifier.padding(start = 2.dp).offset(x = 6.dp),
-                            look = ZkButtonLook.Plain,
-                            size = 30.dp,
-                            iconSize = 16.dp,
-                            tint = c.t2,
-                        )
+                    Tab(label, i == selected, onClick = { onSelect(i) }, onHold = onHold?.let { hold -> { hold(i) } }, holdLabel) {
+                        if (trailingIcon != null) TabButton(trailingIcon, trailingLabel ?: "Filter", onTrailing)
                     }
+                    overTab(i)
                 }
             }
         }
     }
+}
+
+/** One tab. [end] is what the chosen one carries. */
+@Composable
+private fun Tab(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onHold: (() -> Unit)?,
+    holdLabel: String?,
+    end: @Composable RowScope.() -> Unit,
+) {
+    val c = Zk.colors
+    Row(
+        Modifier
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .combinedClickable(
+                remember { MutableInteractionSource() },
+                null,
+                role = Role.Tab,
+                onLongClickLabel = holdLabel,
+                onLongClick = onHold,
+                onClick = onClick,
+            )
+            .semantics { this.selected = isSelected }
+            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ZkText(label, Modifier.widthIn(max = TAB_LABEL_MAX), style = Zk.type.label, color = if (isSelected) c.t1 else c.t3)
+        if (isSelected) end()
+    }
+}
+
+@Composable
+private fun RowScope.TabButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val c = Zk.colors
+    Spacer(Modifier.width(10.dp))
+    Box(Modifier.width(1.dp).height(16.dp).background(c.line2))
+    ZkIconButton(
+        icon,
+        label,
+        onClick,
+        Modifier.padding(start = 2.dp).offset(x = 6.dp),
+        look = ZkButtonLook.Plain,
+        size = 30.dp,
+        iconSize = 16.dp,
+        tint = c.t2,
+    )
 }

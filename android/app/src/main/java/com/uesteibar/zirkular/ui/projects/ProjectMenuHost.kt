@@ -2,26 +2,16 @@ package com.uesteibar.zirkular.ui.projects
 
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.replica.Epic
@@ -30,11 +20,8 @@ import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
-import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkIcons
-import com.uesteibar.zirkular.ui.theme.Zk
-import com.uesteibar.zirkular.ui.theme.ZkDimens
 
 private const val MENU_DISABLED_ALPHA = 0.4f
 private const val PROJECT_NAME_MAX = 80
@@ -55,9 +42,9 @@ class ProjectManagementState {
     var describingEpicId by mutableStateOf<String?>(null)
     var deletingEpicId by mutableStateOf<String?>(null)
 
-    fun startDeleteEpic(replica: Replica, epic: Epic, actions: ProjectActions, onDeleted: () -> Unit = {}) {
+    fun startDeleteEpic(replica: Replica, epic: Epic, actions: ProjectActions) {
         if (epicIssueCount(replica, epic.id) == 0) {
-            actions.deleteEpic(epic, onAfterStart = onDeleted)
+            actions.deleteEpic(epic)
         } else {
             deletingEpicId = epic.id
         }
@@ -109,6 +96,8 @@ fun ProjectMenuPopover(
     writeRefusedReason: String?,
     canTransfer: Boolean,
     onAction: (ProjectMenuAction) -> Unit,
+    /** The items of the view that is open on the project's page, above the project's own. */
+    above: (@Composable () -> Unit)? = null,
 ) {
     val entries = remember(replica, project, me, canTransfer) { projectMenuEntries(replica, project, me, canTransfer) }
     val canWrite = writeRefusedReason == null
@@ -118,6 +107,10 @@ fun ProjectMenuPopover(
                 reason = writeRefusedReason,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             )
+        }
+        above?.let {
+            it()
+            ZkPopoverDivider()
         }
         entries.forEach { entry ->
             if (entry.destructive) ZkPopoverDivider()
@@ -145,11 +138,11 @@ fun EpicMenuPopover(
     expanded: Boolean,
     onDismiss: () -> Unit,
     epic: Epic,
+    inAList: Boolean,
     writeRefusedReason: String?,
     onAction: (EpicMenuAction) -> Unit,
 ) {
-    val entries = remember(epic) { epicMenuEntries(epic) }
-    val canWrite = writeRefusedReason == null
+    val entries = remember(epic, inAList) { epicMenuEntries(epic, inAList) }
     ZkPopoverMenu(expanded = expanded, onDismiss = onDismiss) {
         if (writeRefusedReason != null) {
             ZkWriteDisabledNote(
@@ -159,13 +152,14 @@ fun EpicMenuPopover(
         }
         entries.forEach { entry ->
             if (entry.destructive) ZkPopoverDivider()
+            val enabled = writeRefusedReason == null || !entry.requiresWrite
             ZkPopoverItem(
                 label = entry.label,
                 icon = epicMenuIcon(entry.action, epic.archived),
                 strong = entry.destructive,
-                modifier = if (canWrite) Modifier else Modifier.alpha(MENU_DISABLED_ALPHA),
+                modifier = if (enabled) Modifier else Modifier.alpha(MENU_DISABLED_ALPHA),
                 onClick = {
-                    if (!canWrite) return@ZkPopoverItem
+                    if (!enabled) return@ZkPopoverItem
                     onDismiss()
                     onAction(entry.action)
                 },
@@ -185,7 +179,6 @@ fun ProjectManagementOverlays(
     actions: ProjectActions,
     onProjectDeleted: (Project) -> Unit = {},
     onEpicCreated: (Epic) -> Unit = {},
-    onEpicDeleted: (Epic) -> Unit = {},
 ) {
     val renameProject = state.renamingProjectId?.let { replica.projects[it] }
     TextEditCardSheet(
@@ -268,122 +261,26 @@ fun ProjectManagementOverlays(
         issueCount = deleteEpic?.let { epicIssueCount(replica, it.id) } ?: 0,
         onConfirm = { epic ->
             state.deletingEpicId = null
-            actions.deleteEpic(epic) { onEpicDeleted(epic) }
+            actions.deleteEpic(epic)
         },
         onDismiss = { state.deletingEpicId = null },
     )
-}
-
-/**
- * Quiet archived banner and optional epic description shown on an epic page (`web/src/shell/EpicUi.tsx`).
- */
-@Composable
-fun EpicPageBanner(
-    epic: Epic,
-    writeRefusedReason: String?,
-    onUnarchive: () -> Unit,
-    onEditDescription: () -> Unit,
-) {
-    if (!epic.archived && epic.description.isBlank()) return
-    val c = Zk.colors
-    val canWrite = writeRefusedReason == null
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = ZkDimens.page)
-            .padding(bottom = 8.dp),
-    ) {
-        if (epic.archived) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ZkText("Archived", style = Zk.type.secondary, color = c.t3)
-                Spacer(Modifier.width(6.dp))
-                ZkText("·", style = Zk.type.secondary, color = c.t4)
-                Spacer(Modifier.width(6.dp))
-                ZkText(
-                    text = "Unarchive",
-                    modifier = Modifier
-                        .then(if (canWrite) Modifier else Modifier.alpha(MENU_DISABLED_ALPHA))
-                        .clickable(enabled = canWrite, role = Role.Button, onClick = onUnarchive),
-                    style = Zk.type.secondary.copy(fontWeight = FontWeight.Medium),
-                    color = c.t1,
-                )
-            }
-            if (epic.description.isNotBlank()) Spacer(Modifier.height(4.dp))
-        }
-        if (epic.description.isNotBlank()) {
-            ZkText(
-                text = epic.description,
-                modifier = Modifier.clickable(enabled = canWrite, role = Role.Button, onClick = onEditDescription),
-                style = Zk.type.secondary,
-                color = c.t2,
-                maxLines = 4,
-            )
-        }
-    }
 }
 
 private fun projectMenuIcon(action: ProjectMenuAction): ImageVector = when (action) {
     ProjectMenuAction.Rename -> ZkIcons.Pencil
     ProjectMenuAction.ChangeIcon -> ZkIcons.Shapes
     ProjectMenuAction.AgentAccess -> ZkIcons.Plug
-    ProjectMenuAction.NewEpic -> ZkIcons.Layers
+    ProjectMenuAction.Epics -> ZkIcons.Layers
     ProjectMenuAction.Recurring -> ZkIcons.Repeat
-    ProjectMenuAction.ArchivedEpics -> ZkIcons.Archive
     ProjectMenuAction.Transfer -> ZkIcons.ArrowRight
     ProjectMenuAction.Delete -> ZkIcons.Trash2
 }
 
 private fun epicMenuIcon(action: EpicMenuAction, archived: Boolean): ImageVector = when (action) {
+    EpicMenuAction.ShowOnly -> ZkIcons.Funnel
     EpicMenuAction.Rename -> ZkIcons.Pencil
     EpicMenuAction.EditDescription -> ZkIcons.AlignLeft
     EpicMenuAction.ToggleArchive -> if (archived) ZkIcons.ArchiveRestore else ZkIcons.Archive
     EpicMenuAction.Delete -> ZkIcons.Trash2
-}
-
-/**
- * Single attach point for `ProjectScreen`'s top-bar `⋯` menu (handles both project and epic views).
- */
-@Composable
-fun ProjectPageMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    replica: Replica,
-    project: Project,
-    epic: Epic?,
-    me: Member?,
-    writeRefusedReason: String?,
-    mgmt: ProjectManagementState,
-    actions: ProjectActions,
-    onOpenProjectAgents: (String) -> Unit,
-    onOpenArchivedEpics: (String) -> Unit,
-    onOpenRecurring: (String) -> Unit,
-    onTransferProject: ((String) -> Unit)?,
-    onLeaveEpic: () -> Unit,
-) {
-    if (epic != null) {
-        EpicMenuPopover(
-            expanded = expanded,
-            onDismiss = onDismiss,
-            epic = epic,
-            writeRefusedReason = writeRefusedReason,
-            onAction = { action ->
-                handleEpicMenuAction(action, epic, replica, mgmt, actions, onDeleted = onLeaveEpic)
-            },
-        )
-    } else {
-        ProjectMenuPopover(
-            expanded = expanded,
-            onDismiss = onDismiss,
-            replica = replica,
-            project = project,
-            me = me,
-            writeRefusedReason = writeRefusedReason,
-            canTransfer = onTransferProject != null,
-            onAction = { action ->
-                handleProjectMenuAction(
-                    action, project, mgmt, onOpenProjectAgents, onOpenArchivedEpics, onOpenRecurring, onTransferProject,
-                )
-            },
-        )
-    }
 }

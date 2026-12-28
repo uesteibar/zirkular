@@ -5,8 +5,6 @@ import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.isClosed
-import com.uesteibar.zirkular.ui.lists.IssueFilters
-import com.uesteibar.zirkular.ui.lists.applyFilters
 import com.uesteibar.zirkular.ui.repeat.nextRows
 import java.time.LocalDate
 
@@ -97,20 +95,16 @@ sealed interface DailyPage {
     /** My issues: the recurrences whose template assigns [memberId]. */
     data class Mine(val memberId: String) : DailyPage
 
-    /** A project's page, or one of its epics. */
-    data class Project(val projectId: String, val epicId: String? = null) : DailyPage
+    data class Project(val projectId: String) : DailyPage
 
     data object All : DailyPage
 }
 
-/** The upcoming rows [page] shows, narrowed by its [filters] as they narrow real issues. */
-fun upcomingOnPage(rows: List<Issue>, page: DailyPage, filters: IssueFilters = IssueFilters()): List<Issue> {
-    val scoped = when (page) {
-        is DailyPage.Mine -> rows.filter { it.assigneeId == page.memberId }
-        is DailyPage.Project -> rows.filter { it.projectId == page.projectId && (page.epicId == null || it.epicId == page.epicId) }
-        DailyPage.All -> rows
-    }
-    return applyFilters(scoped, filters)
+/** The upcoming rows [page] shows, before its filters. */
+fun upcomingOnPage(rows: List<Issue>, page: DailyPage): List<Issue> = when (page) {
+    is DailyPage.Mine -> rows.filter { it.assigneeId == page.memberId }
+    is DailyPage.Project -> rows.filter { it.projectId == page.projectId }
+    DailyPage.All -> rows
 }
 
 /** Inclusive calendar days. The month grid shows at most six weeks, under the server's limit of 62 days. */

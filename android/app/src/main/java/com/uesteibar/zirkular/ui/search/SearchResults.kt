@@ -35,7 +35,7 @@ enum class SearchCommandId {
     GoDeviceSettings,
     GoMembersAndRoles,
     GoRecurring,
-    GoArchivedEpics,
+    GoEpics,
     CreateIssue,
     CreateProject,
     CreateEpic,
@@ -113,7 +113,7 @@ private val PAGE_COMMANDS = listOf(
 
 private fun projectPageCommands(projectId: String) = listOf(
     goTo(SearchCommandId.GoRecurring, "Recurring issues", searchOnly = true, projectId = projectId),
-    goTo(SearchCommandId.GoArchivedEpics, "Archived epics", searchOnly = true, projectId = projectId),
+    goTo(SearchCommandId.GoEpics, "Epics", searchOnly = true, projectId = projectId),
 )
 
 private val BASE_CREATE_COMMANDS = listOf(

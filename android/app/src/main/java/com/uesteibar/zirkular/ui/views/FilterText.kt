@@ -74,7 +74,9 @@ data class FilterChoice(
     val checked: Boolean = false,
     val note: String? = null,
     val archived: Boolean = false,
-)
+) {
+    val isNone: Boolean get() = value == FILTER_NONE
+}
 
 fun opWords(filter: ViewFilter): String = when {
     filter.values.size > 1 -> if (filter.isNot) "is none of" else "is any of"
