@@ -8,6 +8,7 @@ import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { useEscape } from '../ui/useEscape'
 import { rememberDeleted } from './deletedWorkspace'
+import { goToWorkspace } from './latestView'
 import { goTo } from './navigator'
 import { pathIn } from './routes'
 import { cleanSlug, slugProblem, SLUG_MAX, suggestSlug } from './workspaceSlug'
@@ -156,15 +157,16 @@ export function ConfirmDialog({ title, children, action, mild, problem, busy, on
   )
 }
 
-/** Where to go when a workspace of mine is no longer one: the first of the others, or the page that says there is none. */
-const homeWithout = (id: string) => {
+/** Away from a workspace of mine that is no longer one: to the first of the others, or the page that says there is none. */
+function goWithout(id: string) {
   const next = useWorkspaces.getState().list.find((w) => w.id !== id)
-  return next ? pathIn(next.slug).my : '/'
+  if (next) goToWorkspace(next, pathIn(next.slug).my)
+  else goTo('/')
 }
 
 /** Leave the page of a workspace, then the workspace: the other way round, the page would say that it is not there. */
 export function leaveFor({ id, slug }: Workspace) {
-  goTo(homeWithout(id))
+  goWithout(id)
   dropWorkspace(slug)
 }
 

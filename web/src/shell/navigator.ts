@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
 
 /** `replace`: the page left behind is gone, so Back does not return to it. */
-type Options = { replace?: boolean }
+type Options = { replace?: boolean; state?: unknown }
 type Navigator = (to: string, options?: Options) => void
 
 let current: Navigator = () => {}

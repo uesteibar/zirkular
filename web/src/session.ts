@@ -4,6 +4,7 @@ import { loadMe, saveMe, wipes } from './replica/idb'
 import { wipeReplica } from './replica/store'
 import { keepTrying } from './retry'
 import { forgetDeleted } from './shell/deletedWorkspace'
+import { forgetViews } from './shell/latestView'
 import { forgetWorkspaces, setWorkspaces, useWorkspaces } from './shell/workspaces'
 import { clearSignOut, markSignOut, onSignOutElsewhere, sendSignOut, settleSignOut, signOutPending } from './signOutMark'
 import { forgetDrafts } from './views/decision/draft'
@@ -125,6 +126,7 @@ function wipe() {
   forgetPulse()
   forgetUnsent()
   forgetDrafts()
+  forgetViews()
   return wipeReplica()
 }
 

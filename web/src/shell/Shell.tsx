@@ -8,6 +8,7 @@ import { closeDuePicker, DuePickerHost } from '../ui/DueDatePicker'
 import { closeRepeat, RepeatPickerHost } from '../ui/RepeatPicker'
 import { installLayers } from '../ui/layers'
 import { closeMenu, MenuHost } from '../ui/menu'
+import { RestoredPage } from './RestoredPage'
 import { useUi } from '../ui/state'
 import { DeleteEpicHost, NewEpicHost } from './EpicUi'
 import { ChangeServerButton } from './ChangeServerButton'
@@ -95,7 +96,9 @@ export function Shell() {
       <Panels>
         <Sidebar />
         <main className="main" id="main">
-          <Outlet />
+          <RestoredPage>
+            <Outlet />
+          </RestoredPage>
         </main>
         <Tabbar />
       </Panels>

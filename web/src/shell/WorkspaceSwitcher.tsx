@@ -2,6 +2,7 @@ import type { Workspace } from '../api'
 import { Icon } from '../ui/icons'
 import { openMenu, type MenuConfig, type MenuItem } from '../ui/menu'
 import { useUi } from '../ui/state'
+import { goToWorkspace } from './latestView'
 import { goTo } from './navigator'
 import { ROLE_NAMES } from './roles'
 import { path, samePageIn } from './routes'
@@ -56,9 +57,9 @@ export function workspaceRows(): MenuItem[] {
   }))
 }
 
-/** Opens it on the kind of page I am on. */
+/** Opens it where I was in it last, or else on the kind of page I am on. */
 export function switchTo(to: Workspace) {
-  if (to.id !== useWorkspaces.getState().open) goTo(samePageIn(to.slug, window.location.pathname))
+  if (to.id !== useWorkspaces.getState().open) goToWorkspace(to, samePageIn(to.slug, window.location.pathname))
 }
 
 /** The one at this place in the list, from 0, if there is one. */
