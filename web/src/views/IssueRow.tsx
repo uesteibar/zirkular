@@ -10,10 +10,12 @@ import { path } from '../shell/routes'
 import { requestNewIssue } from '../shell/Topbar'
 import { Chevron, Icon, StatusIcon } from '../ui/icons'
 import { AvById, useMember } from '../ui/people'
+import { isClosed } from '../ui/dueDate'
 import { useUi } from '../ui/state'
 import { abs, shortDate, useNow } from '../ui/time'
 import { LaneHeader } from './board/LaneHeader'
-import { ALL_LANE, canceledKey, doneKey, laneKey, type Lane } from './board/lanes'
+import { laneData, laneDefs, laneKey, type Lane } from './board/lanes'
+import type { PageDisplay } from './saved/usePage'
 import { ClaimDot } from './Claim'
 import { DueChip } from './DueChip'
 import { ParentCrumb, RelationMarks } from './issue/RelationMarks'
@@ -149,57 +151,65 @@ function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean }) {
   )
 }
 
-export function EmptyList() {
+/** Nothing to list. `filtered` says that the page's filters are why. */
+export function EmptyList({ filtered }: { filtered?: boolean }) {
   return (
     <div className="empty">
       <div>
         <Icon name="list-todo" />
-        <h2>No issues here</h2>
-        <p className="by-key">
-          Press <kbd>C</kbd> to create one.
-        </p>
-        <p className="by-touch">Tap + to create one.</p>
+        <h2>{filtered ? 'No issues match' : 'No issues here'}</h2>
+        {filtered ? (
+          <p>Change or clear a filter.</p>
+        ) : (
+          <>
+            <p className="by-key">
+              Press <kbd>C</kbd> to create one.
+            </p>
+            <p className="by-touch">Tap + to create one.</p>
+          </>
+        )}
       </div>
     </div>
   )
 }
 
-/** Issues by status, like the prototype's list. Done is collapsed. With `lanes` (the projects), each lane is a block of its own. */
-export function GroupedIssues({ issues, scope, hideEpic, lanes }: { issues: Issue[]; scope: string; hideEpic?: boolean; lanes?: Lane[] }) {
-  const canceledOpen = useUi((s) => !!s.canceledOpen[canceledKey(scope)])
-  const toggleCanceled = useUi((s) => s.toggleCanceled)
+/** Issues by status, like the prototype's list, in one block for each lane when the page groups them: by project, epic or assignee. */
+export function GroupedIssues({ projectId, issues, display }: { projectId?: string; issues: Issue[]; display: PageDisplay }) {
+  const { scope, canceledOpen, toggleCanceled } = display
+  const by = display.settings.group
+  const view = useReplica((s) => s.view)
+  const me = useSession((s) => s.member?.id)
   const closedLanes = useUi((s) => s.laneClosed)
   const toggleLane = useUi((s) => s.toggleLane)
   if (!issues.length) return <EmptyList />
-  const canceled = issues.filter((i) => i.status === 'canceled').length
+  const shown = canceledOpen ? issues : issues.filter((i) => i.status !== 'canceled')
+  const canceled = issues.length - shown.length
   // One key column for the whole list, as wide as its widest key.
   const keyColumn = { '--keyw': `calc(${Math.max(...issues.map((i) => i.key.length))}ch + 2px)` } as CSSProperties
   return (
     <>
-      {lanes ? (
-        lanes.map((lane) => {
-          const mine = issues.filter(lane.match)
-          const lk = laneKey(scope, 'project', lane.id)
-          const closed = !!closedLanes[lk]
-          return (
-            <Fragment key={lane.id}>
+      {laneDefs(view, projectId, shown, by, me).map((lane) => {
+        const mine = shown.filter(lane.match)
+        const lk = laneKey(scope, by, lane.id)
+        const closed = !!closedLanes[lk]
+        return (
+          <Fragment key={lane.id}>
+            {by !== 'none' && (
               <LaneHeader
                 lane={lane}
-                by="project"
-                count={mine.filter((i) => canceledOpen || i.status !== 'canceled').length}
+                by={by}
+                count={mine.length}
                 closed={closed}
                 onToggle={() => toggleLane(lk)}
-                onAdd={() => requestNewIssue(undefined, lane.project)}
+                onAdd={lane.project ? () => requestNewIssue(undefined, lane.project) : undefined}
               />
-              {!closed && <StatusGroups issues={mine} scope={scope} hideEpic={hideEpic} keyColumn={keyColumn} project={lane.project} />}
-            </Fragment>
-          )
-        })
-      ) : (
-        <StatusGroups issues={issues} scope={scope} hideEpic={hideEpic} keyColumn={keyColumn} />
-      )}
-      {canceled > 0 && !canceledOpen && (
-        <button className="list-foot" onClick={() => toggleCanceled(canceledKey(scope))}>
+            )}
+            {!closed && <StatusGroups issues={mine} display={display} lane={lane} keyColumn={keyColumn} />}
+          </Fragment>
+        )
+      })}
+      {canceled > 0 && (
+        <button className="list-foot" onClick={toggleCanceled}>
           Show {canceled} canceled
         </button>
       )}
@@ -207,63 +217,56 @@ export function GroupedIssues({ issues, scope, hideEpic, lanes }: { issues: Issu
   )
 }
 
-type GroupsProps = { issues: Issue[]; scope: string; hideEpic?: boolean; keyColumn: CSSProperties; /** The project of a project lane: a drop here stays in it. */ project?: string }
+/** What the header of a status group does when pressed: Done folds, Canceled goes. The others, and one a filter asks for, stay open. */
+const foldOf = (status: Status, { toggleDone, toggleCanceled }: PageDisplay) => (status === 'done' ? toggleDone : status === 'canceled' ? toggleCanceled : undefined)
 
-function StatusGroups({ issues, scope, hideEpic, keyColumn, project }: GroupsProps) {
-  const doneOpen = useUi((s) => !!s.doneOpen[doneKey(scope)])
-  const toggleDone = useUi((s) => s.toggleDone)
-  const canceledOpen = useUi((s) => !!s.canceledOpen[canceledKey(scope)])
-  const toggleCanceled = useUi((s) => s.toggleCanceled)
+function StatusGroups({ issues, display, lane, keyColumn }: { issues: Issue[]; display: PageDisplay; lane: Lane; keyColumn: CSSProperties }) {
   const now = useNow()
   return (
     <>
-      {LIST_ORDER.filter((s) => canceledOpen || s !== 'canceled').map((s: Status) => {
+      {LIST_ORDER.filter((s) => display.canceledOpen || s !== 'canceled').map((s: Status) => {
         const items = issues.filter((i) => i.status === s).sort(byRank)
-        const isDone = s === 'done'
-        const isCanceled = s === 'canceled'
-        const open = !isDone || doneOpen
+        const open = s !== 'done' || display.doneOpen
+        const recent = s === 'done' ? doneRecent(items, now) : 0
         return (
           <section key={s} className={'lgroup' + (items.length ? '' : ' empty')} data-status={s}>
             <div className="group-h">
-              {isDone || isCanceled ? (
-                <button
-                  className="group-fold"
-                  aria-expanded={open}
-                  onClick={() => (isDone ? toggleDone(doneKey(scope)) : toggleCanceled(canceledKey(scope)))}
-                >
-                  <Chevron open={open} small />
-                  <StatusIcon status={s} />
-                  {STATUS_LABEL[s]} <span className="n">{items.length}</span>
-                </button>
-              ) : (
-                <span className="group-fold">
-                  <Chevron open small />
-                  <StatusIcon status={s} />
-                  {STATUS_LABEL[s]} <span className="n">{items.length}</span>
-                </span>
-              )}
-              {isDone && doneRecent(items, now) > 0 && (
-                <span className="group-sum">{doneRecent(items, now)} in the last 24h</span>
-              )}
-              {!isDone && !isCanceled && (
-                <button
-                  className="icon-btn group-add"
-                  data-act="new-issue"
-                  data-status={s}
-                  data-tip={`New issue in ${STATUS_LABEL[s]}`}
-                  aria-label={`New issue in ${STATUS_LABEL[s]}`}
-                  onClick={() => requestNewIssue(s, project)}
-                >
-                  <Icon name="plus" size="sm" />
-                </button>
-              )}
+              <GroupName status={s} count={items.length} open={open} onFold={foldOf(s, display)} />
+              {recent > 0 && <span className="group-sum">{recent} in the last 24h</span>}
+              {!isClosed(s) && <GroupAdd status={s} lane={lane} />}
             </div>
-            <div className={'lrows' + (open ? '' : ' collapsed')} data-status={s} data-lane={ALL_LANE} data-project={project} style={keyColumn}>
-              {open && items.map((i) => <IssueRow key={i.key} issue={i} hideEpic={hideEpic} />)}
+            <div className={'lrows' + (open ? '' : ' collapsed')} data-status={s} data-lane={lane.id} {...laneData(lane)} style={keyColumn}>
+              {open && items.map((i) => <IssueRow key={i.key} issue={i} hideEpic={display.settings.group === 'epic'} />)}
             </div>
           </section>
         )
       })}
     </>
+  )
+}
+
+function GroupName({ status, count, open, onFold }: { status: Status; count: number; open: boolean; onFold?: () => void }) {
+  const name = (
+    <>
+      <Chevron open={open} small />
+      <StatusIcon status={status} />
+      {STATUS_LABEL[status]} <span className="n">{count}</span>
+    </>
+  )
+  if (!onFold) return <span className="group-fold">{name}</span>
+  return (
+    <button className="group-fold" aria-expanded={open} onClick={onFold}>
+      {name}
+    </button>
+  )
+}
+
+/** Starts an issue with this status, in the lane's project, epic or assignee. */
+function GroupAdd({ status, lane }: { status: Status; lane: Lane }) {
+  const label = `New issue in ${STATUS_LABEL[status]}`
+  return (
+    <button className="icon-btn group-add" data-act="new-issue" data-status={status} data-tip={label} aria-label={label} onClick={() => useUi.getState().openNewIssue(status, lane.project, lane.set)}>
+      <Icon name="plus" size="sm" />
+    </button>
   )
 }

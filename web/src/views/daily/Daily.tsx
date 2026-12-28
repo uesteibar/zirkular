@@ -11,11 +11,11 @@ import { isoDay } from '../../ui/dueDate'
 import { Chevron, Icon, StatusIcon } from '../../ui/icons'
 import { useMenu } from '../../ui/menu'
 import { ProjectIcon } from '../../ui/ProjectIcon'
-import { isProjectPage, useDailyGroup, useUi } from '../../ui/state'
+import { isProjectPage, useUi } from '../../ui/state'
 import { useNow } from '../../ui/time'
 import { showUndo } from '../../ui/toast'
-import { doneKey } from '../board/lanes'
 import { pageKeysBlocked } from '../keyGuard'
+import type { PageDisplay } from '../saved/usePage'
 import { DailyRow } from './DailyRow'
 import { DayStrip } from './DayStrip'
 import { addDays, ALL_GROUP, dayIssues, dayTitle, groupDaily, mondayOf, openWork, statusBeforeDone, type DailyGroup } from './days'
@@ -30,11 +30,7 @@ const OVERDUE = 'overdue'
 
 type Props = {
   issues: Issue[]
-  /** The list's scope: its filters and its "Show done issues" switch. */
-  scope: string
-  /** The page whose layout and grouping this is. */
-  page: string
-  hideEpic?: boolean
+  display: PageDisplay
   /**
    * The copies recurring issues will make, shown on their days: `project` narrows what is asked for, and `narrow`
    * keeps what the page lists, the same scope and filters as its issues, read on each copy's template.
@@ -46,7 +42,8 @@ type Props = {
  * The Daily layout: one day's issues under a week strip that opens into the month. Today also lists what is
  * overdue; the day's done issues fold into Completed when done issues are shown. Undated issues never show.
  */
-export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) {
+export function Daily({ issues: real, display, upcoming }: Props) {
+  const { scope, settings, doneAsked } = display
   const now = useNow()
   const today = isoDay(new Date(now))
   // No pick follows today, so an open page rolls over at midnight.
@@ -54,9 +51,11 @@ export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) 
   const day = picked ?? today
   const todayAsked = useUi((s) => s.todayAsked)
   useEffect(() => setPicked(null), [todayAsked])
-  const by = useDailyGroup(page)
-  const showDone = useUi((s) => !!s.doneOpen[doneKey(scope)])
-  const [completedOpen, setCompletedOpen] = useState(false)
+  const by = settings.daily_group
+  const showDone = settings.done || doneAsked
+  // Folded until opened, unless a filter asks for Done by name.
+  const [completedPressed, setCompletedPressed] = useState<boolean | null>(null)
+  const completedOpen = completedPressed ?? doneAsked
   // Rows on their way out keep their place, as they were, until they have folded.
   const [leaving, setLeaving] = useState<Record<string, { was: Issue; to: Status }>>({})
   const me = useSession((s) => s.member!.id)
@@ -122,7 +121,7 @@ export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) 
   const rows = (items: Issue[], hideProject: boolean) =>
     items.map((i) =>
       isUpcoming(i) ? (
-        <UpcomingRow key={i.key} issue={i} today={today} hideProject={hideProject} hideEpic={hideEpic} />
+        <UpcomingRow key={i.key} issue={i} today={today} hideProject={hideProject} />
       ) : (
         <DailyRow
           key={i.key}
@@ -132,12 +131,11 @@ export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) 
           onToggle={toggle}
           onGone={gone}
           hideProject={hideProject}
-          hideEpic={hideEpic}
         />
       ),
     )
   // The project chip says nothing on a project page, or under its own project's header.
-  const oneProject = isProjectPage(page)
+  const oneProject = isProjectPage(scope)
   const byProject = oneProject || by === 'project'
   const nothing = !list.overdue.length && !list.open.length
 
@@ -167,7 +165,7 @@ export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) 
           {showDone && list.done.length > 0 && (
             <section className="dgroup" data-group="completed">
               <div className="group-h">
-                <button className="group-fold" aria-expanded={completedOpen} onClick={() => setCompletedOpen((o) => !o)}>
+                <button className="group-fold" aria-expanded={completedOpen} onClick={() => setCompletedPressed(!completedOpen)}>
                   <Chevron open={completedOpen} small />
                   <StatusIcon status="done" />
                   Completed <span className="n">{list.done.length}</span>

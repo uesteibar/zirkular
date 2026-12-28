@@ -11,38 +11,39 @@ import { Icon, StatusIcon } from '../../ui/icons'
 import { AvById, useMember } from '../../ui/people'
 import { ProjectIcon } from '../../ui/ProjectIcon'
 import { isMobile, useUi } from '../../ui/state'
+import type { PageDisplay } from '../saved/usePage'
 import { useNow } from '../../ui/time'
 import { DueChip } from '../DueChip'
 import { MenuButton, PausedMark, WaitingMark } from '../IssueRow'
 import { ParentCrumb, RelationMarks, useHasMarks } from '../issue/RelationMarks'
 import { LaneHeader } from './LaneHeader'
-import { BOARD_COLUMNS, canceledKey, doneKey, laneDefs, laneKey, openingColumn, type Grouping, type Lane } from './lanes'
+import { BOARD_COLUMNS, laneData, laneDefs, laneKey, openingColumn } from './lanes'
 
 /** Done sits narrow until opened. */
 const CANCELED: Status = 'canceled'
 
 /** Without a `projectId` the board shows every project the member sees. */
-type Props = { projectId?: string; scope: string; issues: Issue[]; by: Grouping; hideEpic: boolean }
+type Props = { projectId?: string; issues: Issue[]; display: PageDisplay }
 
-export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
+export function Board({ projectId, issues, display }: Props) {
+  const { scope, doneOpen, toggleDone, canceledOpen, toggleCanceled } = display
+  const by = display.settings.group
+  // Under its epic's header a card does not say its epic again.
+  const hideEpic = by === 'epic'
   const view = useReplica((s) => s.view)
-  const doneOpen = useUi((s) => !!s.doneOpen[doneKey(scope)])
   const closedLanes = useUi((s) => s.laneClosed)
-  const toggleDone = useUi((s) => s.toggleDone)
-  const canceledOpen = useUi((s) => !!s.canceledOpen[canceledKey(scope)])
-  const toggleCanceled = useUi((s) => s.toggleCanceled)
   const toggleLane = useUi((s) => s.toggleLane)
   const now = useNow()
-  const doneId = doneKey(scope)
   const me = useSession((s) => s.member?.id)
-  const lanes = laneDefs(view, projectId, issues, by, me)
+  const shown = canceledOpen ? issues : issues.filter((i) => i.status !== CANCELED)
+  const lanes = laneDefs(view, projectId, shown, by, me)
   // Cards of different projects share a lane unless the lanes are the projects.
   const withProject = !projectId && by !== 'project'
   const columns = canceledOpen ? [...BOARD_COLUMNS, CANCELED] : BOARD_COLUMNS
   const template = columns.map((s) => (s === 'done' && !doneOpen ? 'var(--donew)' : 'minmax(var(--colmin), var(--colmax))')).join(' ')
   const open = columns.length - (doneOpen ? 0 : 1)
   const minWidth = `calc(${open} * var(--colmin) + ${doneOpen ? 0 : 1} * var(--donew) + ${columns.length - 1} * var(--colgap) + 2 * var(--pad))`
-  const canceled = issues.filter((i) => i.status === 'canceled').length
+  const canceled = issues.length - shown.length
 
   // A phone shows one column: open on the first that has something. Only as the board opens, so nothing
   // that changes later moves it.
@@ -66,12 +67,13 @@ export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
                 className="kh-toggle"
                 aria-expanded={doneOpen}
                 title={`${doneOpen ? 'Collapse' : 'Expand'} Done`}
-                onClick={() => toggleDone(doneId)}
+                disabled={!toggleDone}
+                onClick={toggleDone}
               >
                 <StatusIcon status={s} />
                 <span>{STATUS_LABEL[s]}</span>
                 <span className="n">{n}</span>
-                <Icon name={doneOpen ? 'chevron-right' : 'chevron-down'} size="sm" />
+                {toggleDone && <Icon name={doneOpen ? 'chevron-right' : 'chevron-down'} size="sm" />}
               </button>
             </div>
           ) : s === CANCELED ? (
@@ -80,12 +82,13 @@ export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
                 className="kh-toggle"
                 aria-expanded
                 title="Hide Canceled"
-                onClick={() => toggleCanceled(canceledKey(scope))}
+                disabled={!toggleCanceled}
+                onClick={toggleCanceled}
               >
                 <StatusIcon status={s} />
                 <span>{STATUS_LABEL[s]}</span>
                 <span className="n">{n}</span>
-                <Icon name="chevron-right" size="sm" />
+                {toggleCanceled && <Icon name="chevron-right" size="sm" />}
               </button>
             </div>
           ) : (
@@ -107,7 +110,7 @@ export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
           )
         })}
         {lanes.map((lane) => {
-          const items = issues.filter((i) => (canceledOpen || i.status !== 'canceled') && lane.match(i))
+          const items = shown.filter(lane.match)
           const lk = laneKey(scope, by, lane.id)
           const closed = !!closedLanes[lk]
           return (
@@ -129,7 +132,7 @@ export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
                     return (
                       <div key={s} className="kcell kcell-done" data-status="done" data-lane={lane.id} {...laneData(lane)}>
                         {cell.length > 0 && (
-                          <button className="done-sum" onClick={() => toggleDone(doneId)}>
+                          <button className="done-sum" onClick={toggleDone}>
                             {cell.length} done
                             {doneRecent(cell, now) > 0 && <span>{doneRecent(cell, now)} in the last 24h</span>}
                           </button>
@@ -148,20 +151,13 @@ export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
           )
         })}
       </div>
-      {canceled > 0 && !canceledOpen && (
-        <button className="k-foot" onClick={() => toggleCanceled(canceledKey(scope))}>
+      {canceled > 0 && (
+        <button className="k-foot" onClick={toggleCanceled}>
           Show {canceled} canceled
         </button>
       )}
     </div>
   )
-}
-
-/** What a drop on a lane's cells sets (the epic or the assignee the lane stands for), or stays within (its project). */
-function laneData(lane: Lane) {
-  const [field, value] = Object.entries(lane.set ?? {})[0] ?? []
-  if (lane.project) return { 'data-project': lane.project }
-  return field ? { 'data-set-field': field, 'data-set-value': (value as string | null) ?? '' } : {}
 }
 
 export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic: boolean; /** Draw the project icon by the key, where the lane does not say the project. */ withProject?: boolean }) {

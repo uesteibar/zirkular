@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Occurrence } from '../../api'
 import type { Issue, Recurrence } from '../../replica/types'
-import { applyFilters, NO_FILTERS } from '../filters'
+import type { ViewFilter } from '../../replica/types'
+import { letsThrough } from '../filters'
 import { dayIssues, groupDaily, openWork } from './days'
 import { isUpcoming, upcomingIssues, upcomingNote, upcomingTip } from './upcoming'
 
@@ -116,8 +117,9 @@ describe('the upcoming copies Daily shows', () => {
       recurrences: byId(report, anas),
       issues: {},
     })
-    expect(applyFilters(rows, { ...NO_FILTERS, assignee: [ANA] }).map((r) => r.recurrence_id)).toEqual([anas.id])
-    expect(applyFilters(rows, { ...NO_FILTERS, label: ['ops'] }).map((r) => r.recurrence_id)).toEqual([report.id])
+    const held = (filter: ViewFilter) => rows.filter(letsThrough({ filters: [filter], sub_issues: true }, [], { me: ANA, now: 0 })).map((r) => r.recurrence_id)
+    expect(held({ field: 'assignee', op: 'is', values: ['me'] })).toEqual([anas.id])
+    expect(held({ field: 'label', op: 'is', values: ['ops'] })).toEqual([report.id])
   })
 })
 

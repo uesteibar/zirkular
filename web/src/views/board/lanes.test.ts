@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EMPTY_REPLICA, type Issue, type Member, type Replica } from '../../replica/types'
-import { BOARD_COLUMNS, effectiveGrouping, laneDefs, NO_LANE, openingColumn } from './lanes'
+import { BOARD_COLUMNS, laneDefs, NO_LANE, openingColumn } from './lanes'
 
 const member = (id: string, kind: Member['kind'], created_at: number): Member =>
   ({ id, name: id.toUpperCase(), short: id, kind, created_at, revoked_at: null }) as unknown as Member
@@ -24,7 +24,6 @@ const r: Replica = {
 const issues = [
   issue('A', { epic_id: 'e1', assignee_id: 'ane' }),
   issue('B', { assignee_id: 'ag' }),
-  issue('C', { epic_id: 'e2', assignee_id: 'unai', status: 'canceled' }),
 ]
 
 describe('laneDefs', () => {
@@ -32,7 +31,7 @@ describe('laneDefs', () => {
     expect(laneDefs(r, 'p', issues, 'none').map((l) => l.id)).toEqual(['_all'])
   })
 
-  it('splits by epic, leaves out lanes without live issues, and ends with no epic', () => {
+  it('splits by epic, leaves out lanes with no issue, and ends with no epic', () => {
     const lanes = laneDefs(r, 'p', issues, 'epic')
     expect(lanes.map((l) => l.id)).toEqual(['e1', NO_LANE])
     expect(lanes[0]!.set).toEqual({ epic_id: 'e1' })
@@ -43,6 +42,11 @@ describe('laneDefs', () => {
     const lanes = laneDefs(r, 'p', [...issues, issue('D', {})], 'assignee')
     expect(lanes.map((l) => l.id)).toEqual(['ane', 'ag', NO_LANE])
     expect(lanes[0]!.set).toEqual({ assignee_id: 'ane' })
+  })
+
+  it('keeps a lane whose only issue is canceled, on a page that shows it', () => {
+    const canceled = issue('C', { epic_id: 'e2', status: 'canceled' })
+    expect(laneDefs(r, 'p', [canceled], 'epic').map((l) => l.id)).toEqual(['e2'])
   })
 
   it('matches the issues of its lane', () => {
@@ -62,10 +66,9 @@ describe('laneDefs by project', () => {
     issue('A', { project_id: 'p' }),
     issue('B', { project_id: 'q', status: 'done' }),
     issue('C', { project_id: 'mine' }),
-    issue('D', { project_id: 'idle', status: 'canceled' }),
   ]
 
-  it('has a lane per project with live issues, the personal project first, then in creation order', () => {
+  it('has a lane per project with issues, the personal project first, then in creation order', () => {
     const lanes = laneDefs(all, undefined, across, 'project', 'ane')
     expect(lanes.map((l) => l.id)).toEqual(['mine', 'p', 'q'])
     expect(lanes.map((l) => l.label)).toEqual(['Personal', 'Zirkular', 'Site'])
@@ -87,14 +90,6 @@ describe('laneDefs by project', () => {
   it('still splits by assignee across projects', () => {
     const lanes = laneDefs(all, undefined, [...across, issue('E', { project_id: 'q', assignee_id: 'ag' })], 'assignee', 'ane')
     expect(lanes.map((l) => l.id)).toEqual(['ag', NO_LANE])
-  })
-})
-
-describe('effectiveGrouping', () => {
-  it('turns epic lanes off on an epic page', () => {
-    expect(effectiveGrouping('epic', true)).toBe('none')
-    expect(effectiveGrouping('assignee', true)).toBe('assignee')
-    expect(effectiveGrouping('epic', false)).toBe('epic')
   })
 })
 

@@ -8,39 +8,40 @@ import { useSession } from '../session'
 import { NewIssueButton, Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
 import { Icon } from '../ui/icons'
-import { MY_PAGE, useLayout, useUi } from '../ui/state'
+import { MY_PAGE, useUi } from '../ui/state'
 import type { Issue, Project } from '../replica/types'
 import { openProjectMenu, useRowMenu } from '../shell/projectMenu'
 import { GroupedIssues } from './IssueRow'
 import { Daily } from './daily/Daily'
+import { usePage } from './saved/usePage'
 import { DisplayButton } from './ViewControls'
 import { useFlash } from './flash'
 
-const MY_SCOPE = 'my'
+const MINE = { projectId: MY_PAGE, viewId: null }
 
 export function MyIssues() {
   const me = useSession((s) => s.member!.id)
   // Mine: assigned to me, as an issue or as the template of the copies a recurring issue will make.
   const narrow = (list: Issue[]) => list.filter((i) => i.assignee_id === me)
   const issues = useReplica(useShallow((s) => narrow(issuesOf(s.view))))
-  const layout = useLayout(MY_PAGE)
+  const { display } = usePage(MINE)
   useFlash()
   const right = (
     <>
-      <DisplayButton scope={MY_SCOPE} page={MY_PAGE} onEpic={false} noSubIssues />
+      <DisplayButton display={display} />
       <NewIssueButton iconOnly />
     </>
   )
   return (
     <>
       <Topbar crumbs={<b>My issues</b>} right={right} root />
-      {layout === 'daily' ? (
+      {display.settings.layout === 'daily' ? (
         <div className="content dailyc">
-          <Daily issues={issues} scope={MY_SCOPE} page={MY_PAGE} upcoming={{ narrow }} />
+          <Daily issues={issues} display={display} upcoming={{ narrow }} />
         </div>
       ) : (
         <div className="content" id="list">
-          <GroupedIssues issues={issues} scope={MY_SCOPE} />
+          <GroupedIssues issues={issues} display={display} />
         </div>
       )}
     </>
