@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { isPersonal } from '../replica/personal'
 import { openPersonalMenu } from './personalProject'
-import { ARCHIVED_EPICS, archivedEpicsItem, openArchivedEpics } from './archivedEpicsItem'
+import { EPICS, epicsItem, openEpics } from './epicsItem'
 import { openRecurring, RECURRING, recurringItem } from './recurringItem'
 import { ALLOWED_AGENTS, choosesAgents, openAgentsMenu } from './allowedAgents'
 import { useSession } from '../session'
@@ -36,7 +36,7 @@ export function openProjectMenu(id: string, anchor: Element) {
       { id: CHANGE_ICON, label: 'Change icon…', lead: <Icon name="shapes" size="sm" /> },
       ...(project && choosesAgents(project, useSession.getState().member) ? [{ id: AGENTS, label: ALLOWED_AGENTS, lead: <Icon name="plug" size="sm" /> }] : []),
       ...recurringItem(id),
-      ...archivedEpicsItem(id),
+      ...epicsItem(id),
       ...(targetsNow().length ? [{ id: TRANSFER, label: 'Transfer to workspace…', lead: <Icon name="move-right" size="sm" /> }] : []),
       {
         id: DELETE,
@@ -50,7 +50,7 @@ export function openProjectMenu(id: string, anchor: Element) {
       if (item === RENAME) ui.setRenaming(id)
       // The menu closes right after this runs, and would close the picker with it.
       else if (item === CHANGE_ICON) setTimeout(() => openIconPicker(id, anchor))
-      else if (item === ARCHIVED_EPICS) openArchivedEpics(id)
+      else if (item === EPICS) openEpics(id)
       else if (item === RECURRING) openRecurring(id)
       // The menu closes right after this runs, and would close the picker with it.
       else if (item === AGENTS) setTimeout(() => openAgentsMenu(id, anchor))

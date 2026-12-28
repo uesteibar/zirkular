@@ -6,7 +6,7 @@ import { path, SECTION } from './routes'
 export const PALETTE_ISSUES = 6
 export const PALETTE_ISSUES_SEARCHING = 12
 
-type CommandId = 'decisions' | 'inbox' | 'pulse' | 'my' | 'daily' | 'projects' | 'all' | 'members' | 'profile' | 'settings' | 'notification-settings' | 'device-settings' | 'members-roles' | 'recurring' | 'archived-epics' | 'new-issue' | 'new-project' | 'connect' | 'delete-issue' | 'edit-title' | 'edit-description' | 'create-epic' | 'add-sub-issue'
+type CommandId = 'decisions' | 'inbox' | 'pulse' | 'my' | 'daily' | 'projects' | 'all' | 'members' | 'profile' | 'settings' | 'notification-settings' | 'device-settings' | 'members-roles' | 'recurring' | 'epics' | 'new-issue' | 'new-project' | 'connect' | 'delete-issue' | 'edit-title' | 'edit-description' | 'create-epic' | 'add-sub-issue'
 
 /** `searchOnly` entries show only once something is typed. */
 export type Command = { id: CommandId; label: string; icon: string; to?: () => string; hint?: string; searchOnly?: boolean }
@@ -33,7 +33,7 @@ const pages = (memberId: string): Command[] => [
 
 const projectPages = (projectId: string): Command[] => [
   goTo('recurring', 'Recurring issues', 'repeat', () => path.recurring(projectId), searched),
-  goTo('archived-epics', 'Archived epics', 'archive', () => path.archivedEpics(projectId), searched),
+  goTo('epics', 'Epics', 'layers', () => path.epics(projectId), searched),
 ]
 
 const CREATE: Command[] = [

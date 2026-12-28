@@ -47,11 +47,11 @@ describe('the menu of a shared project', () => {
 
   it('offers Change icon… and Allowed agents between Rename and Delete project… to a human, and not to an agent', () => {
     openProjectMenu('p1', anchor)
-    expect(menu().items.map((i) => i.label)).toEqual(['Rename', 'Change icon…', 'Allowed agents', 'Recurring (0)', 'Delete project…'])
+    expect(menu().items.map((i) => i.label)).toEqual(['Rename', 'Change icon…', 'Allowed agents', 'Recurring (0)', 'Epics (0)', 'Delete project…'])
     useMenu.setState({ menu: null, lastClosed: null })
     useSession.setState({ member: { id: 'a1', kind: 'agent' } as Member })
     openProjectMenu('p1', anchor)
-    expect(menu().items.map((i) => i.label)).toEqual(['Rename', 'Change icon…', 'Recurring (0)', 'Delete project…'])
+    expect(menu().items.map((i) => i.label)).toEqual(['Rename', 'Change icon…', 'Recurring (0)', 'Epics (0)', 'Delete project…'])
   })
 
   it('opens a picker with All agents first, all ticked; unticking one agent leaves it to the others in one request', async () => {
@@ -71,7 +71,7 @@ describe('the menu of a shared project', () => {
   })
 })
 
-describe('the Archived epics item of a project menu', () => {
+describe('the Epics item of a project menu', () => {
   const labels = () => menu().items.map((i) => i.label)
   const withEpic = (archived: boolean) => {
     const base = applyEvents(EMPTY_REPLICA, [
@@ -86,18 +86,18 @@ describe('the Archived epics item of a project menu', () => {
   }
   afterEach(() => closeMenu())
 
-  it('shows with the count, only when there are archived epics, and opens the list', () => {
+  it('counts the live ones, shows even at none, and opens the list', () => {
     const go = vi.fn()
     setNavigator(go)
     withEpic(false)
     openProjectMenu('p1', anchor)
-    expect(labels()).toEqual(['Rename', 'Change icon…', 'Allowed agents', 'Recurring (0)', 'Delete project…'])
+    expect(labels()).toContain('Epics (1)')
     closeMenu()
     withEpic(true)
     openProjectMenu('p1', anchor)
-    expect(labels()).toContain('Archived epics (1)')
-    pickRow(menu().items.find((i) => i.label === 'Archived epics (1)')!.id)
-    expect(go).toHaveBeenCalledWith(path.archivedEpics('p1'))
+    expect(labels()).toContain('Epics (0)')
+    pickRow(menu().items.find((i) => i.label === 'Epics (0)')!.id)
+    expect(go).toHaveBeenCalledWith(path.epics('p1'))
   })
 })
 
