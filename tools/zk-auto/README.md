@@ -269,7 +269,7 @@ Last the outcome:
 ```
 
 - `ended`: the turn is over. The claim stays.
-- `asking`: the session waits on a person inside the harness. The claim stays, and comments and mentions wait until `sessions` says it no longer asks.
+- `asking`: the session waits on a person inside the harness. The claim stays, and comments and mentions wait until `sessions` says it no longer asks. zk-auto posts one comment on the issue with the `reason` (optional), the link of the claim, and a mention of the issue's creator, else a workspace owner, if that is a person.
 - `usage_limit`: the model provider refused. `resets_at` (optional) is in seconds since 1970. See [Usage limit](#usage-limit).
 - `failed`: zk-auto releases the claim, says the `reason` and waits before the next try (see [Failed turns](#failed-turns)).
 
@@ -371,6 +371,7 @@ if __name__ == "__main__":
 - Hermes titles are unique, archived sessions included, so a reopened issue's new session would find its title taken by the session archived at Done. The adapter then renames the archived session with that exact title, and every archived session whose title starts with `<title> #`, ASCII case ignored (a resume by title, `chat -c`, would pick the newest of those over the title itself, matched the same way), to `<title> (archived <last 8 characters of its id>)`, and titles the new session once more. Live sessions are never renamed: when a live one holds the title, the new session stays untitled, as before, and a live `<title> #…` still wins the resume. `harness.log` says what was renamed, or why not.
 - Two runs never create the same project: they take turns on `<profile home>/cache/zk-auto/projects.lock`.
 - `--model`, `provider` and `reasoning` become `hermes chat -m`, `--provider` and `--reasoning`.
+- A turn that needs a person (an OK for a protected file) makes `hermes chat` exit 3 while the gateway keeps the turn. The adapter reads Hermes' `session_admissions` table (a private schema): a session is `asking` while it has a one-shot turn `queued` or `started`. Exit 3 with no such turn is `failed`, with Hermes' words on how to recover.
 - A usage limit is a non-zero exit whose last stream-json `result` record says HTTP 429, "rate limit", "rate-limited", "usage limit" or "spend limit" in `text` or `error`.
 - The reset time is `failure_resets_at` (an epoch) if the record has it, else the "(in 1h 01m)" of the sentence "Limit resets at HH:MM (in 1h 01m).", else the next HH:MM in local time. That sentence is Hermes's own wording, not a documented contract. If it changes, zk-auto falls back to the backoff below.
 
