@@ -132,6 +132,8 @@ fun NavGraphBuilder.projectPages(
                 back = { nav.popBackStack() },
                 project = routes::backToProject,
                 epic = { project, epic -> routes.showEpic(tools, project, epic) },
+                member = { nav.navigate("member/$it") },
+                issue = { nav.navigate("issue/$it") },
             )
             EpicsScreen(entry.arguments?.getString(ID).orEmpty(), tools.replica, tools.writes, tools.toasts, tools.writeScope, remember(entry) { to })
         }

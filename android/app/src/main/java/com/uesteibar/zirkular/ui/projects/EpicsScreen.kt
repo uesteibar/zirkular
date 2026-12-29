@@ -25,11 +25,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
@@ -38,6 +41,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.archivedEpics
 import com.uesteibar.zirkular.replica.projectEpics
+import com.uesteibar.zirkular.ui.components.Clamp
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkLargeTitleScaffold
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
@@ -50,7 +54,9 @@ import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
-import com.uesteibar.zirkular.ui.inbox.mentionPlainText
+import com.uesteibar.zirkular.ui.markdown.Markdown
+import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
+import com.uesteibar.zirkular.ui.markdown.codeCopier
 import com.uesteibar.zirkular.ui.shell.PillClearance
 import com.uesteibar.zirkular.ui.shell.pillContentPadding
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -61,9 +67,17 @@ import kotlinx.coroutines.launch
 private const val DISABLED_ALPHA = 0.4f
 private const val EPICS = "Epics"
 private const val NEW_EPIC = "New epic"
+/** Longest a description shows before it is cut. */
+private const val DESCRIPTION_LINES = 4
 
 /** Where the Epics page leads. */
-class EpicsNav(val back: () -> Unit, val project: (String) -> Unit, val epic: (projectId: String, epicId: String) -> Unit)
+class EpicsNav(
+    val back: () -> Unit,
+    val project: (String) -> Unit,
+    val epic: (projectId: String, epicId: String) -> Unit,
+    val member: (String) -> Unit,
+    val issue: (String) -> Unit,
+)
 
 /**
  * The epics of one project (`project/{id}/epics`): the live ones with how far along they are, then the archived ones.
@@ -87,18 +101,21 @@ fun EpicsScreen(
         ProjectMissing(state.caughtUp, state, onRetry = { local.launch { replica.catchUp() } }, onBack = nav.back)
         return
     }
-    val events = remember(replica, project, actions, mgmt, nav) {
+    val credentials = replica.activeSession()?.credentials
+    val links = descriptionLinks(nav, toastState)
+    val events = remember(replica, project, actions, mgmt, nav, credentials, links) {
         EpicRowEvents(
             onOpen = { nav.epic(project.id, it.id) },
             onAction = { epic, action -> handleEpicMenuAction(action, epic, replica.state.value.view, mgmt, actions) },
             onUnarchive = actions::toggleEpicArchived,
+            description = { epic, view -> EpicDescription(epic.description, view, credentials, links) },
         )
     }
     EpicList(project, state, nav, onNew = { mgmt.creatingEpicProjectId = project.id }, events)
     ProjectManagementOverlays(
         state = mgmt,
         replica = state.view,
-        credentials = replica.activeSession()?.credentials,
+        credentials = credentials,
         writeRefusedReason = state.writeRefusedReason,
         actions = actions,
         onEpicCreated = { nav.epic(it.projectId, it.id) },
@@ -109,7 +126,25 @@ private class EpicRowEvents(
     val onOpen: (Epic) -> Unit,
     val onAction: (Epic, EpicMenuAction) -> Unit,
     val onUnarchive: (Epic) -> Unit,
+    /** Reads the description in the row: what is not a link in it opens the epic, as the rest of the row does. */
+    val description: @Composable (Epic, Replica) -> Unit,
 )
+
+/** Files belong to issues, so a description has no picture to open. */
+@Composable
+private fun descriptionLinks(nav: EpicsNav, toasts: ZkToastState): MarkdownLinks {
+    val uri = LocalUriHandler.current
+    val context = LocalContext.current
+    return remember(nav, toasts, uri, context) {
+        MarkdownLinks(nav.member, nav.project, nav.issue, { runCatching { uri.openUri(it) } }, {}, codeCopier(context) { toasts.show(it) })
+    }
+}
+
+@Composable
+private fun EpicDescription(text: String, view: Replica, credentials: Credentials?, links: MarkdownLinks) {
+    val style = Zk.type.secondary.copy(color = Zk.colors.t3)
+    Clamp(DESCRIPTION_LINES, lineHeight = style.lineHeight) { Markdown(text, view, credentials, links, style = style) }
+}
 
 @Composable
 private fun EpicList(project: Project, state: ReplicaState, nav: EpicsNav, onNew: () -> Unit, on: EpicRowEvents) {
@@ -139,7 +174,7 @@ private fun EpicList(project: Project, state: ReplicaState, nav: EpicsNav, onNew
 private fun LazyListScope.epicRows(live: List<Epic>, archived: List<Epic>, view: Replica, refused: String?, onNew: () -> Unit, on: EpicRowEvents) {
     item("new") { NewEpicRow(enabled = refused == null, onNew) }
     items(live, key = { it.id }) { epic ->
-        LiveEpicRow(epic, view, refused, onOpen = { on.onOpen(epic) }, onAction = { on.onAction(epic, it) })
+        LiveEpicRow(epic, view, refused, on.description, onOpen = { on.onOpen(epic) }, onAction = { on.onAction(epic, it) })
     }
     if (archived.isEmpty()) return
     item("archived") { ZkSectionHeader("Archived") }
@@ -207,7 +242,14 @@ private fun EpicIcon(icon: ImageVector) = Box(Modifier.width(28.dp), contentAlig
 }
 
 @Composable
-private fun LiveEpicRow(epic: Epic, view: Replica, refused: String?, onOpen: () -> Unit, onAction: (EpicMenuAction) -> Unit) {
+private fun LiveEpicRow(
+    epic: Epic,
+    view: Replica,
+    refused: String?,
+    description: @Composable (Epic, Replica) -> Unit,
+    onOpen: () -> Unit,
+    onAction: (EpicMenuAction) -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -218,7 +260,7 @@ private fun LiveEpicRow(epic: Epic, view: Replica, refused: String?, onOpen: () 
         EpicIcon(ZkIcons.Layers)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             ZkText(epic.name, maxLines = 2)
-            if (epic.description.isNotBlank()) ZkText(mentionPlainText(epic.description, view), style = Zk.type.secondary, color = Zk.colors.t3, maxLines = 2)
+            if (epic.description.isNotBlank()) description(epic, view)
             EpicProgressMark(remember(view, epic) { progressOf(view, epic) })
         }
         EpicMenuButton(epic, inAList = false, refused, onAction)
