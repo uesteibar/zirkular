@@ -2,7 +2,8 @@
    The panel stands under the bar, where the Mac app has its window buttons. Until an agent is in, the app behind it is a
    picture; from then on both work side by side. */
 .frame{--su-w:0px;--su-glide:.8s var(--ease)}
-.frame:has(> .su-panel){--su-w:min(520px,100vw - 220px);overflow:hidden}
+/* `clip`, not `hidden`: a page that brings something into view must not scroll the panel away. */
+.frame:has(> .su-panel){--su-w:min(520px,100vw - 220px);overflow:clip}
 .frame:has(> .su-panel.docked){--su-w:372px}
 @media (min-width:761px) and (max-width:1360px){.frame:has(> .su-panel.docked){--su-w:324px}}
 .frame > :is(.su-panel,.app){grid-area:2 / 1}
