@@ -137,6 +137,79 @@
 .menu .mi.wraps .mi-l{white-space:normal;line-height:18px;text-box:normal;padding:0;margin:0;text-wrap:pretty}
 .menu .mi.wraps .mi-lead{width:16px;height:18px}
 
+/* The page of a phone (Page.tsx). Its foot is the tab bar, or the keyboard when that is higher. */
+.su-page{position:fixed;left:0;right:0;top:0;bottom:max(calc(58px + env(safe-area-inset-bottom)),var(--kb,0px));z-index:20;display:flex;flex-direction:column;background:#fff;padding-top:env(safe-area-inset-top)}
+.su-page > header{flex:none;display:flex;align-items:center;justify-content:space-between;height:50px;padding:0 6px 0 16px;border-bottom:1px solid var(--line)}
+.su-page > header b{font-weight:600}
+.su-page > header button{min-width:44px;min-height:44px;padding:0 12px;border:0;background:none;color:var(--t3);cursor:pointer}
+.su-page-body{flex:1;min-height:0;overflow:auto;padding:22px 20px 28px}
+body:has(.open-app) .su-page-body{padding-bottom:92px}
+body:has(.su-page) .wn-place{display:none}
+.su-page h2{margin:0;text-wrap:pretty}
+.su-page h2:focus-visible{outline:none}
+.su-page p{margin:0;text-wrap:pretty}
+.su-page .su-fork h2{font-size:23px;line-height:1.22;letter-spacing:-.022em;font-weight:600;text-wrap:balance}
+.su-page .su-fork p{margin:8px 0 22px;font-size:15px;line-height:1.5;color:var(--t3)}
+.su-page .su-way{grid-template-columns:44px minmax(0,1fr) 18px}
+.su-page .su-way:active{background:var(--hover)}
+.su-page .su-way > .i{width:18px;height:18px;color:var(--t4)}
+.su-page .su-tile{width:44px;height:44px;border-radius:12px}
+.su-page .su-tile .i{width:18px;height:18px}
+.su-page .su-way.agent .su-tile svg{width:26px;height:26px}
+.su-page .su-way-text b{font-size:15.5px;font-weight:600}
+.su-page .su-way-text small{font-size:13.5px;line-height:1.42}
+.su-page-steps{list-style:none;margin:0;padding:0}
+.su-page-steps > li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:14px;padding-bottom:20px}
+.su-page-steps > li > i{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line2);font:500 12.5px/1 var(--font);color:var(--t3)}
+.su-page-steps > li.su-now > i{box-shadow:none;background:var(--ink);color:#fff}
+.su-page-steps > li.done > i{box-shadow:none;background:var(--hover);color:var(--t2)}
+.su-page-steps > li > i .i{width:14px;height:14px;stroke-width:2.2}
+.su-page-steps > li > span{font-size:15px;line-height:24px;font-weight:500;color:var(--t3);text-wrap:pretty}
+.su-page-steps h2{font-size:18px;line-height:24px;font-weight:600;letter-spacing:-.012em}
+.su-page-steps p{margin:5px 0 14px;font-size:15px;line-height:1.5;color:var(--t2)}
+.su-page-steps p b{font-weight:600;color:var(--t1)}
+.su-page-steps p.su-fine{margin:14px 0 0;font-size:13px;color:var(--t3)}
+.su-page .btn{min-width:44px;height:auto;min-height:46px;padding:0 18px;border:0;border-radius:11px;box-shadow:inset 0 0 0 1px var(--line2);font-size:15px;gap:8px}
+.su-page .btn.primary{background:var(--ink);box-shadow:none}
+.su-page .btn:disabled{opacity:.35}
+.su-page .btn.primary:disabled{background:var(--ink);color:#fff;opacity:.35}
+.su-page .btn .i{width:18px;height:18px}
+.su-page .su-wide{display:flex;width:100%}
+.su-page p.su-fine + .btn{margin-top:12px}
+.su-send > span{display:block;padding:12px 13px;border-radius:11px;background:var(--hover);font:13px/1.55 var(--mono);overflow-wrap:anywhere}
+.su-send > span b{display:inline-block;max-width:100%;font-weight:400}
+.su-send > div{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:10px}
+.su-send > div > :only-child{grid-column:1/-1}
+.su-send + .btn{margin-top:14px}
+.su-page .su-wait{align-items:center;gap:9px;font-size:14px}
+.su-page .su-wait .pulse{width:7px;height:7px;margin:0;background:var(--ink)}
+.su-page input{box-sizing:border-box;display:block;width:100%;height:46px;padding:0 13px;border:0;border-radius:11px;background:var(--hover);font:inherit;font-size:16px;color:var(--t1)}
+.su-page input:focus{outline:none;background:#fff;box-shadow:inset 0 0 0 1.5px var(--ink)}
+.su-page input::placeholder{color:var(--t4)}
+.su-page input + .btn,.su-page [role=alert] + .btn{margin-top:10px}
+.su-page [role=alert].su-fine{margin-top:10px}
+.su-page .su-paste .btn{min-height:44px}
+.su-page .su-add{position:relative;display:block;height:auto;margin:0 0 12px;padding:0;background:none;box-shadow:none}
+.su-page .su-add input{all:revert;box-sizing:border-box;display:block;width:100%;height:46px;padding:0 50px 0 13px;border:0;border-radius:11px;background:var(--hover);font:inherit;font-size:16px;color:var(--t1)}
+.su-page .su-add input:focus{outline:none;background:#fff;box-shadow:inset 0 0 0 1.5px var(--ink)}
+.su-page .su-add button{position:absolute;right:3px;top:1px;display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;background:none;color:var(--t2);cursor:pointer}
+.su-page-steps ul{list-style:none;margin:0 0 12px;padding:0}
+.su-page-steps ul:empty{display:none}
+.su-page-steps ul li{display:flex;align-items:center;gap:10px;min-height:40px;font-size:15px;border-bottom:1px solid var(--line)}
+.su-page-steps ul li svg{flex:none;width:14px;height:14px}
+.su-page .su-back{display:inline-flex;align-items:center;min-width:44px;height:44px;margin:0 0 0 -4px;padding:0 4px;font-size:15px}
+.su-page .su-end{margin:0;padding:0;animation:none}
+.su-page .su-end > i{display:grid;place-items:center;width:44px;height:44px;margin-bottom:16px;border-radius:50%;background:var(--ink);color:#fff}
+.su-page .su-end h2{font-size:23px;line-height:1.22;letter-spacing:-.022em;font-weight:600}
+.su-page .su-end p{margin:8px 0 22px;font-size:15px;line-height:1.5;color:var(--t3)}
+.su-page .su-end p b{font-weight:500;color:var(--t1)}
+.su-page .su-end .btn{height:auto;margin:0;font-size:15px}
+
+/* Its one row in More: what is next below the name, on one line. */
+.menu .mi:has(.su-row-icon){height:58px}
+.menu .mi:has(.su-row-icon) .mi-l{font-weight:500;text-box:normal;padding:0;margin:0}
+.menu .mi:has(.su-row-icon) .mi-sub{overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:400}
+
 /* The panel on its way to the card (fold.ts). */
 .su-paper{position:fixed;z-index:50;background:#fff;overflow:hidden;box-shadow:0 0 0 1px rgba(24,24,27,.07),0 14px 40px -14px rgba(24,24,27,.28);pointer-events:none}
 .su-paper .su-panel{height:100%;box-shadow:none;border:0;animation:none}
@@ -144,5 +217,5 @@
 
 @media (prefers-reduced-motion:reduce){
   .su-panel,.su-in,.su-body,.su-end,.bar-lead,.bar-page{transition-duration:0s!important;animation:none!important}
-  .su-card .gs-step.busy i::after,.su-panel .pulse{animation:none}
+  .su-card .gs-step.busy i::after,.su-panel .pulse,.su-page .pulse{animation:none}
 }

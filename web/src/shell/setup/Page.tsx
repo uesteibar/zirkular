@@ -9,7 +9,7 @@ import { GET_STARTED } from '../getStarted'
 import { goTo } from '../navigator'
 import { path } from '../routes'
 import { closeSteps, dismissPage, leavePage, lineFor, openRow } from './actions'
-import { keep } from './device'
+import { keep, useKept } from './device'
 import { after, isQuiet, nameOf, rowOf, rows, WAY, type At, type Opens, type Row, type SetUp } from './rules'
 import { ALL_DONE } from './row'
 import { Back, Fork, NoCode, Refused, useName, useStepFocus, useWrite, Wait, WaitForAgent, type ForkWords } from './screens'
@@ -106,22 +106,27 @@ function useKeepInView() {
 /** The four steps: those behind and ahead by their name, the one they are in open. */
 function Steps({ now, title }: { now: SetUpNow; title: string }) {
   const at = rowOf(now.where)
+  const sent = !!useKept()?.copiedAt
+  const goesBack = now.where === 'name' || (now.where === 'paste' && !sent)
   return (
-    <ol className="su-page-steps">
-      {rows(now.s).map((row, n) => (
-        <li key={n} className={n === at ? 'su-now' : row.state === 'done' ? 'done' : undefined} aria-current={n === at ? 'step' : undefined}>
-          <i>{row.state === 'done' && n !== at ? <Icon name="check" /> : n + 1}</i>
-          {n === at ? (
-            <div key={title}>
-              <h2 tabIndex={-1}>{title}</h2>
-              <Open now={now} row={row} />
-            </div>
-          ) : (
-            <span>{row.text}</span>
-          )}
-        </li>
-      ))}
-    </ol>
+    <>
+      <ol className="su-page-steps">
+        {rows(now.s).map((row, n) => (
+          <li key={n} className={n === at ? 'su-now' : row.state === 'done' ? 'done' : undefined} aria-current={n === at ? 'step' : undefined}>
+            <i>{row.state === 'done' && n !== at ? <Icon name="check" /> : n + 1}</i>
+            {n === at ? (
+              <div key={title}>
+                <h2 tabIndex={-1}>{title}</h2>
+                <Open now={now} row={row} />
+              </div>
+            ) : (
+              <span>{row.text}</span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {goesBack && <Back />}
+    </>
   )
 }
 
@@ -150,7 +155,6 @@ function Name() {
           Continue
         </button>
       </form>
-      <Back />
     </>
   )
 }
@@ -170,7 +174,6 @@ function Paste({ s }: { s: SetUp }) {
       <p className="su-fine">
         The line works for 10 minutes. {copiedAt ? 'You can close this page: it goes on when your agent is in.' : 'At your computer now? Open Zirkular there, and go on with these steps.'}
       </p>
-      {!copiedAt && <Back />}
     </>
   )
 }

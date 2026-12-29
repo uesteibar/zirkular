@@ -13,7 +13,7 @@ export function pageRow({ s }: SetUpNow): MenuItem {
   const all = rows(s)
   const open = all.find((row) => row.state === 'next' || row.state === 'busy')
   const done = all.filter((row) => row.state === 'done').length
-  return { id: PAGE_ROW, label: GET_STARTED, sub: open?.text ?? ALL_DONE, wraps: true, note: `${done} of ${all.length}`, lead: <Icon name="list-checks" size="sm" /> }
+  return { id: PAGE_ROW, label: GET_STARTED, sub: open?.text ?? ALL_DONE, note: `${done} of ${all.length}`, lead: <Icon name="list-checks" size="sm" className="su-row-icon" /> }
 }
 
 /** Whether the dot on More shows: the page is closed, and it is the person's turn. */

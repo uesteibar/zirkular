@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons'
 import { showToast } from '../../ui/toast'
 import { useCopied } from './CopyLine'
 import { Unbroken } from './screens'
@@ -24,10 +25,12 @@ export function SendLine({ line, onSent }: { line: string; onSent?: () => void }
       <div>
         {shares && (
           <button className="btn primary" disabled={!line} onClick={() => void share(line).then(sent)}>
+            <Icon name="share" />
             Share
           </button>
         )}
         <button className={'btn' + (shares ? '' : ' primary')} disabled={!line} onClick={() => void copy(line).then(sent)}>
+          <Icon name={copied ? 'check' : 'copy'} />
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
