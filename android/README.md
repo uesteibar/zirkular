@@ -217,6 +217,10 @@ follows `reducer.ts` case by case. Two things differ on purpose: the phone keeps
 Pushing a tag `android-vX.Y.Z` makes the Android workflow build a signed release and attach it to a
 GitHub Release as `zirkular-X.Y.Z.apk`, ready for Obtainium.
 
+First add the version's entry to [`changelog.json`](changelog.json) here
+([shape](../docs/deploy.md#builds-and-releases)), and have it in the tagged commit: a tag without one
+is refused, and the entry is the notes of the GitHub release.
+
 - `versionName` is `X.Y.Z`.
 - `versionCode` is `X*1_000_000 + Y*1_000 + Z`, so it grows with every release while Y and Z stay
   under 1000.
