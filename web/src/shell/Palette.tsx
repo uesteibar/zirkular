@@ -8,7 +8,7 @@ import { AvById, Av } from '../ui/people'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { useUi } from '../ui/state'
 import { onEscapeWhenTop, useEscapeLayer } from '../ui/useEscape'
-import { paletteResults, paletteSections, selectedAt, type Command, type PaletteSection, type WaitingRow } from './paletteItems'
+import { paletteResults, paletteSections, selectedAt, type Command, type PaletteSection, type ViewRow, type WaitingRow } from './paletteItems'
 import { roleLine } from './roles'
 import { issueAt, path, projectAt } from './routes'
 import { useWorkspace } from './workspaces'
@@ -112,6 +112,20 @@ export function Palette() {
       </>
     ),
   })
+  const viewEntry = ({ view: v, project }: ViewRow): Entry => ({
+    key: `view-${v.id}`,
+    run: () => go(path.view(project.id, v.id)),
+    node: (
+      <>
+        <ProjectIcon id={project.id} />
+        <span className="r-title pal-view">
+          <span className="muted">{project.name}</span>
+          <span className="muted">›</span>
+          <span>{v.name}</span>
+        </span>
+      </>
+    ),
+  })
   const issueEntry = (i: Issue): Entry => ({
     key: i.key,
     run: () => go(path.issue(i.key)),
@@ -147,6 +161,8 @@ export function Palette() {
         return s.items.map(commandEntry)
       case 'Projects':
         return s.items.map(projectEntry)
+      case 'Views':
+        return s.items.map(viewEntry)
       case 'Issues':
         return s.items.map(issueEntry)
       case 'Members':

@@ -677,6 +677,7 @@ fun Shell(
                                     onGo = ::openFromSearch,
                                     onOpenIssue = { key -> nav.popBackStack(); nav.navigate("issue/$key") },
                                     onOpenProject = { id -> nav.popBackStack(); nav.navigate("project/$id") },
+                                    onOpenView = { pid, vid -> nav.popBackStack(); projectRoutes.showIssues(pid, vid) },
                                     onOpenEpic = { pid, eid -> nav.popBackStack(); projectRoutes.showEpic(projectTools, pid, eid) },
                                     onOpenMember = { id -> nav.popBackStack(); nav.navigate("member/$id") },
                                     onConnectAgent = { connectAgentOpen = true },

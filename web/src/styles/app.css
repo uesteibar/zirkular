@@ -662,6 +662,12 @@ mark.due-words{color:inherit;animation:due-in .2s var(--ease)}
 .pal-item{display:flex;align-items:center;gap:10px;height:38px;padding:0 10px;border-radius:8px;cursor:pointer}
 .pal-item.on{background:var(--hover)}
 .pal-item .r-title{flex:1}
+/* A saved view (ZIR-393), "Project › View": the project's name is cut first and the view's stays whole while it fits. */
+.pal-view{gap:5px}
+.pal-view > span{overflow:hidden;text-overflow:ellipsis}
+.pal-view > span:first-child{min-width:0}
+.pal-view > span:nth-child(2){flex:none}
+.pal-view > span:last-child{flex:none;max-width:calc(100% - 4em)}
 /* Waiting for you (ZIR-382): the label in semibold and the Inbox's dot. Monochrome: no colour, no box. */
 .pal-item.waiting{font-weight:600}
 .pal-item.waiting .ib-dot{flex:none;margin:0 4px}

@@ -1,0 +1,32 @@
+{
+ "about": "The one list of cases for saved views found by cmd+k (web) and Search (Android). `reader` types `query` while on the project `current` (null on none). `found` are the rows of the Views group, in order, by view id. `v_lost` belongs to a project that is not there.",
+ "reader": "m_ane",
+ "projects": [
+  {"id": "p_web", "key": "WEB", "name": "Web app", "created_at": 2},
+  {"id": "p_zir", "key": "ZIR", "name": "Zirkular", "created_at": 3},
+  {"id": "p_own", "key": "ANE", "name": "Personal", "created_at": 4, "owner_id": "m_ane"},
+  {"id": "p_ops", "key": "OPS", "name": "Operations", "created_at": 1}
+ ],
+ "views": [
+  {"id": "v_zir_mine", "project_id": "p_zir", "name": "My week", "rank": "b"},
+  {"id": "v_zir_bugs", "project_id": "p_zir", "name": "Bugs", "rank": "a"},
+  {"id": "v_web_bugs", "project_id": "p_web", "name": "Bugs", "rank": "a"},
+  {"id": "v_own_later", "project_id": "p_own", "name": "Later", "rank": "a"},
+  {"id": "v_ops_oncall", "project_id": "p_ops", "name": "On call", "rank": "a"},
+  {"id": "v_lost", "project_id": "p_gone", "name": "Bugs", "rank": "a"}
+ ],
+ "cases": [
+  {"name": "an empty query finds none", "query": "", "current": "p_zir", "found": []},
+  {"name": "a query of spaces finds none", "query": "   ", "current": null, "found": []},
+  {"name": "a view's name, without regard to case, and never one of a missing project", "query": "BUG", "current": null, "found": ["v_web_bugs", "v_zir_bugs"]},
+  {"name": "a project's name lists all of its views in pill order", "query": "zirkular", "current": null, "found": ["v_zir_bugs", "v_zir_mine"]},
+  {"name": "a project's key", "query": "ops", "current": null, "found": ["v_ops_oncall"]},
+  {"name": "each word may match something else", "query": "zir bugs", "current": null, "found": ["v_zir_bugs"]},
+  {"name": "words in any order, with space around them", "query": "  week   zirk ", "current": null, "found": ["v_zir_mine"]},
+  {"name": "every word has to match", "query": "bugs operations", "current": null, "found": []},
+  {"name": "a word does not run over two fields", "query": "zirkularbugs", "current": null, "found": []},
+  {"name": "without a current project: the reader's own first, then as the projects are listed", "query": "a", "current": null, "found": ["v_own_later", "v_ops_oncall", "v_web_bugs", "v_zir_bugs", "v_zir_mine"]},
+  {"name": "the current project's views first", "query": "a", "current": "p_zir", "found": ["v_zir_bugs", "v_zir_mine", "v_own_later", "v_ops_oncall", "v_web_bugs"]},
+  {"name": "a current project that is not there changes nothing", "query": "bugs", "current": "p_gone", "found": ["v_web_bugs", "v_zir_bugs"]}
+ ]
+}

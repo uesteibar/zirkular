@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -41,10 +42,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.api.IssuePatch
@@ -89,6 +92,9 @@ import kotlinx.coroutines.launch
 private const val DISABLED_ALPHA = 0.4f
 private const val TITLE_MAX = 200
 
+/** What a long view name leaves of its row to the project's name. */
+private val VIEW_ROW_PROJECT_MIN = 48.dp
+
 /**
  * Search and actions screen (`search`), behind the round search button.
  * Follows Linear Android's search anatomy (`f037.png`): "Search" header with top-right compose
@@ -113,6 +119,7 @@ fun SearchScreen(
     onGo: (SearchCommand) -> Unit,
     onOpenIssue: (String) -> Unit,
     onOpenProject: (String) -> Unit,
+    onOpenView: (projectId: String, viewId: String) -> Unit,
     onOpenEpic: (projectId: String, epicId: String) -> Unit,
     onOpenMember: (String) -> Unit,
     onConnectAgent: () -> Unit,
@@ -188,7 +195,7 @@ fun SearchScreen(
                     ZkEmptyState(
                         icon = ZkIcons.Search,
                         title = "No matches",
-                        message = "No issues, projects, members, or actions match “${query.trim()}”.",
+                        message = "No issues, projects, views, members, or actions match “${query.trim()}”.",
                     )
                 }
             } else {
@@ -212,6 +219,7 @@ fun SearchScreen(
                     } else {
                         waitingSection(output.waiting, onOpenInbox)
                         projectsSection(output.projects, onOpenProject)
+                        viewsSection(output.views, onOpenView)
                         issuesSection(output.issues, view, onOpenIssue)
                         membersSection(output.members, onOpenMember)
                         commandSection("Go to", output.goTo, canWrite, ::runCommand)
@@ -422,6 +430,45 @@ private fun LazyListScope.projectsSection(
     items(projects, key = { "project-${it.id}" }) { project ->
         SearchProjectRow(project, onClick = { onOpenProject(project.id) })
     }
+}
+
+private fun LazyListScope.viewsSection(
+    rows: List<ViewRow>,
+    onOpenView: (projectId: String, viewId: String) -> Unit,
+) {
+    if (rows.isEmpty()) return
+    item(key = "hdr-views") { ZkSectionHeader("Views", count = rows.size) }
+    items(rows, key = { "view-${it.view.id}" }) { row ->
+        SearchViewRow(row, onClick = { onOpenView(row.project.id, row.view.id) })
+    }
+}
+
+/** "Project › View" on one line. The project's name is cut first: the view's takes its width before it. */
+@Composable
+private fun SearchViewRow(row: ViewRow, onClick: () -> Unit) {
+    val c = Zk.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = ZkDimens.row)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = ZkDimens.page),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
+            ZkProjectIcon(project = row.project, size = 18.dp, tint = c.t2)
+        }
+        ZkText(row.project.name, Modifier.weight(1f, fill = false), color = c.t3)
+        ZkText(" › ", color = c.t3)
+        ZkText(row.view.name, Modifier.leaving(VIEW_ROW_PROJECT_MIN))
+    }
+}
+
+/** Measures at most the width on offer less [room], which stays for what comes before. */
+private fun Modifier.leaving(room: Dp): Modifier = layout { measurable, constraints ->
+    val max = (constraints.maxWidth - room.roundToPx()).coerceAtLeast(constraints.minWidth)
+    val placeable = measurable.measure(constraints.copy(maxWidth = max))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
 private fun LazyListScope.membersSection(

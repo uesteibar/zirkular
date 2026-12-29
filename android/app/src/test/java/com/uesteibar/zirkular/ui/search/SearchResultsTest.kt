@@ -4,7 +4,18 @@ import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.replica.SavedView
+import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.ui.inbox.InboxSegment
+import java.io.File
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -235,5 +246,45 @@ class SearchResultsTest {
     fun aQueryMatchingOnlyAWaitingRowIsNotNoMatches() {
         assertFalse(searchResults(Replica(), "u1", "open", waiting = Waiting(decisions = 2)).isEmpty)
         assertTrue(searchResults(Replica(), "u1", "open").isEmpty)
+    }
+
+    // The Views group: the web is held to the same list.
+
+    @Test
+    fun findsTheSameSavedViewsAsTheWeb() {
+        val file = ZkJson.parseToJsonElement(File("../parity/view-search.json").readText()).jsonObject
+        val projects = ZkJson.decodeFromJsonElement(
+            ListSerializer(Project.serializer()),
+            JsonArray(file.getValue("projects").jsonArray.map { JsonObject(it.jsonObject + ("next_number" to JsonPrimitive(1))) }),
+        )
+        val views = ZkJson.decodeFromJsonElement(ListSerializer(SavedView.serializer()), file.getValue("views"))
+        val replica = Replica(projects = projects.associateBy { it.id }, views = views.associateBy { it.id })
+        val reader = file.getValue("reader").jsonPrimitive.content
+        val cases = file.getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue(cases.isNotEmpty())
+        for (case in cases) {
+            val context = SearchContext(projectId = case.getValue("current").jsonPrimitive.contentOrNull)
+            val found = searchResults(replica, reader, case.getValue("query").jsonPrimitive.content, context).views
+            assertEquals(
+                case.getValue("name").jsonPrimitive.content,
+                case.getValue("found").jsonArray.map { it.jsonPrimitive.content },
+                found.map { it.view.id },
+            )
+        }
+    }
+
+    @Test
+    fun theProjectOfTheOpenIssueComesFirstAndAViewAloneIsNotNoMatches() {
+        val first = project("p1", "ACM", "Acme", createdAt = 1)
+        val second = project("p2", "BET", "Beta", createdAt = 2)
+        val views = listOf(SavedView("v1", "p1", "Triage"), SavedView("v2", "p2", "Triage"))
+        val replica = Replica(
+            projects = listOf(first, second).associateBy { it.id },
+            views = views.associateBy { it.id },
+            issues = mapOf("BET-1" to issue(1, "Other", 1, projectId = "p2")),
+        )
+        val res = searchResults(replica, "u1", "triage", SearchContext(openIssueKey = "BET-1"))
+        assertEquals(listOf("v2", "v1"), res.views.map { it.view.id })
+        assertFalse(res.isEmpty)
     }
 }

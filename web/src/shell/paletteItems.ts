@@ -1,6 +1,6 @@
 import { projectsPersonalFirst } from '../replica/personal'
-import type { Issue, Member, Project, Replica } from '../replica/types'
-import { issuesOf } from '../replica/select'
+import type { Issue, Member, Project, Replica, View } from '../replica/types'
+import { issuesOf, projectViews } from '../replica/select'
 import { path, SECTION } from './routes'
 
 export const PALETTE_ISSUES = 6
@@ -69,9 +69,31 @@ export function waitingRows({ decisions, mentions }: Waiting, query: string): Wa
   return rows.filter((row) => !q || row.label.toLowerCase().includes(q))
 }
 
+/** A saved view as the palette finds it: its row names the project too. */
+export type ViewRow = { view: View; project: Project }
+
 /**
- * What the palette lists for a query: what waits for you, commands, issues (latest first), and projects and people when
- * searching. Some pages are commands only when searching too. `memberId` is who is looking: their personal project is listed first.
+ * The saved views that have every word of the query in their name, their project's name or its key. None before something
+ * is typed. The views of the current project come first, then the others as the Projects group lists their projects.
+ */
+function viewRows(r: Replica, query: string, projectId: string | null | undefined, memberId: string): ViewRow[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return []
+  const listed = projectsPersonalFirst(r, memberId)
+  const current = listed.filter((p) => p.id === projectId)
+  return [...current, ...listed.filter((p) => p.id !== projectId)].flatMap((project) =>
+    projectViews(r, project.id)
+      .filter((view) => {
+        const fields = [view.name, project.name, project.key].map((f) => f.toLowerCase())
+        return words.every((word) => fields.some((f) => f.includes(word)))
+      })
+      .map((view) => ({ view, project })),
+  )
+}
+
+/**
+ * What the palette lists for a query: what waits for you, commands, issues (latest first), and projects, saved views
+ * and people when searching. Some pages are commands only when searching too. `memberId` is who is looking: their personal project is listed first.
  * "Delete issue", "Add sub-issue" and the edit commands are offered only while an issue is open (`openIssue`),
  * "Create epic" and the project's pages only inside a project (`projectId`).
  */
@@ -89,22 +111,25 @@ export function paletteResults(r: Replica, query: string, openIssue?: string | n
     .sort((a, b) => b.updated_at - a.updated_at)
     .slice(0, q ? PALETTE_ISSUES_SEARCHING : PALETTE_ISSUES)
   const members = Object.values(r.members).filter((m) => q && !m.revoked_at && m.name.toLowerCase().includes(q))
-  return { waiting: waitingFound, commands, projects, issues, members }
+  const views = viewRows(r, query, projectId, memberId)
+  return { waiting: waitingFound, commands, projects, views, issues, members }
 }
 
 export type PaletteSection =
   | { title: 'Waiting for you'; items: WaitingRow[] }
   | { title: 'Commands'; items: Command[] }
   | { title: 'Projects'; items: Project[] }
+  | { title: 'Views'; items: ViewRow[] }
   | { title: 'Issues'; items: Issue[] }
   | { title: 'Members'; items: Member[] }
 
 /** The groups that have something to show, in the order on screen, which is also the order the arrow keys walk. */
-export function paletteSections({ waiting, commands, projects, issues, members }: ReturnType<typeof paletteResults>): PaletteSection[] {
+export function paletteSections({ waiting, commands, projects, views, issues, members }: ReturnType<typeof paletteResults>): PaletteSection[] {
   const all: PaletteSection[] = [
     { title: 'Waiting for you', items: waiting },
     { title: 'Commands', items: commands },
     { title: 'Projects', items: projects },
+    { title: 'Views', items: views },
     { title: 'Issues', items: issues },
     { title: 'Members', items: members },
   ]

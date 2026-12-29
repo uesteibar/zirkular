@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { EMPTY_REPLICA, type Issue, type Member, type Project, type Replica } from '../replica/types'
+import { EMPTY_REPLICA, type Issue, type Member, type Project, type Replica, type View } from '../replica/types'
 import { paletteResults, paletteSections, PALETTE_ISSUES, selectedAt } from './paletteItems'
 import { path } from './routes'
 
@@ -222,5 +224,31 @@ describe('the row the palette selects', () => {
     expect(selectedAt(['decisions', 'ZIR-1', 'ZIR-2'], 'ZIR-1')).toBe(1)
     expect(selectedAt(['waiting-decisions', 'decisions', 'ZIR-1', 'ZIR-2'], 'ZIR-1')).toBe(2)
     expect(selectedAt(['decisions', 'ZIR-2'], 'ZIR-1')).toBe(0)
+  })
+})
+
+/** The cases of the Views group, which the phone is held to as well. */
+type ViewSearch = {
+  reader: string
+  projects: Project[]
+  views: View[]
+  cases: { name: string; query: string; current: string | null; found: string[] }[]
+}
+const viewSearch = JSON.parse(readFileSync(fileURLToPath(new URL('../../../android/parity/view-search.json', import.meta.url)), 'utf8')) as ViewSearch
+
+describe('saved views in the palette', () => {
+  const r: Replica = {
+    ...EMPTY_REPLICA,
+    projects: Object.fromEntries(viewSearch.projects.map((p) => [p.id, p])),
+    views: Object.fromEntries(viewSearch.views.map((v) => [v.id, v])),
+  }
+
+  it.each(viewSearch.cases)('$name', ({ query, current, found }) => {
+    expect(paletteResults(r, query, null, current, viewSearch.reader).views.map((v) => v.view.id)).toEqual(found)
+  })
+
+  it('groups them after Projects and before Issues', () => {
+    const withIssue = { ...r, issues: { 'ZIR-1': { ...issue(1, 'Zirkular issue', 1), project_id: 'p_zir' } } }
+    expect(paletteSections(paletteResults(withIssue, 'zirkular')).map((s) => s.title)).toEqual(['Projects', 'Views', 'Issues'])
   })
 })

@@ -3,6 +3,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useReplica } from '../replica/store'
+import { EMPTY_REPLICA, type Project, type View } from '../replica/types'
 import { useUi } from '../ui/state'
 import { Palette } from './Palette'
 import { path } from './routes'
@@ -122,5 +124,34 @@ describe('what waits for you, in the palette', () => {
     expect(sections()).not.toContain('Waiting for you')
     expect(sections()[0]).toBe('Commands')
     expect(selected()).toBe(rowTexts()[0])
+  })
+})
+
+describe('a saved view in the palette', () => {
+  const project: Project = { id: 'p_zir', key: 'ZIR', name: 'Zirkular', next_number: 1, created_at: 1 }
+  const view: View = {
+    id: 'v_bugs',
+    project_id: 'p_zir',
+    name: 'Bugs',
+    filters: [],
+    display: { layout: 'list', group: 'none', daily_group: 'status', done: false, canceled: false, sub_issues: true },
+    rank: 'a',
+    maker_id: 'u',
+    created_at: 0,
+  }
+  const before = useReplica.getState().view
+  beforeEach(() => useReplica.setState({ view: { ...EMPTY_REPLICA, projects: { p_zir: project }, views: { v_bugs: view } } }))
+  afterEach(() => useReplica.setState({ view: before }))
+
+  it('reads Project › View and opens the address of the view', () => {
+    screen({ decisions: 0, mentions: 0 })
+
+    type('bugs')
+
+    expect(sections()).toEqual(['Views'])
+    expect([...host.querySelectorAll('.pal-item .r-title')].map((t) => t.textContent)).toEqual(['Zirkular›Bugs'])
+    press('Enter')
+    expect(where()).toBe(path.view('p_zir', 'v_bugs'))
+    expect(useUi.getState().palette).toBe(false)
   })
 })
