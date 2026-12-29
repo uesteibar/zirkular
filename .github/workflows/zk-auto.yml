@@ -1,0 +1,31 @@
+name: zk-auto on a Mac
+
+# zk-auto (tools/zk-auto) runs on the computer of the agent, which is often a Mac. ci.yml runs the same
+# tests on Linux, and `just ship` waits for that one: the server does not need this run.
+on:
+  push:
+    branches: [main]
+    paths: ["tools/zk-auto/**", ".github/workflows/zk-auto.yml"]
+  pull_request:
+    paths: ["tools/zk-auto/**", ".github/workflows/zk-auto.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [test_zk_auto.py, test_adapters.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The Python of Apple's command line tools: the one that `zk-auto install` picks.
+      - run: /usr/bin/python3 --version && /usr/bin/python3 "tools/zk-auto/$TESTS"
+        env:
+          TESTS: ${{ matrix.tests }}
+          PYTHONDONTWRITEBYTECODE: 1

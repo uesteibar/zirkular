@@ -2,7 +2,7 @@
 
 No-LLM watcher that starts an agent session for each Zirkular issue assigned to the agent.
 One agent is one harness profile with one Zirkular token; run one watcher per profile.
-Python 3 and the standard library only: copy or clone it, and run `tools/zk-auto/zk-auto`.
+It runs on Linux and on a Mac. Python 3.9 or newer and the standard library only: copy or clone it, and run `tools/zk-auto/zk-auto`.
 Nothing in it assumes code: a project can be a house move or a company's books.
 
 ## Set it up on your harness
@@ -121,11 +121,11 @@ Board and token come from the profile: `ZIRKULAR_URL` and `ZIRKULAR_TOKEN`, from
 Start it with `zk-auto --profile NAME watch`; `once` runs one pass, `status` shows what a pass would do and changes nothing.
 It picks every issue that is assigned to the agent, in Todo, unclaimed and not paused, in every project the agent can see. `--project KEY` limits it, for tests.
 
-Install it as a service (Linux, systemd user units):
+Install it as a service on Linux (systemd user units; for a Mac, see [On a Mac](#on-a-mac)):
 `zk-auto install --profile NAME` asks the adapter about the profile, checks the two variables and the token (`GET /api/me`), writes `zk-auto@.service`, then enables `zk-auto@NAME`.
 Follow it with `journalctl --user -u zk-auto@NAME -f`; add `loginctl enable-linger` to keep it after logout.
 `zk-auto uninstall --profile NAME` stops it and removes the template when no profile uses it.
-Without `systemctl --user`, install prints the command to run in the foreground.
+On a host with neither `systemctl --user` nor `launchctl`, install prints the command to run in the foreground.
 
 Each issue is claimed first (session `hermes:SLUG/KEY`, where `SLUG` is the workspace; label `zk-auto`, 24 h; another harness has its own prefix), then a detached run starts the session titled `SLUG/KEY`. If another watcher claimed it first, it is skipped. Once the harness names its session, zk-auto renews the claim with the link to it, which the issue panel shows as an "Open" link. Later renewals omit it and the server keeps it.
 While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn wait for it to end.
@@ -135,6 +135,33 @@ An issue in Done has its session archived once it is quiet.
 If a turn fails, zk-auto releases the claim and waits before it starts that issue again (see [Failed turns](#failed-turns)).
 The prompt names no one and carries only the facts of the run: the issue, the claim, where to read the Zirkular skill (the MCP resource `skill://zirkular/SKILL.md`, or `<board>/skill.md` for a session that cannot read resources), the project's own rules, how background work and waiting go under zk-auto, and what to do when the issue cannot be worked now. The rules for working an issue are in the skill. The wake prompt says to read the skill again if the session no longer has it, and to move an issue in In review or Waiting to In Progress before working on it.
 Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {workspace} {title} {project} {link} {board} {session} {label}`). `{link}` is `<board>/<workspace>/issue/<KEY>`.
+
+## On a Mac
+
+`zk-auto install --profile NAME` makes the same checks as on Linux, then writes a LaunchAgent, `~/Library/LaunchAgents/com.uesteibar.zk-auto.NAME.plist`, and starts it.
+
+- It starts when you log in, and again 30 seconds after a crash. It does not try again when the token or the profile is missing or wrong: correct it, then run `install` again.
+- Follow the logs with `tail -F ~/Library/Logs/zk-auto/NAME.log`. Nothing shortens that file: empty it when it gets long.
+- `--router`, `--harness` and `--harness-cmd` work as on Linux. They go into that file, with the `PATH` of the shell you ran `install` in. The token does not: it stays in the profile's `.env`.
+- Run `install` again to change an option, or after an update of zk-auto. It restarts the watcher, and running sessions go on.
+- `zk-auto uninstall --profile NAME` stops the watcher and removes the file. Running sessions go on, and the log stays.
+- Run `install` while you are logged in on the Mac's own screen. Over SSH with nobody logged in there, it prints the command to run in the foreground.
+- Nothing starts while the Mac sleeps. When it wakes, zk-auto goes on by itself: the next pass comes within 2 minutes (`--interval`) and picks up what happened meanwhile. `caffeinate -s` keeps a Mac awake while it is on power.
+- The service runs on `/usr/bin/python3` when Apple's command line tools are installed, else on the Python that ran `install`. `install` never opens Apple's window to install the tools. Without them, `/usr/bin/python3` itself opens it: install Python another way first (python.org or Homebrew), and start zk-auto with that one.
+
+> **Draft, not tested on a real Mac yet.** macOS protects `Documents`, `Desktop` and `Downloads`. A service may be refused there, also when the same command works in your terminal. The log then says `Operation not permitted`.
+>
+> - Simplest: keep zk-auto and the folders of your projects somewhere else, for example in `~/code`.
+> - Or allow it: System Settings > Privacy & Security > Full Disk Access, and add the program on the first line of `ProgramArguments` in the plist file. Then run `install` again. This gives that program, and all that it starts, access to all your files.
+
+## Which sessions run
+
+A session counts as running as long as its detached `zk-auto _run` holds the lock file `SLUG/KEY/run.lock` in the state folder. The watcher takes the lock before it starts the run and hands it over, so no pass misses it.
+
+- The lock ends with that process: when the turn is over, after a crash or a `kill -9`, and when the computer restarts. The file stays, and means nothing by itself.
+- The harness does not get the lock. A server or a watcher that a session leaves running does not count as the session.
+- Passes on one state folder take turns (`pass.lock`), so `zk-auto once` next to a running watcher never starts an issue twice.
+- Do not delete the state folder while a session runs: zk-auto would no longer see it.
 
 ## Failed turns
 
@@ -177,7 +204,7 @@ A model that is at its usage limit is the exception: the turn goes to a new sess
 It prints a JSON object on stdout with any of `model`, `provider`, `reasoning` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), which go to the harness adapter. A key it leaves out falls back to `--model` or the profile's default.
 It has 10 seconds. If it times out, exits non-zero or prints something that is not that JSON, zk-auto logs why, starts the session with the defaults anyway, and the issue is not held back.
 Every start logs one line: `ZIR-3: complexity=deep → <model> <reasoning>`, or `→ profile default` (with the reason when the router failed). `zk-auto status` runs the router for every waiting issue and shows the same line, so the router must have no side effects. The start prompt does not mention the complexity.
-The default of `--router` is `$ZK_AUTO_ROUTER`. `zk-auto install --profile NAME --router PATH` makes it per profile: a drop-in `zk-auto@NAME.service.d/router.conf` sets `ZK_AUTO_ROUTER` (the program as an absolute path) for that instance only, and the shared template stays router-free. Installing again without `--router`, or `uninstall`, removes the drop-in.
+The default of `--router` is `$ZK_AUTO_ROUTER`. `zk-auto install --profile NAME --router PATH` makes it per profile: a drop-in `zk-auto@NAME.service.d/router.conf` sets `ZK_AUTO_ROUTER` (the program as an absolute path) for that instance only, and the shared template stays router-free. Installing again without `--router`, or `uninstall`, removes the drop-in. On a Mac the variable is in the LaunchAgent of that profile.
 
 A router is any executable. This one maps the three values to a model and effort; edit the names to what your harness offers, and leave `{}` where the profile's default is right:
 
@@ -205,6 +232,7 @@ For a service: `zk-auto install --profile NAME --harness NAME` (or `--harness-cm
 It writes the drop-in `zk-auto@NAME.service.d/harness.conf`, for that profile only, with a program as an absolute path.
 Installing again without them, or `uninstall`, removes it. The variables in your shell do not count for `install`.
 A service that already runs keeps its old adapter until `systemctl --user restart zk-auto@NAME`.
+On a Mac the variable goes into the LaunchAgent of that profile, and `install` restarts the service.
 
 ### The rules of every call
 
@@ -247,7 +275,7 @@ The live sessions, archived ones left out. zk-auto asks for exact titles, `{"tit
 
 ### `run`
 
-One turn, from start to end. The adapter stays alive until the turn is over.
+One turn, from start to end. The adapter stays alive until the turn is over, and the turn is over when the adapter exits, also when something it started still runs.
 
 ```json
 {"key": "ZIR-1", "title": "zirkular/ZIR-1", "session": null, "project": {"key": "ZIR", "name": "Zirkular"}, "prompt": "...", "model": "big", "provider": "acme", "reasoning": "high"}
@@ -411,9 +439,9 @@ What zk-auto does next depends on the model of the session. A model is **routed*
 - `limit.json` in the state dir holds the wait (`until`, `reason`, `attempt`, `key`, who was told). It survives a watcher restart. It goes away once the retried turns ended without a new limit.
 - The log has one line when a wait starts, when it is extended and when it ends. `zk-auto status` shows `usage limit: waits until HH:MM (attempt N, hit on SLUG/KEY)` and the retries it would run, and changes nothing.
 
-State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `first-workspace`, `limit.json` during a usage limit, `fallback.json` for routed models that hit one, `failed.lock`, and in a folder `SLUG/KEY/` per issue `prompt.md`, `route.json`, `pending.json`, `retry.json`, `retry-prompt.md`, `failed.json`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
+State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `first-workspace`, `limit.json` during a usage limit, `fallback.json` for routed models that hit one, the lock files `pass.lock`, `runs.lock` and `failed.lock`, and in a folder `SLUG/KEY/` per issue `run.lock`, `prompt.md`, `route.json`, `pending.json`, `retry.json`, `retry-prompt.md`, `failed.json`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
 To try another board without touching the profile: `--url`, `--token-var NAME`, `--state-dir DIR`, `--title-prefix PREFIX`.
 Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--harness`, `--harness-cmd`.
 Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error. The token is never printed or logged.
-Tests: `python3 tools/zk-auto/test_zk_auto.py` (a fake board, a fake `hermes`, a fake `systemctl`; no network) and
-`python3 tools/zk-auto/test_adapters.py` (a fake of each CLI, with recorded output).
+Tests: `python3 tools/zk-auto/test_zk_auto.py` (a fake board, a fake `hermes`, a fake `systemctl` and `launchctl`; no network) and
+`python3 tools/zk-auto/test_adapters.py` (a fake of each CLI, with recorded output). CI runs both on Linux and on a Mac.
