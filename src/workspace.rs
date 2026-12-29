@@ -35,10 +35,11 @@ pub fn valid_slug(slug: &str) -> Result<()> {
 
 /// The first segments of the web app's addresses that are not a workspace: the
 /// server's own paths, and the pages outside every workspace. The web router
-/// must match this list (`web/src/shell/workspaceSlug.ts`). Paths with a dot,
+/// must match this list: each is held to
+/// `android/parity/reserved-slugs.json`. Paths with a dot,
 /// like `llms.txt`, or of one character are not slugs to begin with.
-pub const RESERVED_SLUGS: [&str; 9] = [
-    "api", "assets", "connect", "demo", "icons", "invite", "login", "mcp", "signup",
+pub const RESERVED_SLUGS: [&str; 10] = [
+    "api", "assets", "connect", "demo", "icons", "invite", "login", "mcp", "signup", "start",
 ];
 
 /// A slug that is well formed may still be one the app needs for itself.
