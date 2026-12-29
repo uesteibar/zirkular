@@ -4,9 +4,9 @@
       "version": "0.14.0",
       "date": "2026-12-28",
       "changes": [
-        {"title": "Due dates as you type", "text": "Write “tomorrow at 10” in a new issue and the due date is set."},
-        {"title": "Repeats in words", "text": "Write “every Friday” and the issue repeats."},
-        {"title": "A notification at the due time", "text": "An issue of yours with a time tells you when it is due."},
+        {"title": "Due dates as you type", "text": "Write “tomorrow at 10” in a new issue's title and the due date is set."},
+        {"title": "Repeats in words", "text": "Write “every Friday” in the title and the issue repeats."},
+        {"title": "A notification at the due time", "text": "An issue assigned to you with a due time notifies you then."},
         {"title": "Formatted answers in the Inbox", "text": "Write an answer with Markdown: lists, tables and code."},
         {"title": "Copy code with one tap", "text": "Every code block has a copy button."}
       ],
