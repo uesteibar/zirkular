@@ -102,6 +102,8 @@ fun AppRoot(app: ZirkularApp) {
                                     onPersistShowSubIssues = app::persistShowSubIssues,
                                     savedGetStarted = app.savedGetStarted,
                                     onPersistGetStarted = app::persistGetStarted,
+                                    keptSteps = app.keptSteps,
+                                    pushCard = app.pushCard,
                                     whatsNew = app.whatsNew,
                                     updates = app.updates,
                                     onRefreshSession = { app.scope.launch { app.sessions.refresh() } },

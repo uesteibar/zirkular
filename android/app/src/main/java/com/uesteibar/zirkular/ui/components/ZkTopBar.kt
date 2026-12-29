@@ -23,7 +23,7 @@ import com.uesteibar.zirkular.ui.theme.ZkDimens
 /**
  * The bar at the top of a page, below the status bar. A root page passes [title], shown on
  * the left; a deeper page passes [onBack] for a round back button and puts its title in the
- * page with [ZkPageTitle]. [actions] share one pill on the right.
+ * page with [ZkPageTitle]. [actions] share one pill on the right; [trailing] is for a control that is no icon.
  */
 @Composable
 fun ZkTopBar(
@@ -31,6 +31,7 @@ fun ZkTopBar(
     title: String? = null,
     onBack: (() -> Unit)? = null,
     actions: List<ZkAction> = emptyList(),
+    trailing: @Composable () -> Unit = {},
 ) {
     Row(
         modifier
@@ -50,6 +51,7 @@ fun ZkTopBar(
             Spacer(Modifier.weight(1f))
         }
         ZkIconCluster(actions)
+        trailing()
     }
 }
 

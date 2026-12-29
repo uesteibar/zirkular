@@ -26,6 +26,8 @@ import com.uesteibar.zirkular.replica.FileReplicaCache
 import com.uesteibar.zirkular.replica.OkHttpSyncStream
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.replicaKey
+import com.uesteibar.zirkular.ui.push.PushCardTurn
+import com.uesteibar.zirkular.ui.setup.KeptSteps
 import com.uesteibar.zirkular.ui.shell.GetStartedMark
 import com.uesteibar.zirkular.session.getStartedKey
 import com.uesteibar.zirkular.session.GetStartedStore
@@ -99,8 +101,8 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
 
     val push: PushHub by lazy { PushHub(this, sessions, http, openReplica = { replica.state.value.view }, keptReplicas = replicaCache) }
 
-    /** Whether the "get notified" card is up: after pairing, once, when this build can push. */
-    val pushCardOpen = MutableStateFlow(false)
+    /** Whose turn the "get notified" card is. */
+    val pushCard: PushCardTurn by lazy { PushCardTurn(push.config.available, push.store::cardShown, push.store::markCardShown, scope) }
 
     val replica: ReplicaStore by lazy {
         ReplicaStore(
@@ -192,6 +194,9 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { getStartedStore.save(key, mark) }
     }
 
+    /** What the phone keeps of the first steps. */
+    val keptSteps: KeptSteps by lazy { KeptSteps(viewPrefs, scope) }
+
     /** What the last update of the app brought. */
     val whatsNew: WhatsNew by lazy { WhatsNew(viewPrefs, scope) }
 
@@ -231,6 +236,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { savedScopes.value = scopeStore.loadAll() }
         scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
         scope.launch { savedGetStarted.value = getStartedStore.loadAll() }
+        scope.launch { keptSteps.load() }
         scope.launch { savedViews.value = latestViewStore.loadAll() + savedViews.value }
         scope.launch { whatsNew.start(readChangelog(assets.open(CHANGELOG_ASSET).bufferedReader().use { it.readText() })) }
         scope.launch { updates.start() }
@@ -261,6 +267,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
                         draftStore.clear()
                         savedViews.value = emptyMap()
                         latestViewStore.clear()
+                        keptSteps.forgetCodes()
                         replica.wipe()
                         pulse.forget()
                         // Sign-out and a 401 both land here: the keys and the notifications go.
@@ -275,7 +282,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
             sessions.paired.collect {
                 // Nothing before a sign-in is news to the person who signs in.
                 whatsNew.markAllSeen()
-                if (push.config.available && !push.store.cardShown()) pushCardOpen.value = true
+                pushCard.paired()
             }
         }
     }

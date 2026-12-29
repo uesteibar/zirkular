@@ -99,7 +99,7 @@ private val CardShape = RoundedCornerShape(ZkDimens.cardRadius)
  * @param selectedKey the tab that is showing, or null when a menu page or search is.
  * @param menuIcon the icon of the menu page that is showing, if one is: the menu slot then
  *   shows it, selected, beside the up-down chevrons.
- * @param getStarted the menu has steps to get started: the same one dot on the menu slot.
+ * @param getStarted the menu has steps for the person to take: the same one dot on the menu slot.
  * @param update the newer version of the app that the menu offers: the same dot.
  * @param newElsewhere another workspace has something new: a dot on the menu slot says so, and
  *   the menu says where.
@@ -417,6 +417,26 @@ fun ZkMenuRow(
     trailing = { if (dot) Box(Modifier.size(8.dp).clip(CircleShape).background(Zk.colors.ink)) },
 )
 
+/** A way on, taller than the other rows: under its [label] the [next] step, and at the end how far it is. */
+@Composable
+fun ZkMenuProgressRow(icon: ImageVector, label: String, next: String, count: String, onClick: () -> Unit) = Row(
+    Modifier
+        .fillMaxWidth()
+        .padding(horizontal = PROGRESS_INSET)
+        .clip(RoundedCornerShape(18.dp))
+        .clickable(role = Role.Button, onClick = onClick)
+        .padding(horizontal = MENU_INSET - PROGRESS_INSET, vertical = 9.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    ZkIcon(icon, tint = Zk.colors.t2)
+    Column(Modifier.weight(1f)) {
+        ZkText(label, style = Zk.type.bodyStrong)
+        ZkText(next, style = Zk.type.secondary, color = Zk.colors.t3, maxLines = 2)
+    }
+    ZkText(count, style = Zk.type.secondary, color = Zk.colors.t3)
+}
+
 /** A step of a short list: a [done] one is ticked and grey, and takes no tap. */
 @Composable
 fun ZkMenuStepRow(icon: ImageVector, label: String, done: Boolean, onClick: () -> Unit) = MenuRow(
@@ -491,3 +511,4 @@ private val MENU_INSET = 24.dp
 
 /** Where a menu row's highlight starts, from the card's edge. */
 private val MENU_ROW_INSET = 12.dp
+private val PROGRESS_INSET = 8.dp
