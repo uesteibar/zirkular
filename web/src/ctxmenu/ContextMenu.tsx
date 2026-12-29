@@ -8,6 +8,7 @@ import { Icon } from '../ui/icons'
 import { IconMore } from '../ui/icons-more'
 import { filterItems, MenuRow, type MenuConfig, type MenuItem } from '../ui/menu'
 import { useNow } from '../ui/time'
+import { useEscapeLayer } from '../ui/useEscape'
 import '../styles/ctxmenu.css'
 import { copyKey, copyLink, deleteFromList } from './actions'
 import { stepActive } from './nav'
@@ -159,9 +160,10 @@ function ContextMenuView({ open }: { open: CtxOpen }) {
   }, [])
 
   // The menu owns the keyboard while it is open: no list shortcut fires behind it.
+  const isTop = useEscapeLayer()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.metaKey || e.ctrlKey || e.altKey || !isTop()) return
       const st = useCtx.getState()
       const s = st.sub
       const stop = () => e.stopImmediatePropagation()
@@ -235,7 +237,7 @@ function ContextMenuView({ open }: { open: CtxOpen }) {
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [open.key, sheet])
+  }, [open.key, sheet, isTop])
 
   const cancelHover = () => clearTimeout(hover.current.timer)
 

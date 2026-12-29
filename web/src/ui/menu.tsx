@@ -6,6 +6,7 @@ import { Icon } from './icons'
 import { boundsFor, listHeightOnRow, popoverLeft } from './place'
 import { isMobile } from './state'
 import { trackKeyboard } from './viewport'
+import { useEscapeLayer } from './useEscape'
 
 export type MenuItem = {
   id: string
@@ -163,6 +164,7 @@ export function MenuHost() {
 const goesBack = (e: KeyboardEvent, m: OpenMenu) => e.key === 'Backspace' && !!m.onBack && !m.q
 
 function MenuView({ menu }: { menu: OpenMenu }) {
+  const isTop = useEscapeLayer()
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number; bottom: number; up: boolean } | null>(null)
@@ -216,6 +218,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
   latest.current = { menu, items, active }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!isTop()) return
       const { menu: m, items: list, active: a } = latest.current
       const n = list.length
       const foot = ref.current?.querySelector<HTMLElement>('.menu-foot')
@@ -252,7 +255,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [])
+  }, [isTop])
 
   // A press outside only closes the menu; the press does nothing else.
   useEffect(() => {

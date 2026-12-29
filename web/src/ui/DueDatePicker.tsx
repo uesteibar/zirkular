@@ -13,6 +13,7 @@ import { useNow } from './time'
 import { TimeField } from './TimeField'
 import { TimeRuler } from './TimeRuler'
 import { trackKeyboard } from './viewport'
+import { useEscapeLayer } from './useEscape'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 const ARROW_DAYS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
@@ -65,6 +66,7 @@ type Typing = { text: string; before: string; refused: boolean }
  * until the picker closes, so a throw of the ruler or a corrected time is one write.
  */
 function Picker({ open }: { open: Open }) {
+  const isTop = useEscapeLayer()
   const issue = useReplica((s) => s.view.issues[open.key])
   const saved = open.draft ? open.draft.value : issue ? dueOf(issue) : null
   const exists = !!open.draft || !!issue
@@ -115,7 +117,7 @@ function Picker({ open }: { open: Open }) {
     if (sheet && document.activeElement instanceof HTMLElement) document.activeElement.blur()
     ref.current?.querySelector<HTMLElement>('[data-day-focus]')?.focus({ preventScroll: true })
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || !isTop()) return
       e.preventDefault()
       e.stopPropagation()
       closeDuePicker()
@@ -131,7 +133,7 @@ function Picker({ open }: { open: Open }) {
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('pointerdown', onDown, true)
     }
-  }, [open.anchor, sheet])
+  }, [open.anchor, sheet, isTop])
 
   // An issue deleted from elsewhere takes its picker with it.
   useEffect(() => {

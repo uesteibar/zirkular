@@ -11,6 +11,7 @@ import { Chevron, Icon } from '../ui/icons'
 import { Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
+import { useEscapeLayer } from '../ui/useEscape'
 import { firstIssuePicks, joinedOffer, STEP } from './getStarted'
 import { path } from './routes'
 import { openStep, personIn } from './useGetStarted'
@@ -95,6 +96,7 @@ function Hand({ label, text, off, children }: { label: string; text: string; off
 }
 
 export function ConnectSheet() {
+  const isTop = useEscapeLayer()
   const close = () => useUi.getState().setConnect(false)
   const [code, setCode] = useState<Code | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -136,13 +138,13 @@ export function ConnectSheet() {
     sheet.current?.focus()
     // The sheet can lie over a dialog, which stays: Escape reaches nothing else.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || !isTop()) return
       e.stopImmediatePropagation()
       close()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
+  }, [isTop])
 
   const c = code?.code ?? '········'
   const prompt = connectPrompt({ workspace, address, code: c, expiresAt: code?.expires_at })

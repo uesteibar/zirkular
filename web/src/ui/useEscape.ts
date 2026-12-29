@@ -1,14 +1,39 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-/** Escape closes a dialog, unless a menu floating over it wants the key. */
+/** The Escape layers that are mounted now, oldest first. Escape goes to the last one only. */
+const layers: symbol[] = []
+
+/**
+ * Registers a layer (a dialog, a sheet, a menu, a picker, a palette) for as long as it is mounted, and returns a
+ * stable check that says whether it is the top one. Mount a layer only while it is open: a layer that stays
+ * mounted keeps taking Escape from the ones over it.
+ */
+export function useEscapeLayer(): () => boolean {
+  const [layer] = useState(() => Symbol('escape layer'))
+  useEffect(() => {
+    layers.push(layer)
+    return () => {
+      layers.splice(layers.indexOf(layer), 1)
+    }
+  }, [layer])
+  return useCallback(() => layers[layers.length - 1] === layer, [layer])
+}
+
+/**
+ * Closes the dialog on Escape, unless a layer over it or an earlier listener already took the key. A dialog opened
+ * over another (the palette over New issue) takes the key first; the one under it keeps it.
+ */
 export function useEscape(close: () => void) {
+  const isTop = useEscapeLayer()
+  const latest = useRef(close)
+  latest.current = close
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || e.defaultPrevented || !isTop()) return
       e.preventDefault()
-      close()
+      latest.current()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [close])
+  }, [isTop])
 }

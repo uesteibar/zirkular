@@ -7,6 +7,7 @@ import { Icon, StatusIcon } from '../ui/icons'
 import { AvById, Av } from '../ui/people'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { useUi } from '../ui/state'
+import { useEscapeLayer } from '../ui/useEscape'
 import { paletteResults, paletteSections, selectedAt, type Command, type PaletteSection, type WaitingRow } from './paletteItems'
 import { roleLine } from './roles'
 import { issueAt, path, projectAt } from './routes'
@@ -42,6 +43,7 @@ export function Palette() {
   const openIssue = issueAt(here)
   const projectId = projectAt(here) ?? (openIssue ? useReplica.getState().view.issues[openIssue]?.project_id : null) ?? null
   const close = () => useUi.getState().setPalette(false)
+  const isTop = useEscapeLayer()
   const view = useReplica((s) => s.view)
   const workspace = useWorkspace()
   const [query, setQuery] = useState('')
@@ -162,6 +164,7 @@ export function Palette() {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
+      if (!isTop()) return
       e.preventDefault()
       close()
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

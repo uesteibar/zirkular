@@ -13,6 +13,7 @@ import { closeMenu, MENU_OPEN_ATTR } from './menu'
 import { boundsFor, popoverLeft } from './place'
 import { canSet, createPreviewer, formOf, nextRows, NO_PREVIEW, repeatPresets, TIME_ZONES, type PreviewState } from './repeat'
 import { isMobile } from './state'
+import { useEscapeLayer } from './useEscape'
 import { showToast, showUndo } from './toast'
 
 const TITLE = 'Repeat'
@@ -106,6 +107,7 @@ export async function applyRepeat(
 
 function Picker({ open }: { open: Open }) {
   const { target } = open
+  const isTop = useEscapeLayer()
   const navigate = useNavigate()
   const start = useStart(target)
   const issue = useReplica((s) => (target.kind === 'issue' ? s.view.issues[target.key] : undefined))
@@ -140,7 +142,7 @@ function Picker({ open }: { open: Open }) {
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true })
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || !isTop()) return
       e.preventDefault()
       e.stopPropagation()
       if (zonesRef.current) setZones(false)
@@ -157,7 +159,7 @@ function Picker({ open }: { open: Open }) {
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('pointerdown', onDown, true)
     }
-  }, [open.anchor])
+  }, [open.anchor, isTop])
 
   // An issue or recurrence deleted from elsewhere takes its picker with it.
   useEffect(() => {
