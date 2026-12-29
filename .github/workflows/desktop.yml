@@ -32,6 +32,15 @@ jobs:
       - run: just desktop-test
       - run: just desktop-lint-mac
       - run: just desktop-build
+      # The test of desktop/src/links.js runs in the web's test runner. ci.yml skips a change to
+      # desktop/ alone, so it runs here too.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npx vitest run src/desktopLinks.test.ts
+        working-directory: web
 
   # A signed, notarized Mac app on a GitHub Release, with the files its updater reads. The version
   # comes from the tag (desktop-v1.2.3 -> 1.2.3).

@@ -2,7 +2,8 @@
 // @vitest-environment-options {"url": "https://zirkular.example.com/"}
 /**
  * The desktop app's link script (desktop/src/links.js), run as it is. The test lives with the web's
- * because CI runs those on every PR, and the desktop app has no JavaScript runner of its own.
+ * because the desktop app has no JavaScript runner of its own. ci.yml skips a change to desktop/
+ * alone, so desktop.yml runs this file too.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
