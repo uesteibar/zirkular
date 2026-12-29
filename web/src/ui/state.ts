@@ -176,6 +176,8 @@ type UiState = {
   setPalette: (open: boolean) => void
   connect: boolean
   setConnect: (open: boolean) => void
+  shortcuts: boolean
+  setShortcuts: (open: boolean) => void
   invite: boolean
   setInvite: (open: boolean) => void
   /** The new-workspace dialog. */
@@ -280,6 +282,8 @@ export const useUi = create<UiState>((set, get) => ({
   setPalette: (palette) => set({ palette }),
   connect: false,
   setConnect: (connect) => set({ connect }),
+  shortcuts: false,
+  setShortcuts: (shortcuts) => set({ shortcuts }),
   invite: false,
   setInvite: (invite) => set({ invite }),
   newWorkspace: false,

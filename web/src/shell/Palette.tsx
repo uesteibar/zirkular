@@ -6,7 +6,7 @@ import { useSession } from '../session'
 import { Icon, StatusIcon } from '../ui/icons'
 import { AvById, Av } from '../ui/people'
 import { ProjectIcon } from '../ui/ProjectIcon'
-import { useUi } from '../ui/state'
+import { usePhone, useUi } from '../ui/state'
 import { onEscapeWhenTop, useEscapeLayer } from '../ui/useEscape'
 import { paletteResults, paletteSections, selectedAt, type Command, type PaletteSection, type ViewRow, type WaitingRow } from './paletteItems'
 import { roleLine } from './roles'
@@ -53,10 +53,11 @@ export function Palette() {
 
   const memberId = useSession((s) => s.member?.id)
   const { decisions, mentions } = useInboxTotals()
+  const phone = usePhone()
 
   const results = useMemo(
-    () => paletteResults(view, query, openIssue, projectId, memberId, { decisions, mentions }),
-    [view, query, openIssue, projectId, memberId, decisions, mentions],
+    () => paletteResults(view, query, openIssue, projectId, memberId, { decisions, mentions }, phone),
+    [view, query, openIssue, projectId, memberId, decisions, mentions, phone],
   )
 
   const go = (to: string) => {
@@ -74,6 +75,7 @@ export function Palette() {
     else if (c.id === 'create-epic' && projectId) openNewEpic({ projectId, anchor: document.querySelector('[data-act="new-epic"], .crumb-more') })
     else if (c.id === 'new-project') useUi.getState().setNewProject(true)
     else if (c.id === 'connect') useUi.getState().setConnect(true)
+    else if (c.id === 'shortcuts') useUi.getState().setShortcuts(true)
     else requestNewIssue()
   }
 

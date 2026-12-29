@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { EMPTY_REPLICA, type Issue, type Member, type Project, type Replica, type View } from '../replica/types'
-import { paletteResults, paletteSections, PALETTE_ISSUES, selectedAt } from './paletteItems'
+import { NOTHING_WAITING, paletteResults, paletteSections, PALETTE_ISSUES, selectedAt } from './paletteItems'
 import { path } from './routes'
 
 const issue = (n: number, title: string, updated: number): Issue => ({
@@ -124,6 +124,18 @@ describe('paletteResults', () => {
     const ids = (q: string) => paletteResults(replica([]), q).commands.map((c) => c.id)
     expect(ids('go to projects')).toEqual(['projects', 'all'])
     expect(ids('create project')).toEqual(['new-project'])
+  })
+})
+
+describe('the keyboard shortcuts command', () => {
+  it('is offered once something is typed', () => {
+    const r = replica([])
+    expect(paletteResults(r, '').commands.map((c) => c.id)).not.toContain('shortcuts')
+    expect(paletteResults(r, 'shortcut').commands.map((c) => c.id)).toEqual(['shortcuts'])
+  })
+
+  it('is not offered on a phone', () => {
+    expect(paletteResults(replica([]), 'shortcut', null, null, '', NOTHING_WAITING, true).commands).toEqual([])
   })
 })
 

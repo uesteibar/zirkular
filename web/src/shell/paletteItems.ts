@@ -7,7 +7,7 @@ import { bestMatches, namesKey } from './wordMatch'
 export const PALETTE_ISSUES = 6
 export const PALETTE_ISSUES_SEARCHING = 12
 
-type CommandId = 'decisions' | 'inbox' | 'pulse' | 'my' | 'daily' | 'projects' | 'all' | 'members' | 'profile' | 'settings' | 'notification-settings' | 'device-settings' | 'members-roles' | 'recurring' | 'epics' | 'new-issue' | 'new-project' | 'connect' | 'delete-issue' | 'edit-title' | 'edit-description' | 'create-epic' | 'add-sub-issue'
+type CommandId = 'decisions' | 'inbox' | 'pulse' | 'my' | 'daily' | 'projects' | 'all' | 'members' | 'profile' | 'settings' | 'notification-settings' | 'device-settings' | 'members-roles' | 'recurring' | 'epics' | 'new-issue' | 'new-project' | 'connect' | 'shortcuts' | 'delete-issue' | 'edit-title' | 'edit-description' | 'create-epic' | 'add-sub-issue'
 
 /** `searchOnly` entries show only once something is typed. */
 export type Command = { id: CommandId; label: string; icon: string; to?: () => string; hint?: string; searchOnly?: boolean }
@@ -56,6 +56,8 @@ const EDIT_ISSUE: Command[] = [
 ]
 const CREATE_EPIC: Command = { id: 'create-epic', label: 'Create epic', icon: 'layers' }
 
+const SHORTCUTS: Command = { id: 'shortcuts', label: 'Keyboard shortcuts', icon: 'command', searchOnly: true }
+
 const ADD_SUB_ISSUE: Command = { id: 'add-sub-issue', label: 'Add sub-issue', icon: 'plus' }
 
 const DELETE_ISSUE: Command = { id: 'delete-issue', label: 'Delete issue', icon: 'trash-2', hint: '⌘⌫' }
@@ -97,12 +99,12 @@ function issueRows(r: Replica, query: string): Issue[] {
  * What the palette lists for a query: what waits for you, commands, issues (latest first), and projects, saved views
  * and people when searching. Some pages are commands only when searching too. `memberId` is who is looking: their personal project is listed first.
  * "Delete issue", "Add sub-issue" and the edit commands are offered only while an issue is open (`openIssue`),
- * "Create epic" and the project's pages only inside a project (`projectId`).
+ * "Create epic" and the project's pages only inside a project (`projectId`). "Keyboard shortcuts" only on a computer (`phone` is false).
  */
-export function paletteResults(r: Replica, query: string, openIssue?: string | null, projectId?: string | null, memberId = '', waiting: Waiting = NOTHING_WAITING) {
+export function paletteResults(r: Replica, query: string, openIssue?: string | null, projectId?: string | null, memberId = '', waiting: Waiting = NOTHING_WAITING, phone = false) {
   const typed = !!query.trim()
   const issueOpen = !!openIssue && !!r.issues[openIssue]
-  const offered = [...pages(memberId), ...(projectId ? projectPages(projectId) : []), ...CREATE, ...(projectId ? [CREATE_EPIC] : []), ...(issueOpen ? [...EDIT_ISSUE, ADD_SUB_ISSUE, DELETE_ISSUE] : [])]
+  const offered = [...pages(memberId), ...(projectId ? projectPages(projectId) : []), ...CREATE, ...(phone ? [] : [SHORTCUTS]), ...(projectId ? [CREATE_EPIC] : []), ...(issueOpen ? [...EDIT_ISSUE, ADD_SUB_ISSUE, DELETE_ISSUE] : [])]
   const commands = bestMatches(offered.filter((c) => typed || !c.searchOnly), query, (c) => c.label)
   const projects = typed ? bestMatches(projectsPersonalFirst(r, memberId), query, (p) => `${p.key} ${p.name}`) : []
   const members = typed ? bestMatches(Object.values(r.members).filter((m) => !m.revoked_at), query, (m) => m.name) : []
