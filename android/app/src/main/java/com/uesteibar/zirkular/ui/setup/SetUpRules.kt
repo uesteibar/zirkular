@@ -16,6 +16,8 @@ import com.uesteibar.zirkular.replica.sortedProjects
 import com.uesteibar.zirkular.ui.shell.GetStartedMark
 import com.uesteibar.zirkular.ui.shell.Person
 import com.uesteibar.zirkular.ui.shell.myAgents
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +29,11 @@ import kotlinx.serialization.json.contentOrNull
  * The web's rules line by line (web/src/shell/setup/rules.ts), held to the same cases: android/parity/set-up.json.
  */
 
-enum class Way(val wire: String) { Agent("agent"), Self("self") }
+@Serializable
+enum class Way(val wire: String) {
+    @SerialName("agent") Agent("agent"),
+    @SerialName("self") Self("self"),
+}
 
 /** What the page at /start fixes (docs/start/): the title of the agent's own issue, and the question with its ids. */
 private const val SET_UP_TITLE = "set up this workspace"

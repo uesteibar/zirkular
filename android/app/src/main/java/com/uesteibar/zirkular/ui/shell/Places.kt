@@ -30,6 +30,7 @@ enum class Place(
     MyIssues("my", "My issues", ZkIcons.UserRound, Slot.Tab, null, "The issues assigned to you, grouped by status."),
     Projects("projects", "Projects", ZkIcons.Box, Slot.Tab, null, "Every project with its epics and issues."),
     Search("search", "Search", ZkIcons.Search, Slot.Search, null, "Find issues by title, key or text, and jump to projects and people."),
+    GetStarted("get-started", "Get started", ZkIcons.ListChecks, Slot.Menu, null, "The first steps of a new workspace."),
     Members("members", "Members", ZkIcons.Users, Slot.Menu, null, "The humans and agents in this workspace."),
     ConnectAgent("connect-agent", "Connect an agent", ZkIcons.Plug, Slot.Menu, null, "A one-time code an agent trades for its token."),
     InviteHuman("invite", "Invite a human", ZkIcons.Plus, Slot.Menu, null, "An invite link for a new human member."),
