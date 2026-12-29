@@ -394,6 +394,12 @@ def get_issue(board, issue):
     return (board.call("GET", issue_path(issue)) or {}).get("issue") or {}
 
 
+def post_claim(args, board, issue, session, **extra):
+    """Claim ``issue`` for ``session``, or renew that claim."""
+    board.call("POST", issue_path(issue, "/claim"),
+               {"session": session, "label": args.label, "ttl_secs": CLAIM_TTL, **extra})
+
+
 def own_claim(args, key, claim, me_id):
     """The name in the session of ``claim`` when it is a zk-auto claim of this agent on ``key``:
     `<prefix>:<slug>/<KEY>`, or `<prefix>:<KEY>` from before workspaces. None for any other claim."""
@@ -890,8 +896,7 @@ def route_text(issue, route, why):
 def start(args, board, issue, info, names):
     """Claim ``issue``, then start its session through a detached ``_run``."""
     try:
-        board.call("POST", issue_path(issue, "/claim"),
-                   {"session": issue.session, "label": args.label, "ttl_secs": CLAIM_TTL})
+        post_claim(args, board, issue, issue.session)
     except ApiError as e:
         if e.status == 409:
             log(f"{issue.ref}: claimed by someone else first; skipped")
@@ -1364,8 +1369,7 @@ def settle_retries(args, board, issues, first, dry, now):
         kept[ref] = (retry, state)
         if retry.get("claimed") and not dry and claim_needs_renewal(claim, now):
             try:
-                board.call("POST", issue_path(issue, "/claim"),
-                           {"session": claim["session"], "label": args.label, "ttl_secs": CLAIM_TTL})
+                post_claim(args, board, issue, claim["session"])
             except ApiError as e:
                 log(f"{ref}: could not renew the claim while the usage limit lasts: {e}")
     return kept, dropped
@@ -1640,8 +1644,7 @@ def link_claim(args, board, issue, sid, url):
         claim = get_issue(board, issue).get("claim") or {}
         if not own_claim(args, issue.key, claim, board.me()["id"]) or claim.get("stale") or claim.get("url") == url:
             return
-        board.call("POST", issue_path(issue, "/claim"),
-                   {"session": claim["session"], "label": args.label, "ttl_secs": CLAIM_TTL, "url": url})
+        post_claim(args, board, issue, claim["session"], url=url)
     except ApiError as e:
         log(f"{issue.ref}: could not link the claim to session {sid}: {e}")
 
