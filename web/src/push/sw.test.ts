@@ -378,6 +378,12 @@ describe('a page asked for while the server is away', () => {
     expect((await navigate(async () => new Response('bad gateway', { status: 502 }), undefined)).status).toBe(502)
   })
 
+  it('is the kept app without a connection, and an error when nothing is kept', async () => {
+    const offline = async () => Promise.reject(new TypeError('offline'))
+    expect(await navigate(offline, shell)).toBe(shell)
+    expect((await navigate(offline, undefined)).type).toBe('error')
+  })
+
   it('is what the server says for anything else', async () => {
     expect((await navigate(async () => new Response('no', { status: 404 }), shell)).status).toBe(404)
   })
