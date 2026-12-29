@@ -6,6 +6,9 @@ export const PROPERTY_KEYS: Record<string, IssueMenuKind> = { s: 'status', a: 'a
 
 export const TOGGLE_SIDEBAR_KEY = '['
 
+/** Cmd+K, or Ctrl+K: the palette. */
+export const isFinderChord = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'
+
 /** The keys that follow G: the page each one opens. The name is what the shortcuts list calls it. */
 export const GO_TO: Record<string, { name: string; page: () => string }> = {
   d: { name: 'Decisions', page: () => path.decisions() },

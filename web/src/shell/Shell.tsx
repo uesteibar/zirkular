@@ -13,6 +13,7 @@ import { useUi } from '../ui/state'
 import { DeleteEpicHost, NewEpicHost } from './EpicUi'
 import { ChangeServerButton } from './ChangeServerButton'
 import { ConnectSheet } from './ConnectSheet'
+import { ShortcutsDialog } from './ShortcutsDialog'
 import { InviteDialog } from './InviteDialog'
 import { IconPickerHost } from './IconPicker'
 import { useDragAndDrop } from '../views/board/drag'
@@ -60,6 +61,7 @@ export function EmptyPanels() {
 export function Shell() {
   const phase = useReplica((s) => s.phase)
   const palette = useUi((s) => s.palette)
+  const shortcuts = useUi((s) => s.shortcuts)
   const connect = useUi((s) => s.connect)
   const { pathname } = useLocation()
   useGlobalKeys()
@@ -71,6 +73,7 @@ export function Shell() {
   // Opening another page closes whatever floated over the last one.
   useEffect(() => {
     useUi.getState().setPalette(false)
+    useUi.getState().setShortcuts(false)
     useUi.getState().closeNewIssue()
     useUi.getState().setNewProject(false)
     useUi.getState().setConfirmDelete(null)
@@ -105,6 +108,7 @@ export function Shell() {
       </Panels>
       {palette && <Palette />}
       {connect && <ConnectSheet />}
+      {shortcuts && <ShortcutsDialog />}
       <InviteDialog />
       <IconPickerHost />
       <NewIssue />

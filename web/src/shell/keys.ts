@@ -13,7 +13,7 @@ import { isMobile, useUi } from '../ui/state'
 import { removeIssue } from '../views/removeIssue'
 import { toggleLayout, wayBack } from '../views/saved/page'
 import { isCopyLinkChord } from './copyLinkChord'
-import { GO_TO, PROPERTY_KEYS, TOGGLE_SIDEBAR_KEY } from './keyBindings'
+import { GO_TO, isFinderChord, PROPERTY_KEYS, TOGGLE_SIDEBAR_KEY } from './keyBindings'
 import { openIssueMenu } from './issueMenus'
 import { isAt, issueAt, issuesPageAt, path, projectAt, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
@@ -57,8 +57,6 @@ function moveOnBoard(board: Element, from: HTMLElement, move: BoardMove) {
   card?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   return card
 }
-
-const isFinderChord = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'
 
 /** The chords that work anywhere. While the app is a picture only the workspaces have theirs. True when `e` was one. */
 function takeChord(e: KeyboardEvent): boolean {
