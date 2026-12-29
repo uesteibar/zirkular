@@ -24,7 +24,7 @@ export function useSteps(now: SetUpNow | null) {
   useWhoActed(now)
   useNarrowSidebar(now?.place === 'panel')
   useMoves(now)
-  // After the moves: a board that opens for the same answer is under the page from the start.
+  // After the moves: a board that opens for the same answer changes the address first, so the end waits for its drawing.
   useEnd(now)
   useTouch(now)
 }
