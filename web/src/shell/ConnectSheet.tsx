@@ -11,7 +11,7 @@ import { Chevron, Icon } from '../ui/icons'
 import { Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
-import { useEscapeLayer } from '../ui/useEscape'
+import { onEscapeWhenTop, useEscapeLayer } from '../ui/useEscape'
 import { firstIssuePicks, joinedOffer, STEP } from './getStarted'
 import { path } from './routes'
 import { openStep, personIn } from './useGetStarted'
@@ -137,11 +137,10 @@ export function ConnectSheet() {
   useEffect(() => {
     sheet.current?.focus()
     // The sheet can lie over a dialog, which stays: Escape reaches nothing else.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !isTop()) return
+    const onKey = onEscapeWhenTop(isTop, (e: KeyboardEvent) => {
       e.stopImmediatePropagation()
       close()
-    }
+    })
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [isTop])

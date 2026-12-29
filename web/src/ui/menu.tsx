@@ -6,7 +6,7 @@ import { Icon } from './icons'
 import { boundsFor, listHeightOnRow, popoverLeft } from './place'
 import { isMobile } from './state'
 import { trackKeyboard } from './viewport'
-import { useEscapeLayer } from './useEscape'
+import { useEscapeLayer, whenTopLayer } from './useEscape'
 
 export type MenuItem = {
   id: string
@@ -217,8 +217,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
   const latest = useRef({ menu, items, active })
   latest.current = { menu, items, active }
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!isTop()) return
+    const onKey = whenTopLayer(isTop, (e: KeyboardEvent) => {
       const { menu: m, items: list, active: a } = latest.current
       const n = list.length
       const foot = ref.current?.querySelector<HTMLElement>('.menu-foot')
@@ -252,7 +251,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
       }
       else return
       e.stopImmediatePropagation()
-    }
+    })
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   }, [isTop])

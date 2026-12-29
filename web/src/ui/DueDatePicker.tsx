@@ -13,7 +13,7 @@ import { useNow } from './time'
 import { TimeField } from './TimeField'
 import { TimeRuler } from './TimeRuler'
 import { trackKeyboard } from './viewport'
-import { useEscapeLayer } from './useEscape'
+import { onEscapeWhenTop, useEscapeLayer } from './useEscape'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 const ARROW_DAYS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
@@ -116,12 +116,11 @@ function Picker({ open }: { open: Open }) {
   useEffect(() => {
     if (sheet && document.activeElement instanceof HTMLElement) document.activeElement.blur()
     ref.current?.querySelector<HTMLElement>('[data-day-focus]')?.focus({ preventScroll: true })
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !isTop()) return
+    const onKey = onEscapeWhenTop(isTop, (e: KeyboardEvent) => {
       e.preventDefault()
       e.stopPropagation()
       closeDuePicker()
-    }
+    })
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node
       if (ref.current?.contains(t) || open.anchor.contains(t)) return

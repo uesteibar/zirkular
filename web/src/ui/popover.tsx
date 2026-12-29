@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Icon } from './icons'
 import { boundsFor, popoverLeft } from './place'
 import { isMobile } from './state'
-import { useEscapeLayer } from './useEscape'
+import { onEscapeWhenTop, useEscapeLayer } from './useEscape'
 
 type Props = {
   icon: string
@@ -65,12 +65,11 @@ export function Panel({ anchor, title, onClose, className, above, children }: { 
   const isTop = useEscapeLayer()
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('button, input, [tabindex]')?.focus({ preventScroll: true })
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !isTop()) return
+    const onKey = onEscapeWhenTop(isTop, (e: KeyboardEvent) => {
       e.preventDefault()
       e.stopPropagation()
       onClose()
-    }
+    })
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node
       if (ref.current?.contains(t) || anchor.current?.contains(t)) return

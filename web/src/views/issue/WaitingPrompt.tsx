@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { dismissWaitingAsk, useWaitingAsk, WAITING_QUESTION, type WaitingAsk } from '../../replica/waiting'
 import { useReplica } from '../../replica/store'
-import { useEscapeLayer } from '../../ui/useEscape'
+import { onEscapeWhenTop, useEscapeLayer } from '../../ui/useEscape'
 
 /** Mounted once, in the shell: asks what an issue waits for before it moves, or is created, into Waiting. */
 export function WaitingHost() {
@@ -19,11 +19,10 @@ function WaitingPrompt({ ask }: { ask: WaitingAsk }) {
 
   useEffect(() => {
     field.current?.focus({ preventScroll: true })
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !isTop()) return
+    const onKey = onEscapeWhenTop(isTop, (e: KeyboardEvent) => {
       e.stopPropagation()
       dismissWaitingAsk()
-    }
+    })
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   }, [isTop])

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useReplica } from '../../replica/store'
-import { useEscapeLayer } from '../../ui/useEscape'
+import { onEscapeWhenTop, useEscapeLayer } from '../../ui/useEscape'
 import { confirmClose, count, dismissCloseAsk, installCloseGate, stayClause, useCloseAsk, type CloseAsk } from '../../replica/linkActions'
 
 /** Mounted once, in the shell: takes over closing a parent and asks first. */
@@ -26,11 +26,10 @@ function CloseConfirm({ ask }: { ask: CloseAsk }) {
   const isTop = useEscapeLayer()
   const title = useReplica((s) => s.view.issues[ask.key]?.title ?? '')
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !isTop()) return
+    const onKey = onEscapeWhenTop(isTop, (e: KeyboardEvent) => {
       e.stopPropagation()
       dismissCloseAsk()
-    }
+    })
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   }, [isTop])

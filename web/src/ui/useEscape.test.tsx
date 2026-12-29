@@ -2,7 +2,7 @@
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useEscape } from './useEscape'
+import { onEscapeWhenTop, useEscape, whenTopLayer } from './useEscape'
 
 /** A dialog that closes on Escape, mounted into its own root so that the order of mounting is the test's. */
 function Layer({ name, onClose }: { name: string; onClose: (name: string) => void }) {
@@ -56,5 +56,34 @@ describe('useEscape', () => {
     escape()
     document.removeEventListener('keydown', took)
     expect(closed).not.toHaveBeenCalled()
+  })
+})
+
+describe('key listeners of a layer', () => {
+  const press = (key: string) => new KeyboardEvent('keydown', { key })
+  const keysHandled = (handle: ReturnType<typeof vi.fn>) => handle.mock.calls.map(([e]) => (e as KeyboardEvent).key)
+
+  it('hands Escape to the layer only while it is the top one', () => {
+    const handle = vi.fn()
+    let top = false
+    const listener = onEscapeWhenTop(() => top, handle)
+
+    listener(press('Escape'))
+    top = true
+    listener(press('ArrowDown'))
+    listener(press('Escape'))
+    expect(keysHandled(handle)).toEqual(['Escape'])
+  })
+
+  it('hands every key to the layer only while it is the top one', () => {
+    const handle = vi.fn()
+    let top = false
+    const listener = whenTopLayer(() => top, handle)
+
+    listener(press('ArrowDown'))
+    top = true
+    listener(press('ArrowDown'))
+    listener(press('Enter'))
+    expect(keysHandled(handle)).toEqual(['ArrowDown', 'Enter'])
   })
 })

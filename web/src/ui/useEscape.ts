@@ -19,6 +19,20 @@ export function useEscapeLayer(): () => boolean {
   return useCallback(() => layers[layers.length - 1] === layer, [layer])
 }
 
+/** A key listener of a layer that runs for every key, and only while the layer is the top one. */
+export function whenTopLayer<E>(isTop: () => boolean, handle: (e: E) => void) {
+  return (e: E) => {
+    if (isTop()) handle(e)
+  }
+}
+
+/** A key listener of a layer that runs for Escape only, and only while the layer is the top one. */
+export function onEscapeWhenTop<E extends { key: string }>(isTop: () => boolean, handle: (e: E) => void) {
+  return (e: E) => {
+    if (e.key === 'Escape' && isTop()) handle(e)
+  }
+}
+
 /**
  * Closes the dialog on Escape, unless a layer over it or an earlier listener already took the key. A dialog opened
  * over another (the palette over New issue) takes the key first; the one under it keeps it.

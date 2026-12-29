@@ -7,7 +7,7 @@ import { Icon, StatusIcon } from '../ui/icons'
 import { AvById, Av } from '../ui/people'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { useUi } from '../ui/state'
-import { useEscapeLayer } from '../ui/useEscape'
+import { onEscapeWhenTop, useEscapeLayer } from '../ui/useEscape'
 import { paletteResults, paletteSections, selectedAt, type Command, type PaletteSection, type WaitingRow } from './paletteItems'
 import { roleLine } from './roles'
 import { issueAt, path, projectAt } from './routes'
@@ -162,11 +162,13 @@ export function Palette() {
     listRef.current?.querySelector('.pal-item.on')?.scrollIntoView({ block: 'nearest' })
   }, [at, query])
 
+  const onEscape = onEscapeWhenTop(isTop, (e: React.KeyboardEvent) => {
+    e.preventDefault()
+    close()
+  })
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
-      if (!isTop()) return
-      e.preventDefault()
-      close()
+      onEscape(e)
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const step = e.key === 'ArrowDown' ? 1 : -1

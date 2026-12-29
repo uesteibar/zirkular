@@ -13,7 +13,7 @@ import { closeMenu, MENU_OPEN_ATTR } from './menu'
 import { boundsFor, popoverLeft } from './place'
 import { canSet, createPreviewer, formOf, nextRows, NO_PREVIEW, repeatPresets, TIME_ZONES, type PreviewState } from './repeat'
 import { isMobile } from './state'
-import { useEscapeLayer } from './useEscape'
+import { onEscapeWhenTop, useEscapeLayer } from './useEscape'
 import { showToast, showUndo } from './toast'
 
 const TITLE = 'Repeat'
@@ -141,13 +141,12 @@ function Picker({ open }: { open: Open }) {
 
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true })
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !isTop()) return
+    const onKey = onEscapeWhenTop(isTop, (e: KeyboardEvent) => {
       e.preventDefault()
       e.stopPropagation()
       if (zonesRef.current) setZones(false)
       else closeRepeat()
-    }
+    })
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node
       if (ref.current?.contains(t) || open.anchor.contains(t)) return
