@@ -3,7 +3,7 @@ import { useLocation } from 'react-router'
 import { Mark, Icon } from '../../ui/icons'
 import { Av } from '../../ui/people'
 import { foldPanel } from './fold'
-import { doing, nameOf, rowOf, steps, type SetUp } from './rules'
+import { doing, isQuiet, nameOf, rowOf, steps, type SetUp } from './rules'
 import { Fork, Screen, titleOf, useStepFocus } from './screens'
 import type { SetUpNow } from './useSetUp'
 
@@ -27,7 +27,7 @@ export function SetUpPanel({ now: { s, where, place } }: { now: SetUpNow }) {
           </button>
         </div>
         {where === 'fork' ? <Fork /> : <Steps s={s} where={where} title={title} />}
-        {s.agent && <Doing s={s} waits={!s.open && where !== 'write'} />}
+        {s.agent && <Doing s={s} waits={!s.open && where !== 'write' && !isQuiet(s, where)} />}
       </div>
       <p className="only-said" role="status">
         {title}

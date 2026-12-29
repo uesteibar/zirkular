@@ -7,7 +7,7 @@ type Part = { members?: Member[]; projects?: Project[]; issues?: Issue[]; reques
 type Case = { name: string; way: Way | ''; board: string[]; now?: number; step: string; rows: object[]; after?: string }
 type Move = { name: string; way?: Way; board: string[]; last: string | null; held?: string; folded: boolean; fold: boolean; opensBoard: boolean }
 type Who = { name: string; board: string[]; owner: boolean; began: boolean; mark: string; set_up: boolean }
-type List = { reader: string; parts: Record<string, Part>; cases: Case[]; moves: Move[]; who: Who[] }
+type List = { reader: string; address: string; parts: Record<string, Part>; cases: Case[]; moves: Move[]; who: Who[] }
 
 /** For tests: the one list of cases, which the Android app is to run too. */
 export const list: List = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../android/parity/set-up.json'), 'utf8'))

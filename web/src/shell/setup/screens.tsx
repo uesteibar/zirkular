@@ -8,7 +8,7 @@ import { path } from '../routes'
 import { addIssue, copyLine, giveIssues, lineFor, nameProject } from './actions'
 import { CopyLine } from './CopyLine'
 import { keep } from './device'
-import { GO_ON, isSilent, nameOf, WAY, type At, type SetUp, type Way } from './rules'
+import { GO_ON, isQuiet, isSilent, nameOf, quiet, WAY, type At, type SetUp, type Way } from './rules'
 import { useCode } from './useCode'
 import { useClock } from './useSetUp'
 
@@ -20,6 +20,7 @@ const inInbox = (pathname: string) => pathname === path.decisions() || pathname.
 /** The heading of the open step. */
 export function titleOf(s: SetUp, where: At, pathname: string): string {
   const agent = nameOf(s)
+  if (isQuiet(s, where)) return quiet(s).title
   if (where === 'ask1') return inInbox(pathname) ? 'This is your Inbox' : `${agent} has a question for you`
   if (where === 'sent1') return isSilent(s) ? `${agent} has not reacted to your answer yet` : 'Your answer is sent'
   return TITLES[where]?.(agent) ?? ''
@@ -267,8 +268,19 @@ function Sent({ s }: { s: SetUp }) {
   )
 }
 
+function Quiet({ s }: { s: SetUp }) {
+  const { text, line } = quiet(s)
+  return (
+    <>
+      <p>{text}</p>
+      <CopyLine line={line} />
+    </>
+  )
+}
+
 /** What the open step of the panel shows. */
 export function Screen({ s, where }: { s: SetUp; where: At }) {
+  if (isQuiet(s, where)) return <Quiet s={s} />
   if (where === 'name') return <Name />
   if (where === 'paste') return <Paste way={s.way} />
   if (where === 'look') return <Look s={s} />

@@ -8,7 +8,8 @@ import { path } from '../routes'
 import { openBoard } from './actions'
 import { keep, keptAt, keptKey, useKept } from './device'
 import { foldPanel } from './fold'
-import { step } from './rules'
+import { first, isTimed, step, type SetUp } from './rules'
+import { useFirstLook } from './useFirstLook'
 import { useClock, type SetUpNow } from './useSetUp'
 
 const SECOND_MS = 1_000
@@ -35,9 +36,9 @@ function useBegin(now: SetUpNow | null) {
   }, [begins, hasOldCode])
 }
 
-/** Runs the clock while a step says how long something takes. */
+/** Runs the clock while what a step says depends on the time. */
 function useTime(now: SetUpNow | null) {
-  const runs = !!now && (!!now.s.unheard || now.where === 'setup' || now.where === 'paste')
+  const runs = !!now && isTimed(now.s, now.where)
   useEffect(() => {
     if (!runs) return
     const tick = () => useClock.setState({ now: Date.now() })
@@ -47,10 +48,13 @@ function useTime(now: SetUpNow | null) {
   }, [runs])
 }
 
-/** What came with the snapshot does not say who did it. Two issues matter: the one of the last answer, and the first to be started. */
+/** The issue that was started nobody here knows how. */
+const startedUnknown = (s: SetUp) => (s.claimedAs === undefined ? s.theirs.find((i) => i.status !== 'backlog' && i.status !== 'todo')?.key : undefined)
+
+/** What came with the snapshot does not say who did it. Two issues matter: the one of the last answer, and the first to be started, also for when it went to Todo. */
 function useWhoActed(now: SetUpNow | null) {
   const asked = now?.s.unheard?.issue_key
-  const started = now?.s.claimedAs === undefined ? now?.s.theirs.find((i) => i.status !== 'backlog' && i.status !== 'todo')?.key : undefined
+  const started = now?.where === 'todo' ? first(now.s)?.key : now && startedUnknown(now.s)
   useEffect(() => (asked ? showHistory(asked) : undefined), [asked])
   useEffect(() => (started ? showHistory(started) : undefined), [started])
 }
@@ -81,20 +85,17 @@ function foldAfter(isFirstLook: boolean) {
 /** The two moves of the app (`step`). They never take away what the person reads. */
 function useMoves(now: SetUpNow | null) {
   const { pathname } = useLocation()
-  const caughtUp = useReplica((s) => s.caughtUp)
+  const isFirstLook = useFirstLook()
   const me = useSession((s) => s.member?.id ?? '')
   const last = useRef<string | null>(null)
-  /** Whether what was on the board before this visit is in: it moves nothing. */
-  const heard = useRef(false)
   const toBoard = useRef(false)
 
   useLayoutEffect(() => {
     if (!now) return
-    const isFirstLook = !heard.current
-    heard.current ||= caughtUp
-    const does = step(now.s, { last: isFirstLook ? null : last.current, folded: now.place === 'card' || now.place === 'hidden' })
+    const isFirst = isFirstLook()
+    const does = step(now.s, { last: isFirst ? null : last.current, folded: now.place === 'card' || now.place === 'hidden' })
     last.current = does.seen
-    if (does.fold) foldAfter(isFirstLook)
+    if (does.fold) foldAfter(isFirst)
     const turn = does.board || toBoard.current ? turnFor(pathname, now.s.last?.id, me) : 'never'
     toBoard.current = turn === 'later'
     if (turn === 'now') openBoard(now.s)

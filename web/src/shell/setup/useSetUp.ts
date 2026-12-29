@@ -41,7 +41,7 @@ function look({ view, base, held, phase, caughtUp, fresh, phone, me, workspace, 
   const sure = !!kept || caughtUp || fresh
   if (phone || !me || !workspace || phase !== 'ready' || !sure || kept?.over) return null
   if (!isSetUp(view, { ...personIn(workspace, me), began: !!kept, mark })) return null
-  const s = read(view, { me, way: kept?.way ?? null, now, held: heldAnswer(view, told({ base, held })) })
+  const s = read(view, { me, way: kept?.way ?? null, now, address: window.location.origin, held: heldAnswer(view, told({ base, held })) })
   return { s, where: at(s), place: placeOf(s, !!kept?.folded, mark) }
 }
 

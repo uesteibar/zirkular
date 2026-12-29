@@ -323,6 +323,51 @@ describe('the later answers', () => {
   })
 })
 
+describe('an agent that stops', () => {
+  /** 3 minutes, whatever the agent did last in these boards. */
+  const QUIET_MS = 190_000
+  const goOn = (page: string) => `Go on with my Zirkular set-up: read ${location.origin}/start/${page} and do what is left. You have joined already.`
+
+  it('is told in the panel, with a line for its chat, until it does something', async () => {
+    await mount()
+    await click('Let your agent do it')
+    await sees([...NEW, 'lark'])
+    expect(title()).toBe('Your agent is here')
+    await wait(QUIET_MS)
+    expect(title()).toBe('Nothing new from Lark for 3 minutes')
+    expect(panel()!.querySelector('.su-doing .pulse')).toBeNull()
+    await click('Copy')
+    expect(copied).toEqual([goOn('again')])
+    await remount()
+    expect(title()).toBe('Nothing new from Lark for 3 minutes')
+    const project: LogEvent = { seq: 910, at: Date.now(), actor: 'a1', kind: 'comment.created', issue_key: 'BIKE-1', payload: {} }
+    await sees(IN)
+    await act(async () => receiveEvents([project]))
+    expect(title()).toBe('Lark proposes the first issues')
+  })
+
+  it('is told in the card, by the way they chose', async () => {
+    await mount()
+    await click('Set it up yourself')
+    await sees([...NEW, 'bike_first', 'lark', 'setup', 'given'])
+    expect(card()!.textContent).toContain('Lark checks if its computer can do this.')
+    await wait(QUIET_MS)
+    expect(card()!.textContent).toContain('Nothing new from Lark for 3 minutes.')
+    await click('Copy')
+    expect(copied).toEqual([goOn('again/self')])
+  })
+
+  it('gives a line to start the first one when its computer sleeps', async () => {
+    board([...YES, 'setup_done', 'two_todo'])
+    await mount()
+    expect(card()!.textContent).toContain('Lark starts BIKE-2 within 2 minutes.')
+    await wait(320_000)
+    expect(card()!.textContent).toContain('Lark has not started BIKE-2 yet.')
+    await click('Copy')
+    expect(copied).toEqual(['Work on BIKE-2 in Zirkular'])
+  })
+})
+
 describe('the person who sets it up', () => {
   it('names a project, writes issues and gives them to the agent', async () => {
     const created = vi.spyOn(api, 'createProject').mockResolvedValue({ project: { id: 'p1' }, events: [] } as never)

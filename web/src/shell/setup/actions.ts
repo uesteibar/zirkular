@@ -8,7 +8,7 @@ import { goTo } from '../navigator'
 import { suggestKey, validKey } from '../projectKey'
 import { path } from '../routes'
 import { endSteps, keep } from './device'
-import { WAY, type Opens, type SetUp, type Way } from './rules'
+import { startPage, type Opens, type SetUp, type Way } from './rules'
 import type { SetUpNow } from './useSetUp'
 import { finishSteps } from '../useGetStarted'
 
@@ -26,7 +26,7 @@ export function openRow({ s }: SetUpNow, opens: Opens) {
 
 /** The line that brings an agent in, for its chat. */
 export const lineFor = (code: string, way: Way | null) =>
-  `Set me up on Zirkular: read ${window.location.origin}/start/${code}${way === WAY.self ? '/self' : ''} and do what it says.`
+  `Set me up on Zirkular: read ${startPage(window.location.origin, code, way)} and do what it says.`
 
 export async function copyLine(line: string): Promise<boolean> {
   const ok = await copyText(line)

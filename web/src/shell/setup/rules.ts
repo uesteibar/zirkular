@@ -22,6 +22,10 @@ const ZK_AUTO = 'zk-auto'
 /** An agent looks for its answer every 10 seconds. */
 export const SILENT_MS = 60_000
 export const SETTING_UP_MS = 180_000
+/** An agent at work was never quiet for more than 2 minutes in real runs. */
+export const QUIET_MS = 180_000
+/** zk-auto looks for work every 2 minutes. */
+export const NOT_STARTED_MS = 300_000
 
 export type At =
   | 'fork' | 'name' | 'paste' | 'look' | 'propose' | 'write' | 'ask1' | 'sent1' | 'adds'
@@ -47,8 +51,15 @@ const IN_PANEL = new Set<At>(['fork', 'name', 'paste', 'look', 'propose', 'write
 /** What there is to see on the board. */
 const ON_BOARD = new Set<At>(['board', 'todo', 'tell', 'end'])
 
+/** Where the steps say that the agent does something. */
+const AGENT_ACTS = new Set<At>(['look', 'propose', 'adds', 'board', 'words'])
+/** Where the words change with the time. */
+const TIMED = new Set<At>([...AGENT_ACTS, 'paste', 'setup', 'todo'])
+
 export type SetUp = {
   now: number
+  /** Where the server is, for the lines to paste. */
+  address: string
   way: Way | null
   /** The first agent this person connected. */
   agent: Member | undefined
@@ -73,6 +84,10 @@ export type SetUp = {
   held: string | undefined
   /** The label of its last claim on an issue of theirs; undefined before the first. */
   claimedAs: string | null | undefined
+  /** When something last happened between the two. */
+  lastSign: number
+  /** Since when the first issue could have started. */
+  startable: number
 }
 
 const byNumber = (a: Issue, b: Issue) => a.number - b.number
@@ -103,13 +118,33 @@ function lastClaim(r: Replica, agent: Member, theirs: Issue[]): SetUp['claimedAs
   return [...logged, ...now].sort((a, b) => a.at - b.at).at(-1)?.label
 }
 
+/** The last thing the agent did or was told. An edit by the person counts too: a snapshot does not say whose it was. */
+function lastSign(r: Replica, agent: Member, project: Project | undefined, answer: AgentRequest | undefined): number {
+  const issues = issuesOf(r).filter((i) => i.creator_id === agent.id || i.assignee_id === agent.id)
+  return Math.max(
+    agent.created_at,
+    project?.created_at ?? 0,
+    answer?.answer!.at ?? 0,
+    ...issues.map((i) => i.updated_at),
+    ...issues.map((i) => (i.claim?.member === agent.id ? i.claim.renewed_at : 0)),
+    ...Object.values(r.requests).map((q) => (q.from === agent.id ? q.created_at : 0)),
+    ...Object.values(r.history).flatMap((events) => events.map((e) => (e.actor === agent.id ? e.at : 0))),
+  )
+}
+
+/** When `issue` went to Todo: by its history, or at the latest when it last changed. */
+function inTodoSince(r: Replica, issue: Issue): number {
+  const moves = (r.history[issue.key] ?? []).filter((e) => (e.payload.status as { to?: Status } | undefined)?.to === 'todo')
+  return moves.at(-1)?.at ?? issue.updated_at
+}
+
 const firstAgent = (r: Replica, me: string): Member | undefined => myAgents(r, { me, owner: true })[0]
 
 /** The first issue that the agent made. */
 const ownIssue = (issues: Issue[], agent: Member) =>
   issues.reduce<Issue | undefined>((first, i) => (i.creator_id === agent.id && (!first || i.created_at < first.created_at) ? i : first), undefined)
 
-export type Reader = { me: string; way: Way | null; now: number; held?: string }
+export type Reader = { me: string; way: Way | null; now: number; address: string; held?: string }
 
 /** What the agent asked the person: what is open, and what they answered, the oldest answer first. */
 function asked(r: Replica, agent: Member | undefined, { me, held }: Reader) {
@@ -144,6 +179,7 @@ export function read(r: Replica, reader: Reader): SetUp {
   const facts: SetUp = {
     ...work,
     now: reader.now,
+    address: reader.address,
     way: reader.way ?? wayTaken(agent, project),
     agent,
     project,
@@ -155,8 +191,13 @@ export function read(r: Replica, reader: Reader): SetUp {
     picks: onOwn.find((q) => blockOf(q, 'multi')),
     rule: onOwn.filter(isRule).at(-1),
     claimedAs: agent && lastClaim(r, agent, work.theirs),
+    lastSign: agent ? lastSign(r, agent, project, last) : 0,
+    startable: 0,
   }
   facts.open = pending.sort((a, b) => stepOf(facts, a) - stepOf(facts, b) || a.created_at - b.created_at)[0]
+  const top = first(facts)
+  // What is in Todo before the set-up is ready waits for that.
+  if (top) facts.startable = Math.max(inTodoSince(r, top), own?.updated_at ?? 0)
   return facts
 }
 
@@ -171,7 +212,7 @@ export function isSetUp(r: Replica, { me, owner, began, mark }: ForWhom): boolea
   if (!owner) return false
   if (began) return true
   const agent = firstAgent(r, me)
-  if (agent && titled(ownIssue(issuesOf(r), agent), SET_UP_TITLE)) return at(read(r, { me, way: null, now: 0 })) !== 'end'
+  if (agent && titled(ownIssue(issuesOf(r), agent), SET_UP_TITLE)) return at(read(r, { me, way: null, now: 0, address: '' })) !== 'end'
   return mark !== FINISHED && !activeMembers(r, 'agent').length && !sortedProjects(r).some((p) => !isPersonal(p))
 }
 
@@ -241,6 +282,24 @@ export function at(s: SetUp): At {
 export const GO_ON = 'I answered in Zirkular. Go on.'
 export const nameOf = (s: SetUp) => s.agent?.name ?? 'your agent'
 export const isSilent = (s: SetUp) => !!s.unheard && s.now - s.unheard.answer!.at > SILENT_MS
+/** Whether the agent stopped, as far as the board can tell, where the steps would say that it does something. */
+export const isQuiet = (s: SetUp, where: At) => AGENT_ACTS.has(where) && s.now - s.lastSign > QUIET_MS
+/** Whether what the steps say depends on the time. */
+export const isTimed = (s: SetUp, where: At) => !!s.unheard || TIMED.has(where)
+
+/** The page that tells an agent how to set up the workspace. */
+export const startPage = (address: string, code: string, way: Way | null) => `${address}/start/${code}${way === WAY.self ? '/self' : ''}`
+
+/** Stands where the code is, for an agent that has joined. */
+const JOINED = 'again'
+const NOTHING_NEW = 'Nothing new for 3 minutes'
+
+/** What a quiet agent gets: the words for the person, and the line for its chat. */
+export const quiet = (s: SetUp) => ({
+  title: `Nothing new from ${nameOf(s)} for 3 minutes`,
+  text: 'Look at its chat: it may wait for you there. If it stopped, paste this:',
+  line: `Go on with my Zirkular set-up: read ${startPage(s.address, JOINED, s.way)} and do what is left. You have joined already.`,
+})
 
 /** What a click on a row leads to. */
 export type Opens = { what: 'panel' } | { what: 'board' } | { what: 'request'; id: string } | { what: 'issue'; id: string }
@@ -270,8 +329,17 @@ function settingUp(s: SetUp, startIt: string) {
   return next({ detail: `Allow the set-up in ${agent}’s chat. It may ask there to run a few commands.` })
 }
 
+function starts(s: SetUp, key: string, startIt: string) {
+  if (first(s)?.claim || s.now - s.startable <= NOT_STARTED_MS) return busy(`${nameOf(s)} starts ${key} within 2 minutes.`, BOARD)
+  return next({ detail: `${nameOf(s)} has not started ${key} yet. Its computer may be off or asleep. To start it now, paste this in its chat:`, copy: startIt })
+}
+
 /** What the row of `where` says. */
 function now(s: SetUp, where: Exclude<At, 'end'>): Omit<Row, 'text'> {
+  if (isQuiet(s, where)) {
+    const { title, text, line } = quiet(s)
+    return next({ detail: `${title}. ${text}`, copy: line })
+  }
   const agent = nameOf(s)
   const key = first(s)?.key ?? ''
   const startIt = `Work on ${key} in Zirkular`
@@ -293,7 +361,7 @@ function now(s: SetUp, where: Exclude<At, 'end'>): Omit<Row, 'text'> {
     sent2: () => sent(s),
     setup: () => settingUp(s, startIt),
     words: () => busy(`${agent} read your answer. Its chat says what it does next.`),
-    todo: () => busy(`${agent} starts ${key} within 2 minutes.`, BOARD),
+    todo: () => starts(s, key, startIt),
     tell: () => next({ detail: `${chose(s) ? '' : `${agent} cannot start issues by itself on its computer. `}To start ${key}, paste this in ${agent}’s chat:`, copy: startIt }),
     work: () => busy(first(s)?.status === 'waiting' ? `${key} waits for something. The issue says for what.` : `${agent} works on ${key}. If it needs you, it asks in your Inbox.`, issue),
     none: () => next({ detail: `${agent} has no issue now. Assign one to it.`, opens: BOARD }),
@@ -363,6 +431,7 @@ export function doing(s: SetUp): { now: string; before: string[] } {
   if (where === 'write') return { now: 'Waiting for your issues', before: did }
   if (s.open) return { now: 'Waiting for your answer', before: did }
   if (isSilent(s)) return { now: 'Has not reacted to your answer yet', before: did }
+  if (isQuiet(s, where)) return { now: NOTHING_NEW, before: did }
   if (s.own?.status === 'in_progress') return { now: 'Sets up your workspace', before: did }
   return { now: did.at(-1)!, before: did.slice(0, -1) }
 }

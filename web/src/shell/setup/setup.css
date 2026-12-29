@@ -121,7 +121,9 @@
 .su-line{display:flex;align-items:center;gap:6px;padding:3px 3px 3px 8px;border-radius:7px;background:var(--hover);font:11px/1.45 var(--mono);color:var(--t2)}
 .su-card .su-line{margin:0 4px 6px 29px}
 .su-panel .su-line{margin-top:14px;padding:6px 6px 6px 12px;border-radius:10px;font-size:12px}
-.su-line span{flex:1;min-width:0}
+.su-line span{flex:1;min-width:0;overflow-wrap:anywhere}
+.su-line.long{flex-wrap:wrap;justify-content:flex-end;padding-bottom:6px;padding-right:6px}
+.su-line.long span{flex-basis:100%}
 .su-copy{flex:none;border:0;border-radius:5px;padding:0 7px;background:#fff;box-shadow:0 0 0 1px var(--line2);font:500 12px/22px var(--font);color:var(--t1);cursor:pointer}
 .su-copy:hover{background:var(--wash)}
 .su-end{margin:0 6px;padding:2px 0 4px;animation:su-fade .3s var(--ease)}
