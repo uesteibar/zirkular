@@ -382,3 +382,37 @@ describe('a page asked for while the server is away', () => {
     expect((await navigate(async () => new Response('no', { status: 404 }), shell)).status).toBe(404)
   })
 })
+
+describe('the page kept for when the server is away', () => {
+  /** What a navigation to `address` leaves in the cache, when the server answers it with `type`. */
+  async function keptAfter(address: string, type: string) {
+    const kept: string[] = []
+    const caches = { open: async () => ({ put: async (_: string, res: Response) => void kept.push(await res.text()) }) }
+    const answer = new Response('body', { headers: { 'content-type': type } })
+    const w = loadWorker([], { caches, fetch: async () => answer })
+    let answered!: Promise<Response>
+    w.handlers.fetch!({ request: { method: 'GET', mode: 'navigate', url: ORIGIN + address }, respondWith: (r: Promise<Response>) => (answered = r) })
+    expect(await (await answered).text()).toBe('body')
+    await new Promise((done) => setTimeout(done))
+    return kept
+  }
+
+  it('is the app’s own page', async () => {
+    expect(await keptAfter('/home/decisions', 'text/html')).toEqual(['body'])
+  })
+
+  it.each([
+    ['/start/K7M-4QX', 'text/plain; charset=utf-8'],
+    ['/skill.md', 'text/markdown; charset=utf-8'],
+    ['/llms.txt', 'text/plain; charset=utf-8'],
+  ])('is never %s', async (address, type) => {
+    expect(await keptAfter(address, type)).toEqual([])
+  })
+
+  it('leaves behind what an older worker kept, which may be such a page', async () => {
+    const dropped: string[] = []
+    const caches = { keys: async () => ['zirkular-shell-v4'], delete: async (name: string) => void dropped.push(name) }
+    await loadWorker([], { caches }).run('activate', {})
+    expect(dropped).toEqual(['zirkular-shell-v4'])
+  })
+})

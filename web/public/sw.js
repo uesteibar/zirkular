@@ -1,8 +1,8 @@
 // Caches the app shell so the app opens offline and fast. It never touches /api:
 // the data comes from the replica in the page, and a stale answer there would be a bug.
 // It also shows the pushes the server sends (law 28): one notification per issue of a workspace.
-// A new name when a file of SHELL changes (v4: the reminder's clock): activate then drops the old copies.
-const CACHE = 'zirkular-shell-v4'
+// A new name when a file of SHELL changes (v4: the reminder's clock, v5: a kept page that was not the app): activate then drops the old copies.
+const CACHE = 'zirkular-shell-v5'
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/apple-touch-icon.png', '/icons/clock-mark.png']
 const API_PREFIX = '/api/'
 const ASSETS_PREFIX = '/assets/'
@@ -33,7 +33,8 @@ self.addEventListener('fetch', (event) => {
       fetch(req)
         .then((res) => {
           if (res.status >= 500) return cachedShell().then((r) => r ?? res)
-          if (res.ok) {
+          // Only the app's own page becomes the shell, not a page for agents that someone opened.
+          if (res.ok && res.headers.get('content-type')?.startsWith('text/html')) {
             const copy = res.clone()
             void caches.open(CACHE).then((c) => c.put('/', copy))
           }
