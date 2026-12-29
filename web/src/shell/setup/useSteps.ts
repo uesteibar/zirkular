@@ -119,8 +119,12 @@ function isList(pathname: string, answered: string | undefined, me: string) {
   return !!issuesPageAt(pathname) || [path.inbox(), path.pulse, path.my, path.projects].includes(pathname)
 }
 
+/** The router draws a page a moment after the address says that they are on their way to it. */
+const isThere = (pathname: string) => window.location.pathname === pathname
+
 /** Nothing is read or written. An answer that can still be undone is still being written. */
-const isFree = (pathname: string, s: SetUp, me: string) => isList(pathname, s.last?.id, me) && !s.held && !layerOpen() && !inField()
+const isFree = (pathname: string, s: SetUp, me: string) =>
+  isThere(pathname) && isList(pathname, s.last?.id, me) && !s.held && !layerOpen() && !inField()
 
 /** A computer says the end in its card. A phone that shows the page says it already. */
 const endWaits = (now: SetUpNow, before: At | null, waited: boolean) =>

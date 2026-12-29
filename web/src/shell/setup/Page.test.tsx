@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, useLocation } from 'react-router'
+import { BrowserRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../api'
 import { closeMenu, MenuHost, useMenu, type MenuConfig } from '../../ui/menu'
@@ -50,10 +50,11 @@ function Where() {
 }
 const mount = (path = '/home/decisions') =>
   act(async () => {
+    window.history.replaceState(null, '', path)
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
     root.render(
-      <MemoryRouter initialEntries={[path]}>
+      <BrowserRouter>
         <NavigatorBridge />
         <Where />
         <SetUpHost />
@@ -63,7 +64,7 @@ const mount = (path = '/home/decisions') =>
         </main>
         <Tabbar />
         <MenuHost />
-      </MemoryRouter>,
+      </BrowserRouter>,
     )
   })
 const unmount = () =>
@@ -504,6 +505,17 @@ describe('the end, which shows by itself', () => {
     expect(page()).toBeNull()
     await go(BOARD)
     expect(heading()).toBe('You are set up')
+  })
+
+  it('does not open over an issue they have just tapped', async () => {
+    await away(BOARD)
+    // What the agent finishes is heard before the issue is drawn.
+    await act(async () => {
+      goTo(ISSUE)
+      board(DONE)
+    })
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
   })
 
   it('waits while a menu is open', async () => {
