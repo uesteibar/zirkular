@@ -109,9 +109,10 @@ describe('the Keyboard shortcuts dialog', () => {
     expect(useUi.getState().shortcuts).toBe(false)
   })
 
-  it('still opens the palette with Cmd+K or Ctrl+K', () => {
+  it('gives way to the palette on Cmd+K or Ctrl+K', () => {
     open()
     press('k', { metaKey: true })
     expect(useUi.getState().palette).toBe(true)
+    expect(useUi.getState().shortcuts).toBe(false)
   })
 })

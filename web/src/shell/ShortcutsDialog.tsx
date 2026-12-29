@@ -7,9 +7,6 @@ import { isFinderChord } from './keyBindings'
 import { shortcutGroups, THEN } from './shortcutsList'
 import '../styles/shortcuts.css'
 
-/** The keys that still reach the page: Tab, which the layers keep inside the dialog, and the chord for the palette. */
-const reaches = (e: KeyboardEvent) => e.key === 'Tab' || isFinderChord(e)
-
 function Keys({ keys }: { keys: string[] }) {
   return (
     <span className="shortcut-keys">
@@ -28,7 +25,10 @@ export function ShortcutsDialog() {
     sheet.current?.focus()
     // Window capture runs before the listeners of the page, on the window and the document alike.
     const onKey = (e: KeyboardEvent) => {
-      if (!isTop() || reaches(e)) return
+      // Tab stays for the layers, which keep it inside the dialog.
+      if (!isTop() || e.key === 'Tab') return
+      // The chord for the palette leaves the dialog: the palette would open behind it.
+      if (isFinderChord(e)) return close()
       e.stopImmediatePropagation()
       if (e.key !== 'Escape') return
       e.preventDefault()

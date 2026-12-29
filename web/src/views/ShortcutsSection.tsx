@@ -16,7 +16,7 @@ export function ShortcutsSection({ member }: { member: string }) {
           Show all
         </button>
       </div>
-      <p className="shortcuts-note">Every key the app takes, and the keys of each page.</p>
+      <p className="shortcuts-note">The keys of the app, and of each page.</p>
     </div>
   )
 }
