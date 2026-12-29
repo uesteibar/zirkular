@@ -7,6 +7,7 @@
 !src
 !skills
 !docs/llms.txt
+!docs/start
 !changelog.json
 !web
 web/node_modules

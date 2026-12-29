@@ -18,6 +18,7 @@ COPY Cargo.toml Cargo.lock build.rs build_identity.rs ./
 COPY src src
 COPY skills skills
 COPY docs/llms.txt docs/llms.txt
+COPY docs/start docs/start
 COPY changelog.json changelog.json
 COPY --from=web /src/web/dist web/dist
 # What the build calls itself; see build_identity.rs. All are optional.
