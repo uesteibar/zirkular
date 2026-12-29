@@ -44,6 +44,7 @@ export function shortcutGroups({ mac, desktop }: Platform): ShortcutGroup[] {
       rows: [
         { label: 'Move down and up', keys: ['J', 'K', ...ARROWS] },
         { label: 'Open the row or card', keys: ['↵'] },
+        { label: 'Move between the columns of a board', keys: ['←', '→'] },
         { label: 'Row menu', keys: [chord('F10', { shift: true }), 'Menu'] },
         { label: 'Switch between board and list', keys: [chord('B', { mod: true })] },
         { label: 'Status', keys: [plainMenu('status')] },
@@ -61,14 +62,15 @@ export function shortcutGroups({ mac, desktop }: Platform): ShortcutGroup[] {
         { label: 'Edit description', keys: ['D'] },
         { label: 'Pause or resume', keys: ['P'] },
         { label: 'Delete issue', keys: [chord('⌫', { mod: true })] },
-        { label: 'Back to the list', keys: ['Esc'] },
+        { label: 'Back from the issue or decision', keys: ['Esc'] },
       ],
     },
     {
       title: 'While typing',
       rows: [
         ...menuKinds.map((kind) => ({ label: MENU_NAMES[kind], keys: [chordLabel(kind, mac)] })),
-        { label: 'Send a comment, or create an issue or epic', keys: [chord('↵', { mod: true })] },
+        { label: 'Send a comment, or create an issue', keys: [chord('↵', { mod: true })] },
+        { label: 'Save the name of an epic', keys: ['↵'] },
       ],
     },
     {
