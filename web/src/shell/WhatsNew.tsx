@@ -26,16 +26,22 @@ const Notes = ({ items }: { items: Item[] }) =>
 
 function List({ list, earlier }: Pick<News, 'list' | 'earlier'>) {
   const [all, setAll] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const showAll = () => {
+    setAll(true)
+    // The button goes, and the focus with it.
+    box.current?.focus({ preventScroll: true })
+  }
   return (
     <>
       {/* A phone's sheet has its own heading. */}
       <h2 className="wn-title">{WHATS_NEW}</h2>
       {/* Takes the focus, so that the keyboard scrolls it. */}
-      <div className="wn-list" tabIndex={0}>
+      <div ref={box} className="wn-list" tabIndex={0}>
         <Notes items={list} />
         {all && <Notes items={earlier} />}
         {!all && earlier.length > 0 && (
-          <button className="wn-earlier" onClick={() => setAll(true)}>
+          <button className="wn-earlier" onClick={showAll}>
             Earlier versions
           </button>
         )}

@@ -93,7 +93,7 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .update-title{margin:0 0 4px;font-size:14px;font-weight:600}
 .pop-sheet .update-title{display:none}
 .update-card p{margin:0 0 10px;font-size:13px;color:var(--t3)}
-.pop-sheet.update-card p{padding:0 4px}
+.pop-sheet.update-card > p{padding:0 4px}
 .update-card .codebox{padding:8px 8px 8px 12px;margin-bottom:10px;border:0;border-radius:8px;background:var(--hover)}
 .update-card .codebox .url{min-width:0;white-space:normal;font-size:var(--fs-sm);line-height:1.5}
 .update-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 4px;font-size:13px}

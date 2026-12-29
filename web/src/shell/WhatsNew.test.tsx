@@ -149,6 +149,7 @@ describe('the row of the account menu', () => {
     await click(button('Earlier versions', panel()!))
     expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Version 0.3.0 · Dec 28', 'Version 0.2.0 · Dec 28'])
     expect(button('Earlier versions', panel()!)).toBeUndefined()
+    expect(panel()!.contains(document.activeElement)).toBe(true)
   })
 
   it('marks what is new as seen', async () => {
