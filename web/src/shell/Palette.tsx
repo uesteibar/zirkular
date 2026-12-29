@@ -20,6 +20,21 @@ import { useInboxTotals } from '../views/inbox/SegmentBar'
 
 type Entry = { key: string; run: () => void; node: ReactNode; waiting?: boolean }
 
+/** One row of the list. Hovering a row that is not selected selects it. */
+function PaletteRow({ entry, selected, onHover }: { entry: Entry; selected: boolean; onHover: () => void }) {
+  return (
+    <div
+      className={'pal-item' + (entry.waiting ? ' waiting' : '') + (selected ? ' on' : '')}
+      onMouseMove={() => {
+        if (!selected) onHover()
+      }}
+      onClick={entry.run}
+    >
+      {entry.node}
+    </div>
+  )
+}
+
 /** ⌘K. The input is never re-rendered while typing: only the list below it is. */
 export function Palette() {
   const navigate = useNavigate()
@@ -139,6 +154,7 @@ export function Palette() {
   const sections = paletteSections(results).map((s) => ({ title: s.title, entries: entriesOf(s) }))
   const flat = sections.flatMap((s) => s.entries)
   const at = selectedAt(flat.map((entry) => entry.key), sel)
+  const current = flat[at]
 
   useEffect(() => {
     listRef.current?.querySelector('.pal-item.on')?.scrollIntoView({ block: 'nearest' })
@@ -159,7 +175,6 @@ export function Palette() {
     }
   }
 
-  let n = 0
   return (
     <>
       <div className="scrim" onClick={close} />
@@ -183,19 +198,9 @@ export function Palette() {
             sections.map((s) => (
               <div key={s.title}>
                 <div className="pal-sec">{s.title}</div>
-                {s.entries.map((entry) => {
-                  const k = n++
-                  return (
-                    <div
-                      key={entry.key}
-                      className={'pal-item' + (entry.waiting ? ' waiting' : '') + (k === at ? ' on' : '')}
-                      onMouseMove={() => k !== at && setSel(entry.key)}
-                      onClick={entry.run}
-                    >
-                      {entry.node}
-                    </div>
-                  )
-                })}
+                {s.entries.map((entry) => (
+                  <PaletteRow key={entry.key} entry={entry} selected={entry === current} onHover={() => setSel(entry.key)} />
+                ))}
               </div>
             ))
           ) : (
