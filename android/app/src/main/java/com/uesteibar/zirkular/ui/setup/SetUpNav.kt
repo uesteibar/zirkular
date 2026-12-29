@@ -14,6 +14,14 @@ import com.uesteibar.zirkular.ui.shell.projectRoute
 import com.uesteibar.zirkular.ui.shell.Place
 import com.uesteibar.zirkular.ui.shell.goTo
 
+/**
+ * The project whose board opens on its Done column at the end, or null. It is [project]'s board when that is the screen,
+ * or when the page of the steps is over it. [current] and [under] are the project ids of the boards on the screen and
+ * under it, null for any other screen.
+ */
+internal fun doneBoardId(project: String?, onPage: Boolean, current: String?, under: String?): String? =
+    project?.takeIf { it == current || (onPage && it == under) }
+
 /** Where the steps lead. The page itself never stays under what it opens. */
 class SetUpGo(private val nav: NavHostController, private val inboxUi: InboxUiState, private val listsUi: ListsUiState) {
     private val isOnPage get() = nav.currentDestination?.route == Place.GetStarted.route
@@ -25,10 +33,13 @@ class SetUpGo(private val nav: NavHostController, private val inboxUi: InboxUiSt
      * is over it. Any other screen is left as it is.
      */
     fun showDoneOnBoard(project: Project?) {
-        val id = project?.id ?: return
-        val onBoard = boardOf(nav.currentBackStackEntry) == id
-        val underPage = isOnPage && boardOf(nav.previousBackStackEntry) == id
-        if (onBoard || underPage) listsUi.selectBoardColumn(id, IssueStatus.Done.wire)
+        val id = doneBoardId(
+            project = project?.id,
+            onPage = isOnPage,
+            current = boardOf(nav.currentBackStackEntry),
+            under = boardOf(nav.previousBackStackEntry),
+        ) ?: return
+        listsUi.selectBoardColumn(id, IssueStatus.Done.wire)
     }
 
     private fun boardOf(entry: NavBackStackEntry?): String? =
