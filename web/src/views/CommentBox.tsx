@@ -4,12 +4,13 @@ import { altOf, takeOutFiles } from '../editor/fileUploads'
 import { COMMENT_PLACEHOLDER } from '../editor/placeholder'
 import { TableTools } from '../editor/TableTools'
 import { markdownOf, prependMarkdown, sentMarkdown, setMarkdown, useRichEditor } from '../editor/useRichEditor'
-import { cancelUpload, discardHeld, holdFile, releaseFiles, uploadFile, useUploads } from '../replica/fileActions'
+import { discardHeld, holdFile, releaseFiles, uploadFile, useUploads } from '../replica/fileActions'
 import { fileHref, formatSize } from '../replica/files'
 import { Icon } from '../ui/icons'
 import { pickFiles } from '../ui/pickFiles'
 import { SendButton } from './composerParts'
 import { GoneFiles } from './GoneFiles'
+import { UploadChips } from './UploadChips'
 import { useReply, type ReplyTarget } from './replyTarget'
 import { commentDraft, goneAmong, sendComment, showsDrafts, together, type CommentDraft, type Held } from './unsent'
 
@@ -181,19 +182,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
               </button>
             </li>
           ))}
-          {going.map((u) => (
-            <li className="composer-chip going" key={u.id}>
-              <Icon name="file-text" size="sm" />
-              <span className="name">{u.name}</span>
-              <span className="size num">{Math.round(u.fraction * 100)}%</span>
-              <button type="button" onClick={() => cancelUpload(u.id)} aria-label={`Cancel ${u.name}`} title="Cancel">
-                <Icon name="x" size="sm" />
-              </button>
-              <span className="att-bar" role="progressbar" aria-valuenow={Math.round(u.fraction * 100)} aria-valuemin={0} aria-valuemax={100}>
-                <span style={{ width: `${u.fraction * 100}%` }} />
-              </span>
-            </li>
-          ))}
+          <UploadChips uploads={going} />
         </ul>
       )}
       <div className="composer-row">

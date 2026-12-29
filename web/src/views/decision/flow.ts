@@ -31,6 +31,13 @@ export type Flow = {
   sent: { approved?: boolean; values: AnswerDraft['values'] } | null
 }
 
+/** The picks of a multi with option `id` put in or taken out, or null when it takes no more. */
+function toggled(b: Extract<Keyed, { type: 'multi' }>, v: BlockValue | undefined, id: string): BlockValue | null {
+  const ids = v?.type === 'multi' ? v.options : []
+  if (ids.includes(id)) return { type: 'multi', options: ids.filter((x) => x !== id) }
+  return b.max !== undefined && ids.length >= b.max ? null : { type: 'multi', options: [...ids, id] }
+}
+
 /**
  * One request's answer in the making. `deliver` sends it: with a toast, or quietly in a group.
  * With `remember`, what was typed outlives the component: a line of a bundle can fold and open again.
@@ -90,10 +97,8 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
     const o = ordered(b.options)[n]
     if (!o) return
     if (b.type === 'multi') {
-      const cur = draft.values[b.id]
-      const ids = cur?.type === 'multi' ? cur.options : []
-      if (!ids.includes(o.id) && b.max !== undefined && ids.length >= b.max) return
-      set(b.id, { type: 'multi', options: ids.includes(o.id) ? ids.filter((x) => x !== o.id) : [...ids, o.id] })
+      const next = toggled(b, draft.values[b.id], o.id)
+      if (next) set(b.id, next)
     } else if (b.type === 'choice' && sendsOnPick(r) && !draft.words.trim()) {
       send({ [b.id]: { type: 'choice', option: o.id } })
     } else {
@@ -128,6 +133,14 @@ export const FLOW_KEY = { words: 'w', view: 'f', approve: 'a', reject: 'x' } as 
 /** A plain approval, with nothing to edit, takes A and X. */
 export const takesApproveKeys = (r: AgentRequest) => answerBlocks(r)[0]?.type === 'approval'
 
+/** What a letter or a digit does, if anything. */
+function keyAction(f: Flow, k: string, onView?: () => void): (() => void) | undefined {
+  if (/^[1-9]$/.test(k)) return f.keyed && (() => f.pick(Number(k) - 1))
+  if (k === FLOW_KEY.words) return f.openWords
+  if (k === FLOW_KEY.view) return onView
+  if ((k === FLOW_KEY.approve || k === FLOW_KEY.reject) && takesApproveKeys(f.r)) return () => f.decide(k === FLOW_KEY.approve)
+}
+
 /**
  * 1–9 pick in the block in front of you, ⌘↵ sends (or approves, with the own words as the note),
  * W opens own words, F opens the viewer, A approves and X rejects a plain approval.
@@ -154,20 +167,10 @@ export function useFlowKeys(flow: Flow, opts: { enabled?: boolean; onView?: () =
       if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return
       // A held key, or a second press right after focus moved on its own, must not answer the next question.
       if (keyGuard.blocked(Date.now(), e.repeat)) return
-      const k = e.key.toLowerCase()
-      if (/^[1-9]$/.test(k) && f.keyed) {
-        e.preventDefault()
-        f.pick(Number(k) - 1)
-      } else if (k === FLOW_KEY.words) {
-        e.preventDefault()
-        f.openWords()
-      } else if (k === FLOW_KEY.view && o.onView) {
-        e.preventDefault()
-        o.onView()
-      } else if ((k === FLOW_KEY.approve || k === FLOW_KEY.reject) && takesApproveKeys(f.r)) {
-        e.preventDefault()
-        f.decide(k === FLOW_KEY.approve)
-      }
+      const act = keyAction(f, e.key.toLowerCase(), o.onView)
+      if (!act) return
+      e.preventDefault()
+      act()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

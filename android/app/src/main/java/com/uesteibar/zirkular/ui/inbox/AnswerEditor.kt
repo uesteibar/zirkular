@@ -58,26 +58,9 @@ internal fun AnswerEditorField(
     focusOnOpen: Boolean = false,
 ) {
     val c = Zk.colors
-    val scope = rememberCoroutineScope()
-    val editor = remember(id) { EditorState(value, scope) }
-    val shown = remember(id) { arrayOf(value) }
-    SideEffect {
-        editor.onChange = {
-            shown[0] = writtenMarkdown(editor)
-            onChange(shown[0])
-        }
-    }
+    val editor = rememberFieldEditor(id, value, onChange)
     LaunchedEffect(editor) { if (focusOnOpen) editor.focusEnd() }
-    val writing = editor.isFocused
-    DisposableEffect(editor, writing) {
-        if (writing) onWriting(editor)
-        onDispose { if (writing) onWriting(null) }
-    }
-    LaunchedEffect(editor, value) {
-        if (value == shown[0]) return@LaunchedEffect
-        shown[0] = value
-        editor.load(value)
-    }
+    TellsWriting(editor, onWriting)
     val shape = RoundedCornerShape(16.dp)
     val style = Zk.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.t1)
     Box(
@@ -95,5 +78,35 @@ internal fun AnswerEditorField(
             value.isEmpty() -> ZkText(placeholder, style = style, color = c.t4, maxLines = 3)
             else -> Markdown(value, replica, credentials, NO_LINKS, style = style)
         }
+    }
+}
+
+/** The editor of the field [id]. It tells [onChange] what is written, and takes in a [value] from elsewhere. */
+@Composable
+private fun rememberFieldEditor(id: String, value: String, onChange: (String) -> Unit): EditorState {
+    val scope = rememberCoroutineScope()
+    val editor = remember(id) { EditorState(value, scope) }
+    val shown = remember(id) { arrayOf(value) }
+    SideEffect {
+        editor.onChange = {
+            shown[0] = writtenMarkdown(editor)
+            onChange(shown[0])
+        }
+    }
+    LaunchedEffect(editor, value) {
+        if (value == shown[0]) return@LaunchedEffect
+        shown[0] = value
+        editor.load(value)
+    }
+    return editor
+}
+
+/** [onWriting] gets the editor while it has the caret. */
+@Composable
+private fun TellsWriting(editor: EditorState, onWriting: (EditorState?) -> Unit) {
+    val writing = editor.isFocused
+    DisposableEffect(editor, writing) {
+        if (writing) onWriting(editor)
+        onDispose { if (writing) onWriting(null) }
     }
 }
