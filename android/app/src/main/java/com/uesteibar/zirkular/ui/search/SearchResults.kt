@@ -73,6 +73,11 @@ data class SearchContext(
     val projectId: String? = null,
 )
 
+/** The project being read, or else that of the open issue; null when neither is there. */
+fun currentProjectId(replica: Replica, context: SearchContext): String? =
+    context.projectId?.takeIf { it in replica.projects }
+        ?: context.openIssueKey?.let { replica.issues[it]?.projectId }?.takeIf { it in replica.projects }
+
 /** What waits for the reader: the open decisions and the unread mentions of the workspace, counted as the Inbox counts them. */
 data class Waiting(val decisions: Int = 0, val mentions: Int = 0)
 
@@ -194,8 +199,7 @@ fun searchResults(
 ): SearchOutput {
     val q = query.trim().lowercase()
     val issueOpen = !context.openIssueKey.isNullOrEmpty() && context.openIssueKey in replica.issues
-    val effectiveProjectId = context.projectId?.takeIf { it in replica.projects }
-        ?: context.openIssueKey?.let { replica.issues[it]?.projectId }?.takeIf { it in replica.projects }
+    val effectiveProjectId = currentProjectId(replica, context)
 
     fun matches(cmd: SearchCommand): Boolean =
         q.isEmpty() || cmd.matchText.lowercase().contains(q) || cmd.label.lowercase().contains(q)

@@ -149,8 +149,7 @@ fun SearchScreen(
     val recentResolved = remember(view, recentStore.refs) {
         recentStore.resolve(view)
     }
-    val effectiveProjectId = context.projectId?.takeIf { it in view.projects }
-        ?: context.openIssueKey?.let { view.issues[it]?.projectId }?.takeIf { it in view.projects }
+    val effectiveProjectId = currentProjectId(view, context)
 
     fun runCommand(cmd: SearchCommand) {
         if (cmd.requiresWrite && !canWrite) return
