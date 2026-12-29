@@ -105,29 +105,43 @@ function useKeepInView() {
 
 /** The four steps: those behind and ahead by their name, the one they are in open. */
 function Steps({ now, title }: { now: SetUpNow; title: string }) {
-  const at = rowOf(now.where)
-  const sent = !!useKept()?.copiedAt
-  const goesBack = now.where === 'name' || (now.where === 'paste' && !sent)
   return (
     <>
       <ol className="su-page-steps">
         {rows(now.s).map((row, n) => (
-          <li key={n} className={n === at ? 'su-now' : row.state === 'done' ? 'done' : undefined} aria-current={n === at ? 'step' : undefined}>
-            <i>{row.state === 'done' && n !== at ? <Icon name="check" /> : n + 1}</i>
-            {n === at ? (
-              <div key={title}>
-                <h2 tabIndex={-1}>{title}</h2>
-                <Open now={now} row={row} />
-              </div>
-            ) : (
-              <span>{row.text}</span>
-            )}
-          </li>
+          <Step key={n} now={now} row={row} n={n} title={title} />
         ))}
       </ol>
-      {goesBack && <Back />}
+      <BackUnder where={now.where} />
     </>
   )
+}
+
+function Step({ now, row, n, title }: { now: SetUpNow; row: Row; n: number; title: string }) {
+  if (n !== rowOf(now.where)) {
+    const isDone = row.state === 'done'
+    return (
+      <li className={isDone ? 'done' : undefined}>
+        <i>{isDone ? <Icon name="check" /> : n + 1}</i>
+        <span>{row.text}</span>
+      </li>
+    )
+  }
+  return (
+    <li className="su-now" aria-current="step">
+      <i>{n + 1}</i>
+      <div key={title}>
+        <h2 tabIndex={-1}>{title}</h2>
+        <Open now={now} row={row} />
+      </div>
+    </li>
+  )
+}
+
+/** Back to the step before, for as long as no line is sent. */
+function BackUnder({ where }: { where: At }) {
+  const sent = !!useKept()?.copiedAt
+  return where === 'name' || (where === 'paste' && !sent) ? <Back /> : null
 }
 
 /** What the open step shows: its own screen for the first ones, and the words of the card after. */
