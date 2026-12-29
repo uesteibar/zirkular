@@ -82,6 +82,14 @@ const page = () => host.querySelector<HTMLElement>('section[aria-label="Get star
 const heading = () => page()?.querySelector('h2')?.textContent
 const button = (name: string) => [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent)?.trim().startsWith(name))
 const click = (name: string) => act(async () => button(name)!.click())
+/** A column of the board, which the steps may scroll to. */
+const column = (status: string) => {
+  const cell = document.body.appendChild(document.createElement('div'))
+  cell.className = 'kcell'
+  cell.dataset.status = status
+  return (cell.scrollIntoView = vi.fn())
+}
+const CENTERED = { inline: 'center', block: 'nearest' }
 
 const moreTab = () => host.querySelector<HTMLButtonElement>('nav.tabbar button')!
 const rowsOf = (menu: MenuConfig) => menu.itemsNow?.('') ?? menu.items
@@ -421,13 +429,6 @@ describe('the steps, to the end', () => {
 })
 
 describe('the board of a phone', () => {
-  const column = (status: string) => {
-    const cell = document.body.appendChild(document.createElement('div'))
-    cell.className = 'kcell'
-    cell.dataset.status = status
-    return (cell.scrollIntoView = vi.fn())
-  }
-
   it('opens on the column of the first issue, once', async () => {
     board(ASKED)
     await mount()
@@ -605,5 +606,86 @@ describe('the end, which shows by itself', () => {
     await resize(PHONE_WINDOW)
     await wait(A_MOMENT_MS)
     expect(page()).toBeNull()
+  })
+
+  it('shows the Done column of the board when the end comes over it', async () => {
+    await away(BOARD)
+    const done = column('done')
+    const backlog = column('backlog')
+    await sees(DONE)
+    await wait(100)
+    expect(heading()).toBe('You are set up')
+    expect(done).toHaveBeenCalledWith(CENTERED)
+    expect(backlog).not.toHaveBeenCalled()
+  })
+
+  it('shows the Done column when the end comes while the page is already open on the board', async () => {
+    board(BEFORE_END)
+    await mount(BOARD)
+    expect(page()).not.toBeNull()
+    const done = column('done')
+    await sees(DONE)
+    await wait(100)
+    expect(done).toHaveBeenCalledWith(CENTERED)
+  })
+
+  it.each([
+    ['Done', () => click('Done')],
+    ['Close', () => click('Close')],
+  ])('shows the Done column when they close the end by %s', async (_, close) => {
+    board(BEFORE_END)
+    await mount(BOARD)
+    const done = column('done')
+    await sees(DONE)
+    await wait(100)
+    done.mockClear()
+    await close()
+    await wait(100)
+    expect(done).toHaveBeenCalledWith(CENTERED)
+  })
+
+  it('shows the Done column of the board that the end opens from the Inbox', async () => {
+    await away('/home/decisions')
+    const done = column('done')
+    const backlog = column('backlog')
+    await sees(DONE)
+    await wait(100)
+    expect(at).toBe(BOARD)
+    expect(done).toHaveBeenCalledWith(CENTERED)
+    expect(backlog).not.toHaveBeenCalled()
+  })
+
+  it('does not scroll the board of a page that is not the board', async () => {
+    await away('/home/pulse')
+    const done = column('done')
+    await sees(DONE)
+    await wait(100)
+    expect(heading()).toBe('You are set up')
+    expect(at).toBe('/home/pulse')
+    expect(done).not.toHaveBeenCalled()
+  })
+
+  it('does not scroll the board of a computer', async () => {
+    await resize(DESKTOP_WINDOW)
+    board(BEFORE_END)
+    keep({ folded: true })
+    await mount(BOARD)
+    const done = column('done')
+    await sees(DONE)
+    await wait(100)
+    expect(done).not.toHaveBeenCalled()
+  })
+
+  it('does not scroll the board again on a later visit', async () => {
+    await away(BOARD)
+    const done = column('done')
+    await sees(DONE)
+    await click('Done')
+    await wait(100)
+    done.mockClear()
+    await go('/home/pulse')
+    await go(BOARD)
+    await wait(100)
+    expect(done).not.toHaveBeenCalled()
   })
 })

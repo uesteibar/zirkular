@@ -5,7 +5,7 @@ import { useSession } from '../../session'
 import { inField, layerOpen } from '../../ui/layers'
 import { isMobile, useUi } from '../../ui/state'
 import { issuesPageAt, path } from '../routes'
-import { openBoard, showPage } from './actions'
+import { openBoard, showDoneColumn, showPage } from './actions'
 import { keep, keptAt, keptKey, useKept } from './device'
 import { foldPanel } from './fold'
 import { first, isTimed, step, type At, type SetUp } from './rules'
@@ -130,6 +130,9 @@ const isFree = (pathname: string, s: SetUp, me: string) =>
 const endWaits = (now: SetUpNow, before: At | null, waited: boolean) =>
   now.place === 'shut' && now.where === 'end' && (waited || (before !== null && before !== 'end'))
 
+/** The steps were in the middle and are at their end now, with the app open. The first look is never such a turn. */
+const turnsToEnd = (now: SetUpNow, before: At | null) => before !== null && before !== 'end' && now.where === 'end'
+
 /** On a phone the end shows by itself, once: reached with the app open, at the first moment that takes nothing from them. */
 function useEnd(now: SetUpNow | null) {
   const { pathname } = useLocation()
@@ -140,6 +143,7 @@ function useEnd(now: SetUpNow | null) {
   useLayoutEffect(() => {
     if (!now) return
     const isFirst = isFirstLook()
+    if (turnsToEnd(now, before.current)) showDoneColumn(now.s)
     waits.current = endWaits(now, before.current, waits.current)
     before.current = isFirst ? null : now.where
     if (!waits.current) return

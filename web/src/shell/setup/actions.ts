@@ -10,7 +10,7 @@ import { goTo } from '../navigator'
 import { suggestKey, validKey } from '../projectKey'
 import { path } from '../routes'
 import { endSteps, keep } from './device'
-import { first, startPage, type Opens, type SetUp, type Way } from './rules'
+import { at, first, startPage, type Opens, type SetUp, type Way } from './rules'
 import { setUpNow, type SetUpNow } from './useSetUp'
 import { finishSteps } from '../useGetStarted'
 
@@ -25,10 +25,19 @@ function showColumn(status: Status, until: number) {
   else if (Date.now() < until) requestAnimationFrame(() => showColumn(status, until))
 }
 
+/** A phone shows one column: the one with the issue that is next, or the Done column once the steps are at their end. */
+const columnOf = (s: SetUp): Status => (at(s) === 'end' ? 'done' : (first(s)?.status ?? 'backlog'))
+
 export function openBoard(s: SetUp) {
   goTo(s.project ? path.project(s.project.id) : path.projects)
-  // A phone shows one column: the one with the issue that is next.
-  if (isMobile() && s.project) requestAnimationFrame(() => showColumn(first(s)?.status ?? 'backlog', Date.now() + DRAWN_WITHIN_MS))
+  if (isMobile() && s.project) requestAnimationFrame(() => showColumn(columnOf(s), Date.now() + DRAWN_WITHIN_MS))
+}
+
+/** The steps reach their end while the board is on the screen of a phone: its Done column, where they were finished, shows. */
+export function showDoneColumn(s: SetUp) {
+  if (isMobile() && s.project && window.location.pathname === path.project(s.project.id)) {
+    requestAnimationFrame(() => showColumn('done', Date.now() + DRAWN_WITHIN_MS))
+  }
 }
 
 /** At the end, closing the page is the end of the steps, as with "Done". */
@@ -97,8 +106,10 @@ export async function giveIssues({ written, agent }: SetUp): Promise<void> {
   for (const { key } of written) if (!(await updateIssue(key, { assignee_id: agent!.id }, null, { quiet: true }))) return
 }
 
-/** The four steps are done and read. */
+/** The four steps are done and read. Closed at their end, the board shows the Done column the steps finished in. */
 export function closeSteps() {
+  const now = setUpNow()
   finishSteps()
   endSteps()
+  if (now) showDoneColumn(now.s)
 }
