@@ -3746,7 +3746,8 @@ class RunLockTests(AdapterCase):
         self.go = self.root / "go"
         self.waits_for_go = f"""
 def turn(call, sid):
-    while not Path({str(self.go)!r}).exists():
+    go = Path({str(self.go)!r})
+    while not go.exists() and go.parent.exists():  # the folder goes with the test
         time.sleep(0.02)
     return {{"outcome": "ended"}}
 """
