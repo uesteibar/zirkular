@@ -154,8 +154,8 @@ Project know-how comes from the project's own folder (an `AGENTS.md`) and the ag
 macOS protects `Documents`, `Desktop`, `Downloads`, iCloud Drive and other disks (`/Volumes`). On a real Mac (macOS 26.5), a session of the service could write a new file in `Documents`, but not list or read what was there: `Operation not permitted`. macOS did not ask. The same session worked when zk-auto was started by hand, from an app the person uses.
 
 - So `install` makes no service when zk-auto itself or a project folder is in one of those places, also through a link. It names the folder, removes the service of an earlier `install`, and prints the command to run in the foreground.
-- Best: move the folder out, for example to `~/code`, correct its path in `harness.json`, and run `install` again.
-- Or run that command from an app you use, such as Terminal. macOS may ask you once to allow it. It stops when you close the window and when the Mac restarts.
+- Run that command from an app you use, such as Terminal. macOS may ask you once to allow it. It stops when the Mac restarts, and when you close the window unless you detach it.
+- For a service, move the folder out, for example to `~/code`, correct its path in `harness.json`, and run `install` again. The folder belongs to a person: an agent asks first.
 - With Hermes, `install` checks only zk-auto itself: the adapter does not say where the projects are. Keep them out of those places.
 
 ## Which sessions run

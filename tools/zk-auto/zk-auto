@@ -2222,10 +2222,11 @@ def refuse_agent(args, unreadable):
     print("No service installed: macOS does not let a service read files in these places.")
     print("\n".join(unreadable))
     remove_agent(args)  # else it runs beside the watcher in the foreground
-    print("Move it to another folder, for example in ~/code, give your harness the new path, and run `install` again.")
-    print("Or run the watcher in the foreground, from an app you use, such as Terminal. macOS may ask you once to "
-          "allow it. It stops when you close that window and when the Mac restarts:")
+    print("Run the watcher in the foreground instead, from an app you use, such as Terminal. macOS may ask you once to "
+          "allow it. It stops when the Mac restarts, and when you close that window unless you detach it:")
     print(f"  {foreground_hint(args)}")
+    print("For a service, the owner of the folder can move it, for example to ~/code. An agent must not move it on its "
+          "own. Then give your harness the new path, and run `install` again.")
     return 0
 
 
