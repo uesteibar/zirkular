@@ -171,6 +171,11 @@ private val ISSUE_TOAST_CLEARANCE = 84.dp
 private const val MEMBER_ROUTE = "member/{id}"
 private const val BACK_TO_REQUEST = "Back to request"
 
+private const val REQUEST_ROUTE_PATTERN = "request/{id}"
+
+/** The pages that use the pill's place for their own. */
+private val RoutesWithoutNavBar = setOf(ISSUE_ROUTE_PATTERN, Place.Search.route, REQUEST_ROUTE_PATTERN)
+
 /** The signed-in app: pages under the floating pill, the search button and the pill's menu. */
 @Composable
 fun Shell(
@@ -207,10 +212,7 @@ fun Shell(
     val route = entry?.destination?.route
     val place = Place.under(route) ?: Place.start
     val inSettings = route == WORKSPACE_SETTINGS_ROUTE
-    val onIssue = route == ISSUE_ROUTE_PATTERN
-    val onSearch = route == Place.Search.route
-    val onRequest = route == "request/{id}"
-    val hideNavBar = onIssue || onSearch || onRequest
+    val hideNavBar = route in RoutesWithoutNavBar
     // The Pulse page says itself from when it is.
     val saysOffline = route != Place.Pulse.route
     var menuOpen by rememberSaveable { mutableStateOf(false) }
@@ -834,7 +836,7 @@ fun Shell(
                         )
                     }
                     composable(
-                        route = "request/{id}",
+                        route = REQUEST_ROUTE_PATTERN,
                         arguments = listOf(navArgument("id") { type = NavType.StringType }),
                     ) { back ->
                         val rawId = back.arguments?.getString("id").orEmpty()
