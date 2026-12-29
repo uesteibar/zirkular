@@ -1,6 +1,25 @@
 {
   "releases": [
     {
+      "version": "0.16.0",
+      "date": "2026-12-29",
+      "changes": [
+        {
+          "title": "A guided start",
+          "text": "A new workspace takes you from one line for your agent to its first finished issue."
+        },
+        {
+          "title": "Saved views in Search",
+          "text": "Find a view by its name, or all the views of a project."
+        },
+        {
+          "title": "Search with fewer letters",
+          "text": "Type how the words start: “fbau” finds “Fix broken avatar upload”."
+        }
+      ],
+      "fixes": true
+    },
+    {
       "version": "0.15.0",
       "date": "2026-12-29",
       "changes": [
