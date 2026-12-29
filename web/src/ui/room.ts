@@ -12,12 +12,12 @@ export const TWO_COLUMNS_MIN_PX = 900
 export function useOneColumn() {
   const ref = useRef<HTMLDivElement>(null)
   const phone = usePhone()
-  /** Null until the page is measured, which is before its first paint. */
-  const [width, setWidth] = useState<number | null>(null)
+  /** Null until the page is measured, which is before its first paint. No width means no layout to go by. */
+  const [fits, setFits] = useState<boolean | null>(null)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const measure = () => setWidth(el.clientWidth)
+    const measure = () => setFits(!el.clientWidth || el.clientWidth >= TWO_COLUMNS_MIN_PX)
     measure()
     if (typeof ResizeObserver === 'undefined') return
     // In the same frame as the new size, so the old columns are never painted into it.
@@ -25,9 +25,8 @@ export function useOneColumn() {
     watch.observe(el)
     return () => watch.disconnect()
   }, [])
-  // No width means no layout to go by.
-  const narrow = !phone && !!width && width < TWO_COLUMNS_MIN_PX
-  return { ref, phone, narrow, single: phone || narrow, measured: width !== null }
+  const narrow = !phone && fits === false
+  return { ref, phone, narrow, single: phone || narrow, measured: fits !== null }
 }
 
 /** The classes of a list with its open item. `one` is the single column of a desktop; a phone goes by its own styles. */
