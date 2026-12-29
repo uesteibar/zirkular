@@ -44,8 +44,8 @@ The adapters see a Zirkular tool by the server name `zirkular`: keep that name.
 - A turn is `claude -p`, with the title as `--name`.
 - `claude -p` does not ask whether you trust the folder, and it loads the `.mcp.json` there. Give it only
   folders that you trust.
-- Least: `"--allowedTools=mcp__zirkular"`. More: add tools to it, as in
-  `"--allowedTools=mcp__zirkular,Bash(git:*)"`, or `"--permission-mode", "acceptEdits"` for file edits.
+- Least: `"--allowedTools=mcp__zirkular"`. Changing files in the project folder: `"--allowedTools=mcp__zirkular,Edit(./**)"`. More: add tools to it, as in
+  `"--allowedTools=mcp__zirkular,Bash(git:*)"`.
 - Background commands, subagents and monitors wake the session. Claude Code stops a background command
   of an unattended run after 10 minutes. The adapter raises that to 2 hours, the documented maximum. It sets
   `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS` and `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` when the

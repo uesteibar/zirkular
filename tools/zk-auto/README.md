@@ -40,14 +40,15 @@ zk-auto install --profile NAME
 
 - Tested with Claude Code 2.1.358.
 - Put the MCP server in `.mcp.json` of the project folder. The file holds the token: keep it out of git.
-- Allow its tools, as `args` below does. A `permissions.allow` in the folder's settings counts only after you trust the folder.
+- Copy `args` as it is. It allows the Zirkular tools and changing files in the project folder, nothing outside it and no commands. Keep the `./`: with a full path the rule matches nothing, and a session cannot change a file. For sessions that only read, leave `,Edit(./**)` out.
+- A `permissions.allow` in the folder's settings counts only after you trust the folder.
 
 ```
 # .mcp.json
 {"mcpServers": {"zirkular": {"type": "http", "url": "https://zirkular.example/mcp",
                              "headers": {"Authorization": "Bearer <token>"}}}}
 # harness.json
-{"projects": {"ACME": "/path/of/acme"}, "args": ["--allowedTools=mcp__zirkular"]}
+{"projects": {"ACME": "/path/of/acme"}, "args": ["--allowedTools=mcp__zirkular,Edit(./**)"]}
 
 zk-auto install --profile NAME --harness claude-code
 ```
