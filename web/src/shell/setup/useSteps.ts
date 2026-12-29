@@ -9,6 +9,7 @@ import { openBoard } from './actions'
 import { keep, keptAt, keptKey, useKept } from './device'
 import { foldPanel } from './fold'
 import { first, isTimed, step, type SetUp } from './rules'
+import { useTouch } from './touch'
 import { useFirstLook } from './useFirstLook'
 import { useClock, type SetUpNow } from './useSetUp'
 
@@ -23,6 +24,7 @@ export function useSteps(now: SetUpNow | null) {
   useWhoActed(now)
   useNarrowSidebar(now?.place === 'panel')
   useMoves(now)
+  useTouch(now)
 }
 
 /** From their first look on, the steps are theirs on this device: also once the workspace is not empty any more. */

@@ -369,6 +369,70 @@ describe('an agent that stops', () => {
   })
 })
 
+describe('the card that changed', () => {
+  const BOARD = '/home/project/p1'
+  let shown: string[] = []
+  const draw = (...keys: string[]) =>
+    keys.forEach((key) => {
+      const el = document.body.appendChild(document.createElement('div'))
+      el.className = 'kcard'
+      el.dataset.key = key
+      el.scrollIntoView = () => {}
+      el.animate = () => (shown.push(key), {} as Animation)
+    })
+  beforeEach(() => {
+    shown = []
+    draw('BIKE-1', 'BIKE-2', 'BIKE-3')
+  })
+  afterEach(() => document.querySelectorAll('.kcard').forEach((el) => el.remove()))
+  const settle = () => wait(2_000)
+
+  it('is the first of the picked issues when they arrive, and the first issue each time it changes column', async () => {
+    board([...SENT, 'picks_heard'])
+    await mount(BOARD)
+    await sees(ADDED)
+    await settle()
+    expect(shown).toEqual(['BIKE-2'])
+    await sees(YES)
+    await sees([...YES, 'setup_done', 'two_todo'])
+    await settle()
+    expect(shown).toEqual(['BIKE-2', 'BIKE-2'])
+    await sees([...YES, 'setup_done', 'two_auto'])
+    await sees([...YES, 'setup_done', 'two_auto', 'rule_unheard'])
+    await settle()
+    expect(shown).toHaveLength(3)
+  })
+
+  it('is shown on the board that opens because of it', async () => {
+    board([...IN, 'picks_words', 'picks_heard'])
+    await mount()
+    await sees([...IN, 'picks_words', 'picks_heard', 'backlog'])
+    await settle()
+    expect(at).toBe(BOARD)
+    expect(shown).toEqual(['BIKE-2'])
+  })
+
+  it.each([
+    ['on the first look, while the board still comes in', BOARD, false],
+    ['on another page', '/home/members', true],
+  ])('is not shown %s', async (_, path, caughtUp) => {
+    board([...SENT, 'picks_heard'], { caughtUp })
+    await mount(path)
+    await sees(ADDED)
+    await settle()
+    expect(shown).toEqual([])
+  })
+
+  it('is not shown once they hid the steps', async () => {
+    board([...SENT, 'picks_heard'])
+    await mount(BOARD)
+    await click('Hide')
+    await sees(ADDED)
+    await settle()
+    expect(shown).toEqual([])
+  })
+})
+
 describe('the person who sets it up', () => {
   it('names a project, writes issues and gives them to the agent', async () => {
     const created = vi.spyOn(api, 'createProject').mockResolvedValue({ project: { id: 'p1' }, events: [] } as never)
