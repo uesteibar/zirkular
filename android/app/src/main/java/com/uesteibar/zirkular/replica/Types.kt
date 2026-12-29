@@ -260,6 +260,8 @@ data class Replica(
     val comments: Map<String, List<Comment>> = emptyMap(),
     /** Recurring issues, by id. Those of a deleted project stay until a snapshot; selectors leave them out. */
     val recurrences: Map<String, Recurrence> = emptyMap(),
+    /** The saved views of every project, by id. */
+    val views: Map<String, SavedView> = emptyMap(),
 ) {
     companion object {
         val EMPTY = Replica()
@@ -282,6 +284,8 @@ data class Snapshot(
     val comments: List<Comment> = emptyList(),
     /** Absent from a server that predates recurring issues. Read-time fields (`next_at`…) are dropped on decode. */
     val recurrences: List<Recurrence> = emptyList(),
+    /** Absent from a server that predates saved views. */
+    val views: List<SavedView> = emptyList(),
     /** The workspaces the reader is in, all of them even when the snapshot is of one. */
     val workspaces: List<Workspace> = emptyList(),
     /** The labels with where each belongs. Absent from a server that predates workspaces: [labels] says it then. */

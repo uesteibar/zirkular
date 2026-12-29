@@ -111,6 +111,7 @@ import com.uesteibar.zirkular.ui.shell.IssuePicks
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.ui.views.FilledPicks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -118,12 +119,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * Where the sheet was opened from: the page decides the project, the epic and who the issue starts with. Each
+ * Where the sheet was opened from: the page decides the project and what the issue starts with. Each
  * opening is its own instance, so that what one opening typed is not there in the next.
  */
 class NewIssueOrigin(
     val project: String? = null,
-    val epic: String? = null,
     val onMyIssues: Boolean = false,
     val dueDate: String? = null,
     /** Opens the Repeat sheet at once: a new recurring issue. */
@@ -132,19 +132,23 @@ class NewIssueOrigin(
     val picks: IssuePicks? = null,
     /** The status of the board column it was opened from; null from a page with no board on screen. */
     val status: String? = null,
+    /** What the filters of the page give. */
+    val filled: FilledPicks = FilledPicks(),
 )
 
 /** Keeps the sheet open across process death; what was typed in it is [NewIssueForm]'s. */
 val NEW_ISSUE_ORIGIN_SAVER = Saver<NewIssueOrigin?, Any>(
     save = { o ->
-        o?.let { arrayListOf(it.project, it.epic, it.onMyIssues, it.dueDate, it.repeatFirst, it.picks?.assignee, it.picks?.project, it.status) }
+        o?.let { arrayListOf(it.project, it.filled.epic, it.onMyIssues, it.dueDate, it.repeatFirst, it.picks?.assignee, it.picks?.project, it.status) + it.filled.run { listOf(status, assignee, label, dueDate, complexity) } }
     },
     restore = { saved ->
         val values = saved as List<*>
         val (project, epic, mine, due, repeat) = values
-        // The state an older version of the app saved has no picks and no status.
+        // The state an older version of the app saved has no picks, no status and nothing filled.
         val picks = (values.getOrNull(5) as String?)?.let { IssuePicks(assignee = it, project = values[6] as String) }
-        NewIssueOrigin(project as String?, epic as String?, mine as Boolean, due as String?, repeat as Boolean, picks, values.getOrNull(7) as String?)
+        fun text(at: Int) = values.getOrNull(at) as String?
+        val filled = FilledPicks(status = text(8), assignee = text(9), epic = epic as String?, label = text(10), dueDate = text(11), complexity = text(12))
+        NewIssueOrigin(project as String?, mine as Boolean, due as String?, repeat as Boolean, picks, text(7), filled)
     },
 )
 
@@ -201,7 +205,7 @@ fun NewIssueSheet(
     val scope = rememberCoroutineScope()
     val kept = rememberNewIssueForm(form, owner, writeScope) {
         val now = replica.state.value
-        val start = startDraft(now.view, me, form.project, form.onMyIssues, form.epic, form.dueDate, form.status).withPicks(now.view, form.picks)
+        val start = startDraft(now.view, me, form.project, form.onMyIssues, dueDate = form.dueDate, status = form.status, filled = form.filled).withPicks(now.view, form.picks)
         NewIssueOpening(start, form.dueDate, me, now.view, now.base, form.picks, form.status, preview)
     }
     var draft by kept::draft

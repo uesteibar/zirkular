@@ -6,6 +6,7 @@ internal class Removal(val gone: String, val back: String, val holds: (Replica, 
 private val REMOVALS = listOf(
     Removal(Kind.ISSUE_DELETED, Kind.ISSUE_RESTORED) { r, id -> id in r.issues },
     Removal(Kind.EPIC_DELETED, Kind.EPIC_RESTORED) { r, id -> id in r.epics },
+    Removal(Kind.VIEW_DELETED, Kind.VIEW_RESTORED) { r, id -> id in r.views },
     Removal(Kind.PROJECT_DELETED, Kind.PROJECT_RESTORED) { r, id -> id in r.projects },
     Removal(Kind.FILE_REMOVED, Kind.FILE_RESTORED) { r, id -> id in r.files },
     Removal(Kind.RECURRENCE_DELETED, Kind.RECURRENCE_RESTORED) { r, id -> id in r.recurrences },

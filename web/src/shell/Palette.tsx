@@ -7,7 +7,7 @@ import { Icon, StatusIcon } from '../ui/icons'
 import { AvById, Av } from '../ui/people'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { useUi } from '../ui/state'
-import { paletteResults, paletteSections, type Command, type PaletteSection } from './paletteItems'
+import { paletteResults, paletteSections, selectedAt, type Command, type PaletteSection, type WaitingRow } from './paletteItems'
 import { roleLine } from './roles'
 import { issueAt, path, projectAt } from './routes'
 import { useWorkspace } from './workspaces'
@@ -16,8 +16,24 @@ import { openNewEpic } from './epics'
 import { startSubIssue } from '../views/issue/SubIssues'
 import { removeIssue } from '../views/removeIssue'
 import { requestNewIssue } from './Topbar'
+import { useInboxTotals } from '../views/inbox/SegmentBar'
 
-type Entry = { key: string; run: () => void; node: ReactNode }
+type Entry = { key: string; run: () => void; node: ReactNode; waiting?: boolean }
+
+/** One row of the list. Hovering a row that is not selected selects it. */
+function PaletteRow({ entry, selected, onHover }: { entry: Entry; selected: boolean; onHover: () => void }) {
+  return (
+    <div
+      className={'pal-item' + (entry.waiting ? ' waiting' : '') + (selected ? ' on' : '')}
+      onMouseMove={() => {
+        if (!selected) onHover()
+      }}
+      onClick={entry.run}
+    >
+      {entry.node}
+    </div>
+  )
+}
 
 /** ⌘K. The input is never re-rendered while typing: only the list below it is. */
 export function Palette() {
@@ -29,12 +45,17 @@ export function Palette() {
   const view = useReplica((s) => s.view)
   const workspace = useWorkspace()
   const [query, setQuery] = useState('')
-  const [sel, setSel] = useState(0)
+  /** The key of the selected row, not its place: rows that arrive or leave keep the highlight where it was. */
+  const [sel, setSel] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
   const memberId = useSession((s) => s.member?.id)
+  const { decisions, mentions } = useInboxTotals()
 
-  const results = useMemo(() => paletteResults(view, query, openIssue, projectId, memberId), [view, query, openIssue, projectId, memberId])
+  const results = useMemo(
+    () => paletteResults(view, query, openIssue, projectId, memberId, { decisions, mentions }),
+    [view, query, openIssue, projectId, memberId, decisions, mentions],
+  )
 
   const go = (to: string) => {
     close()
@@ -54,6 +75,17 @@ export function Palette() {
     else requestNewIssue()
   }
 
+  const waitingEntry = (w: WaitingRow): Entry => ({
+    key: w.key,
+    run: () => go(w.to),
+    waiting: true,
+    node: (
+      <>
+        <i className="ib-dot" aria-hidden />
+        <span>{w.label}</span>
+      </>
+    ),
+  })
   const commandEntry = (c: Command): Entry => ({
     key: c.id,
     run: () => runCommand(c),
@@ -107,6 +139,8 @@ export function Palette() {
   })
   const entriesOf = (s: PaletteSection): Entry[] => {
     switch (s.title) {
+      case 'Waiting for you':
+        return s.items.map(waitingEntry)
       case 'Commands':
         return s.items.map(commandEntry)
       case 'Projects':
@@ -119,7 +153,8 @@ export function Palette() {
   }
   const sections = paletteSections(results).map((s) => ({ title: s.title, entries: entriesOf(s) }))
   const flat = sections.flatMap((s) => s.entries)
-  const at = Math.min(sel, Math.max(0, flat.length - 1))
+  const at = selectedAt(flat.map((entry) => entry.key), sel)
+  const current = flat[at]
 
   useEffect(() => {
     listRef.current?.querySelector('.pal-item.on')?.scrollIntoView({ block: 'nearest' })
@@ -132,14 +167,14 @@ export function Palette() {
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const step = e.key === 'ArrowDown' ? 1 : -1
-      setSel((at + step + flat.length) % Math.max(1, flat.length))
+      const next = flat[(at + step + flat.length) % Math.max(1, flat.length)]
+      if (next) setSel(next.key)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       flat[at]?.run()
     }
   }
 
-  let n = 0
   return (
     <>
       <div className="scrim" onClick={close} />
@@ -154,7 +189,7 @@ export function Palette() {
             defaultValue=""
             onChange={(e) => {
               setQuery(e.target.value)
-              setSel(0)
+              setSel(null)
             }}
           />
         </div>
@@ -163,19 +198,9 @@ export function Palette() {
             sections.map((s) => (
               <div key={s.title}>
                 <div className="pal-sec">{s.title}</div>
-                {s.entries.map((entry) => {
-                  const k = n++
-                  return (
-                    <div
-                      key={entry.key}
-                      className={'pal-item' + (k === at ? ' on' : '')}
-                      onMouseMove={() => k !== at && setSel(k)}
-                      onClick={entry.run}
-                    >
-                      {entry.node}
-                    </div>
-                  )
-                })}
+                {s.entries.map((entry) => (
+                  <PaletteRow key={entry.key} entry={entry} selected={entry === current} onHover={() => setSel(entry.key)} />
+                ))}
               </div>
             ))
           ) : (

@@ -11,6 +11,7 @@ import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.activeMembers
 import com.uesteibar.zirkular.replica.issuesOf
 import com.uesteibar.zirkular.replica.projectsPersonalFirst
+import com.uesteibar.zirkular.ui.inbox.InboxSegment
 
 /*
  * Search & command palette logic, mirroring `web/src/shell/paletteItems.ts` plus projects and
@@ -35,7 +36,7 @@ enum class SearchCommandId {
     GoDeviceSettings,
     GoMembersAndRoles,
     GoRecurring,
-    GoArchivedEpics,
+    GoEpics,
     CreateIssue,
     CreateProject,
     CreateEpic,
@@ -70,7 +71,14 @@ data class SearchContext(
     val projectId: String? = null,
 )
 
+/** What waits for the reader: the open decisions and the unread mentions of the workspace, counted as the Inbox counts them. */
+data class Waiting(val decisions: Int = 0, val mentions: Int = 0)
+
+/** A row of "Waiting for you": it opens the Inbox on its segment. */
+data class WaitingRow(val segment: InboxSegment, val label: String)
+
 data class SearchOutput(
+    val waiting: List<WaitingRow>,
     val goTo: List<SearchCommand>,
     val create: List<SearchCommand>,
     val issueActions: List<SearchCommand>,
@@ -79,7 +87,8 @@ data class SearchOutput(
     val members: List<Member>,
 ) {
     val isEmpty: Boolean
-        get() = goTo.isEmpty() &&
+        get() = waiting.isEmpty() &&
+            goTo.isEmpty() &&
             create.isEmpty() &&
             issueActions.isEmpty() &&
             issues.isEmpty() &&
@@ -113,7 +122,7 @@ private val PAGE_COMMANDS = listOf(
 
 private fun projectPageCommands(projectId: String) = listOf(
     goTo(SearchCommandId.GoRecurring, "Recurring issues", searchOnly = true, projectId = projectId),
-    goTo(SearchCommandId.GoArchivedEpics, "Archived epics", searchOnly = true, projectId = projectId),
+    goTo(SearchCommandId.GoEpics, "Epics", searchOnly = true, projectId = projectId),
 )
 
 private val BASE_CREATE_COMMANDS = listOf(
@@ -136,11 +145,25 @@ private val ISSUE_COMMANDS = listOf(
     SearchCommand(SearchCommandId.DeleteIssue, SearchCommandGroup.Issue, "Delete issue", "Delete issue", requiresWrite = true, destructive = true),
 )
 
+/** The rows of "Waiting for you" that [query] keeps: each one only when its count is above zero, and then only if its label matches. */
+private fun waitingRows(waiting: Waiting, q: String): List<WaitingRow> {
+    val rows = buildList {
+        if (waiting.decisions > 0) {
+            add(WaitingRow(InboxSegment.Decisions, if (waiting.decisions == 1) "1 open decision" else "${waiting.decisions} open decisions"))
+        }
+        if (waiting.mentions > 0) {
+            add(WaitingRow(InboxSegment.Mentions, if (waiting.mentions == 1) "1 unread mention" else "${waiting.mentions} unread mentions"))
+        }
+    }
+    return rows.filter { q.isEmpty() || it.label.lowercase().contains(q) }
+}
+
 fun searchResults(
     replica: Replica,
     meId: String,
     query: String,
     context: SearchContext = SearchContext(),
+    waiting: Waiting = Waiting(),
 ): SearchOutput {
     val q = query.trim().lowercase()
     val issueOpen = !context.openIssueKey.isNullOrEmpty() && context.openIssueKey in replica.issues
@@ -189,6 +212,7 @@ fun searchResults(
     }
 
     return SearchOutput(
+        waiting = waitingRows(waiting, q),
         goTo = goTo,
         create = create,
         issueActions = issueActions,

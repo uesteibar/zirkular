@@ -10,11 +10,15 @@ const val WORKSPACE_LINK_HOST = "w"
 
 private const val PROJECT_LINK_HOST = "project"
 
+/** Between a project and the id of one of its views. */
+private const val VIEW_LINK_STEP = "view"
+
 /** What an [AppLink] opens. */
 sealed interface LinkTarget {
     data class Issue(val key: String) : LinkTarget
     data class Request(val id: String) : LinkTarget
     data class Project(val id: String) : LinkTarget
+    data class View(val project: String, val id: String) : LinkTarget
     data class Screen(val screen: ShellLink) : LinkTarget
 
     /** The workspace itself, on the tab the reader is on. */
@@ -25,7 +29,7 @@ sealed interface LinkTarget {
 }
 
 /**
- * A link into the signed-in app: `zirkular://issue/KEY`, `request/ID`, `project/ID` and the [ShellLink] screens in
+ * A link into the signed-in app: `zirkular://issue/KEY`, `request/ID`, `project/ID`, `project/ID/view/ID` and the [ShellLink] screens in
  * the open workspace ([workspace] is null), and `zirkular://w/<slug>/…` with the same pages in the
  * workspace it names. Notifications and the app icon's shortcuts use the second kind.
  */
@@ -36,6 +40,7 @@ data class AppLink(val workspace: String?, val target: LinkTarget) {
                 is LinkTarget.Issue -> listOf(ISSUE_LINK_HOST, target.key)
                 is LinkTarget.Request -> listOf(REQUEST_LINK_HOST, target.id)
                 is LinkTarget.Project -> listOf(PROJECT_LINK_HOST, target.id)
+                is LinkTarget.View -> listOf(PROJECT_LINK_HOST, target.project, VIEW_LINK_STEP, target.id)
                 is LinkTarget.Screen -> listOf(target.screen.host)
                 is LinkTarget.NotAMember, LinkTarget.Workspace -> emptyList()
             }
@@ -67,6 +72,9 @@ data class AppLink(val workspace: String?, val target: LinkTarget) {
                         PROJECT_LINK_HOST -> LinkTarget.Project(item)
                         else -> null
                     }
+                }
+                4 -> LinkTarget.View(steps[1], steps[3]).takeIf {
+                    name == PROJECT_LINK_HOST && steps[2] == VIEW_LINK_STEP && it.project.isNotEmpty() && it.id.isNotEmpty()
                 }
                 else -> null
             }

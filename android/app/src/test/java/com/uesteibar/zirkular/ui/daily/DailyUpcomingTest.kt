@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.daily
 
+import com.uesteibar.zirkular.replica.FilterReading
+import com.uesteibar.zirkular.replica.ViewFilter
 import com.uesteibar.zirkular.api.Occurrence
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Issue
@@ -8,7 +10,6 @@ import com.uesteibar.zirkular.replica.RecurrenceTemplate
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.newProject
 import com.uesteibar.zirkular.replica.newRecurrence
-import com.uesteibar.zirkular.ui.lists.IssueFilters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -151,14 +152,16 @@ class DailyUpcomingTest {
             listOf(occurrence(report.id, nineTomorrow), occurrence(anas.id, nineTomorrow), occurrence(elsewhere.id, nineTomorrow)),
             view(report, anas, elsewhere),
         ).map { it.issue }
-        fun ids(page: DailyPage, filters: IssueFilters = IssueFilters()) = upcomingOnPage(rows, page, filters).map { it.recurrenceId }
+        val reading = FilterReading(ME, nineTomorrow.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC) })
+        fun ids(page: DailyPage, vararg filters: ViewFilter) =
+            upcomingOnPage(rows, page).filter { reading.passes(it, filters.toList()) }.map { it.recurrenceId }
 
         assertEquals(listOf(report.id, elsewhere.id), ids(DailyPage.Mine(ME)))
         assertEquals(listOf(report.id, anas.id), ids(DailyPage.Project(P1)))
-        assertEquals(listOf(report.id), ids(DailyPage.Project(P1, epicId = "e1")))
+        assertEquals(listOf(report.id), ids(DailyPage.Project(P1), ViewFilter("epic", "is", listOf("e1"))))
         assertEquals(listOf(report.id, anas.id, elsewhere.id), ids(DailyPage.All))
-        assertEquals(listOf(anas.id), ids(DailyPage.All, IssueFilters(assignee = listOf(ANA))))
-        assertEquals(listOf(report.id), ids(DailyPage.All, IssueFilters(label = listOf("ops"))))
+        assertEquals(listOf(anas.id), ids(DailyPage.All, ViewFilter("assignee", "is", listOf(ANA))))
+        assertEquals(listOf(report.id), ids(DailyPage.All, ViewFilter("label", "is", listOf("ops"))))
     }
 
     @Test

@@ -13,6 +13,7 @@ import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.replica.sortedProjects
 import com.uesteibar.zirkular.ui.repeat.RepeatDraft
 import com.uesteibar.zirkular.ui.shell.IssuePicks
+import com.uesteibar.zirkular.ui.views.FilledPicks
 import java.time.ZoneId
 
 /** The sheet offers the open statuses; canceled and done are for existing issues. */
@@ -94,7 +95,8 @@ data class NewIssueDraft(
 
 /**
  * The draft a sheet opens with. The page it opens from names the project; elsewhere the issue goes to the
- * member's personal project, then the oldest one. On My issues it starts assigned to [me].
+ * member's personal project, then the oldest one. On My issues it starts assigned to [me]. The page's filters
+ * give what is [filled] and nobody asked for.
  */
 fun startDraft(
     r: Replica,
@@ -104,16 +106,19 @@ fun startDraft(
     epic: String? = null,
     dueDate: String? = null,
     status: String? = null,
+    filled: FilledPicks = FilledPicks(),
 ): NewIssueDraft {
     val fallback = personalProject(r.projects, me)?.id ?: sortedProjects(r).firstOrNull()?.id.orEmpty()
     val chosen = project?.takeIf { it in r.projects } ?: fallback
-    val inProject = epic?.takeIf { r.epics[it]?.projectId == chosen }
+    val inProject = (epic ?: filled.epic)?.takeIf { r.epics[it]?.projectId == chosen }
     return NewIssueDraft(
         project = chosen,
         epic = inProject,
-        status = status ?: IssueStatus.Todo.wire,
-        assignee = if (onMyIssues) me else null,
-        due = dueDate?.let { Due(it) },
+        status = status ?: filled.status ?: IssueStatus.Todo.wire,
+        assignee = if (onMyIssues) me else filled.assignee,
+        due = (dueDate ?: filled.dueDate)?.let { Due(it) },
+        complexity = filled.complexity,
+        labels = listOfNotNull(filled.label),
     )
 }
 

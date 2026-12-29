@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.lists
 
+import com.uesteibar.zirkular.replica.withoutSubIssues
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Claim
@@ -110,7 +111,7 @@ class ListsBehaviorTest {
     }
 
     @Test
-    fun withoutSubIssuesDropsIssuesWithAParentLinkEvenWhenAFilterSelectsThem() {
+    fun withoutSubIssuesDropsIssuesWithAParentLink() {
         val parent = issue("ZIR-1")
         val sub = issue("ZIR-2", assigneeId = ada.id)
         val plain = issue("ZIR-3", assigneeId = ada.id)
@@ -118,8 +119,6 @@ class ListsBehaviorTest {
             links = listOf(IssueLink(kind = LinkKind.PARENT, from = sub.key, to = parent.key)),
         )
         assertEquals(listOf("ZIR-1", "ZIR-3"), withoutSubIssues(listOf(parent, sub, plain), replica.links).map { it.key })
-        val filtered = applyFilters(listOf(parent, sub, plain), IssueFilters(assignee = listOf(ada.id)))
-        assertEquals(listOf("ZIR-3"), withoutSubIssues(filtered, replica.links).map { it.key })
     }
 
     @Test
@@ -145,31 +144,6 @@ class ListsBehaviorTest {
     }
 
     @Test
-    fun filtersOrWithinKindAndAcrossKinds() {
-        val i1 = issue("ZIR-1", epicId = epicActive.id, assigneeId = ada.id, labels = listOf("android"))
-        val i2 = issue("ZIR-2", epicId = null, assigneeId = bot.id, labels = listOf("android", "bug"))
-        val i3 = issue("ZIR-3", epicId = epicActive.id, assigneeId = null, labels = listOf("ux"))
-        val all = listOf(i1, i2, i3)
-
-        // Single kind: OR
-        val byAssignee = toggleFilter(toggleFilter(IssueFilters.NONE, FilterKind.Assignee, ada.id), FilterKind.Assignee, FILTER_NONE)
-        assertEquals(listOf("ZIR-1", "ZIR-3"), applyFilters(all, byAssignee).map { it.key })
-
-        // Combined epic + assignee + label: AND across kinds
-        val combined = IssueFilters(epic = listOf(epicActive.id), assignee = listOf(ada.id), label = listOf("android"))
-        assertEquals(listOf("ZIR-1"), applyFilters(all, combined).map { it.key })
-
-        // FILTER_NONE matches unassigned / no epic
-        val noEpicAndBug = IssueFilters(epic = listOf(FILTER_NONE), label = listOf("bug"))
-        assertEquals(listOf("ZIR-2"), applyFilters(all, noEpicAndBug).map { it.key })
-
-        // Toggle off restores empty
-        val toggledOff = toggleFilter(toggleFilter(IssueFilters.NONE, FilterKind.Label, "ux"), FilterKind.Label, "ux")
-        assertTrue(toggledOff.isEmpty())
-        assertEquals(all, applyFilters(all, toggledOff))
-    }
-
-    @Test
     fun timelineOrderDefaultsToNewestAndToggles() {
         val state = ListsUiState()
         assertTrue(state.timelineNewestFirst)
@@ -180,17 +154,12 @@ class ListsBehaviorTest {
     }
 
     @Test
-    fun epicRouteDropsEpicFilterAndCollapsesEpicGrouping() {
+    fun eachPageOffersItsOwnGroupings() {
         val state = ListsUiState()
         state.selectGrouping(onAll = false, Grouping.Epic)
-        assertEquals(Grouping.Epic, state.groupingFor(onAll = false, onEpic = false))
-        assertEquals(Grouping.None, state.groupingFor(onAll = false, onEpic = true))
-        assertEquals(listOf(Grouping.None, Grouping.Assignee), availableGroupings(onAll = false, onEpic = true))
-        assertEquals(listOf(Grouping.Project, Grouping.None, Grouping.Assignee), availableGroupings(onAll = true, onEpic = false))
-
-        val filters = IssueFilters(epic = listOf(epicActive.id), assignee = listOf(ada.id))
-        assertEquals(1, filters.count(includeEpic = false))
-        assertEquals(IssueFilters(assignee = listOf(ada.id)), filters.withoutEpic())
+        assertEquals(Grouping.Epic, state.groupingFor(onAll = false))
+        assertEquals(Grouping.Project, state.groupingFor(onAll = true))
+        assertEquals(listOf(Grouping.Project, Grouping.None, Grouping.Assignee), availableGroupings(onAll = true))
     }
 
     @Test
@@ -321,5 +290,35 @@ class ListsBehaviorTest {
         )
         assertEquals(listOf("ZIR-2", "ZIR-1", "ZIR-3", "ZIR-4"), expanded.filterIsInstance<GroupedListItem.IssueRow>().map { it.issue.key })
         assertTrue(expanded.filterIsInstance<GroupedListItem.ShowCanceledFooter>().isEmpty())
+    }
+
+    @Test
+    fun aGroupedListHasALaneForEachWithItsDividersAndAClosedOneKeepsItsRows() {
+        val issues = listOf(
+            issue("ZIR-1", status = IssueStatus.Todo, rank = "A").copy(epicId = "e1"),
+            issue("ZIR-2", status = IssueStatus.InReview, rank = "B").copy(epicId = "e1"),
+            issue("ZIR-3", status = IssueStatus.Todo, rank = "C").copy(epicId = "e2"),
+            issue("ZIR-4", status = IssueStatus.Canceled, rank = "D").copy(epicId = "e2"),
+        )
+        val lanes = listOf("e1", "e2").map { id -> Lane(id, id, match = { it.epicId == id }) }
+        fun keys(closed: String?) = buildGroupedListItems(
+            issues, doneOpen = false, canceledOpen = false, nowMs = 0L, lanes = lanes, grouping = Grouping.Epic, isLaneClosed = { it == closed },
+        ).map { it.itemKey }
+
+        val e1 = listOf("lane:e1", "hdr:e1:in_review", "issue:e1:ZIR-2", "div:e1:todo", "hdr:e1:todo", "issue:e1:ZIR-1")
+        val e2 = listOf("div:lane:e2", "lane:e2", "hdr:e2:todo", "issue:e2:ZIR-3")
+        assertEquals(e1 + e2 + "footer:canceled", keys(closed = null))
+        assertEquals(listOf("lane:e1") + e2 + "footer:canceled", keys(closed = "e1"))
+        assertEquals(emptyList<GroupedListItem>(), buildGroupedListItems(emptyList(), doneOpen = true, canceledOpen = true, nowMs = 0L, lanes = lanes))
+    }
+
+    @Test
+    fun canceledIssuesAFilterAsksForCannotBePutAway() {
+        val canceled = listOf(issue("ZIR-4", status = IssueStatus.Canceled, rank = "A"))
+        fun header(canceledCloses: Boolean) =
+            buildGroupedListItems(canceled, doneOpen = false, canceledOpen = true, nowMs = 0L, canceledCloses = canceledCloses)
+                .filterIsInstance<GroupedListItem.StatusHeader>().single()
+        assertTrue(header(canceledCloses = true).collapsible)
+        assertFalse(header(canceledCloses = false).collapsible)
     }
 }

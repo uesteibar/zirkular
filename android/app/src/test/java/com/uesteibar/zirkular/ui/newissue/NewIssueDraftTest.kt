@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.newissue
 
+import com.uesteibar.zirkular.ui.views.FilledPicks
 import com.uesteibar.zirkular.api.NewRecurrence
 import com.uesteibar.zirkular.api.RecurrencePreview
 import com.uesteibar.zirkular.api.RuleKind
@@ -43,10 +44,16 @@ class NewIssueDraftTest {
     }
 
     @Test
-    fun `an epic page asks for its epic, only when the epic is of that project`() {
-        assertEquals("e1", startDraft(replica, "ana", project = "dock", onMyIssues = false, epic = "e1").epic)
-        assertNull(startDraft(replica, "ana", project = "zed", onMyIssues = false, epic = "e1").epic)
-        assertNull(startDraft(replica, "ana", project = "dock", onMyIssues = false, epic = "nope").epic)
+    fun `the filters of the page fill the draft, and what the button asks for wins`() {
+        val filled = FilledPicks(status = "in_progress", assignee = "ana", epic = "e1", label = "bug", dueDate = "2026-12-28", complexity = "deep")
+        val start = startDraft(replica, "ana", project = "dock", onMyIssues = false, filled = filled)
+        assertEquals(
+            NewIssueDraft("dock", "e1", "in_progress", "ana", Due("2026-12-28"), "deep", listOf("bug")),
+            start,
+        )
+        val asked = startDraft(replica, "ana", project = "dock", onMyIssues = false, dueDate = "2027-01-02", status = "todo", filled = filled)
+        assertEquals("todo" to Due("2027-01-02"), asked.status to asked.due)
+        assertNull(startDraft(replica, "ana", project = "zed", onMyIssues = false, filled = filled).epic)
     }
 
     @Test

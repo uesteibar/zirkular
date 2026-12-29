@@ -53,10 +53,10 @@ class ProjectActionsLogicTest {
             projects = mapOf(shared.id to shared),
         )
         val humanLabels = projectMenuEntries(replica, shared, human).map { it.label }
-        assertEquals(listOf("Rename", "Change icon…", "Agent access", "New epic", "Recurring (0)", "Delete project…"), humanLabels)
+        assertEquals(listOf("Rename", "Change icon…", "Agent access", "Epics (0)", "Recurring (0)", "Delete project…"), humanLabels)
 
         val agentLabels = projectMenuEntries(replica, shared, agent).map { it.label }
-        assertEquals(listOf("Rename", "Change icon…", "New epic", "Recurring (0)", "Delete project…"), agentLabels)
+        assertEquals(listOf("Rename", "Change icon…", "Epics (0)", "Recurring (0)", "Delete project…"), agentLabels)
     }
 
     @Test
@@ -76,25 +76,21 @@ class ProjectActionsLogicTest {
             projects = mapOf(personal.id to personal),
         )
         val labels = projectMenuEntries(replica, personal, human).map { it.label }
-        assertEquals(listOf("Rename", "Agent access", "New epic", "Recurring (0)"), labels)
+        assertEquals(listOf("Rename", "Agent access", "Epics (0)", "Recurring (0)"), labels)
         assertFalse("Change icon…" in labels)
         assertFalse("Delete project…" in labels)
     }
 
     @Test
-    fun projectMenuShowsArchivedEpicsWithCountOnlyWhenPresent() {
-        val activeEpic = Epic(id = "e1", projectId = shared.id, name = "Active", createdAt = 1, archived = false)
-        val archivedEpic = Epic(id = "e2", projectId = shared.id, name = "Old", createdAt = 2, archived = true)
-
-        val withoutArchived = Replica(projects = mapOf(shared.id to shared), epics = mapOf(activeEpic.id to activeEpic))
-        assertFalse(projectMenuEntries(withoutArchived, shared, human).any { it.action == ProjectMenuAction.ArchivedEpics })
-
-        val withArchived = Replica(
+    fun projectMenuCountsItsLiveEpics() {
+        val live = Epic(id = "e1", projectId = shared.id, name = "Active", createdAt = 1)
+        val replica = Replica(
             projects = mapOf(shared.id to shared),
-            epics = mapOf(activeEpic.id to activeEpic, archivedEpic.id to archivedEpic),
+            epics = listOf(live, live.copy(id = "e2", archived = true), live.copy(id = "e3", projectId = "elsewhere")).associateBy { it.id },
         )
-        val item = projectMenuEntries(withArchived, shared, human).first { it.action == ProjectMenuAction.ArchivedEpics }
-        assertEquals("Archived epics (1)", item.label)
+        val item = projectMenuEntries(replica, shared, human).first { it.action == ProjectMenuAction.Epics }
+        assertEquals("Epics (1)", item.label)
+        assertFalse(item.requiresWrite)
     }
 
     @Test
@@ -114,6 +110,7 @@ class ProjectActionsLogicTest {
         val archived = open.copy(archived = true)
         assertTrue("Archive epic" in epicMenuEntries(open).map { it.label })
         assertTrue("Unarchive epic" in epicMenuEntries(archived).map { it.label })
+        assertEquals("Show only this epic", epicMenuEntries(open, inAList = true).first().label)
     }
 
     @Test
@@ -151,11 +148,5 @@ class ProjectActionsLogicTest {
         assertEquals(1, projectOpenCount(replica, shared.id))
         assertEquals(2, projectIssueCount(replica, shared.id))
         assertEquals(1, epicIssueCount(replica, eShared.id))
-    }
-
-    @Test
-    fun navigationPlacesDoNotIncludeGlobalArchivedEpics() {
-        val routes = com.uesteibar.zirkular.ui.shell.Place.entries.map { it.route }
-        assertFalse("archived-epics" in routes)
     }
 }

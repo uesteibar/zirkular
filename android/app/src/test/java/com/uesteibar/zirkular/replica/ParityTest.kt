@@ -33,9 +33,20 @@ class ParityTest {
 
     private fun read(name: String) = File(dir, name).readText()
 
+    /** False until `expected.json` is written again by a web reducer that keeps views. */
+    private val webKeepsViews = VIEWS in expected.getValue("final").jsonObject
+
+    private fun normal(r: Replica): JsonElement {
+        val leftOut = if (webKeepsViews) setOf(PHONE_ONLY) else setOf(PHONE_ONLY, VIEWS)
+        return normal(JsonObject(AllFields.encodeToJsonElement(Replica.serializer(), r).jsonObject - leftOut))
+    }
+
+    private fun digest(r: Replica): String =
+        MessageDigest.getInstance("SHA-256").digest(canonical(normal(r)).toByteArray()).joinToString("") { "%02x".format(it) }
+
     @Test
     fun `the recorded log has every kind this build knows`() {
-        assertEquals(Kind.KNOWN - NOT_RECORDED, events.map { it.kind }.toSet())
+        assertEquals(Kind.KNOWN - NOT_RECORDED - OF_VIEWS, events.map { it.kind }.toSet() - OF_VIEWS)
     }
 
     @Test
@@ -88,13 +99,14 @@ class ParityTest {
             setOf(Kind.WORKSPACE_CREATED, Kind.WORKSPACE_MEMBER_ADDED, Kind.WORKSPACE_MEMBER_REMOVED) +
             Kind.PROJECT_TRANSFERRED
 
+        /** The story was recorded before saved views; [ViewsTest] has their events. */
+        val OF_VIEWS = setOf(Kind.VIEW_CREATED, Kind.VIEW_UPDATED, Kind.VIEW_DELETED, Kind.VIEW_RESTORED)
+        const val VIEWS = "views"
+
         /** What only the phone keeps. */
         const val PHONE_ONLY = "comments"
 
         val AllFields = Json { encodeDefaults = true; explicitNulls = false }
-
-        fun normal(r: Replica): JsonElement =
-            normal(JsonObject(AllFields.encodeToJsonElement(Replica.serializer(), r).jsonObject - PHONE_ONLY))
 
         fun normal(v: JsonElement): JsonElement = when (v) {
             is JsonArray -> JsonArray(v.map(::normal))
@@ -121,8 +133,5 @@ class ParityTest {
             is JsonObject -> v.entries.joinToString(",", "{", "}") { (k, value) -> "${quoted(k)}:${canonical(value)}" }
             is JsonPrimitive -> if (v.isString) quoted(v.content) else v.content
         }
-
-        fun digest(r: Replica): String =
-            MessageDigest.getInstance("SHA-256").digest(canonical(normal(r)).toByteArray()).joinToString("") { "%02x".format(it) }
     }
 }

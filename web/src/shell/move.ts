@@ -1,10 +1,13 @@
 import { api, ApiError, type MoveOutcome } from '../api'
 import { activeClaim } from '../replica/claims'
 import { subIssues } from '../replica/relations'
-import { receiveAnswer, useReplica } from '../replica/store'
+import { keyMoved } from '../replica/renames'
+import { commit, receiveAnswer, replicaWorkspace, useReplica } from '../replica/store'
 import type { Replica } from '../replica/types'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
+import { carryCommentDraft } from '../views/unsent'
+import { carrySpot } from './fieldSpot'
 import { goTo } from './navigator'
 import { pathIn } from './routes'
 import { currentWorkspace, inWorkspace } from './workspace'
@@ -42,13 +45,47 @@ export function pickProject(key: string, project: string) {
  */
 function follow(workspace: string, renamed: [gone: string, came: string][]) {
   const open = renamed.find(([gone]) => globalThis.location?.pathname === pathIn(workspace).issue(gone))
-  if (open) goTo(pathIn(workspace).issue(open[1]), { replace: true })
+  if (!open) return
+  const putBack = carrySpot(open[0])
+  goTo(pathIn(workspace).issue(open[1]), { replace: true })
+  putBack()
+}
+
+/** What a new key takes with it, before the screen shows it. */
+function carry(made: string, renamed: [gone: string, came: string][]) {
+  for (const [gone, came] of renamed) {
+    keyMoved(made, gone, came)
+    carryCommentDraft(gone, came)
+  }
+}
+
+/**
+ * Sends the move once the writes already under way for these issues have their answer: the server takes no write
+ * for a key that went.
+ */
+async function sendMove(key: string, project: string) {
+  const made = replicaWorkspace()
+  let answer: Awaited<ReturnType<typeof api.moveToProject>> | undefined
+  let refused: unknown
+  const names = [key, ...subIssues(useReplica.getState().view, key)]
+  await commit(
+    [],
+    async () => {
+      answer = await api.moveToProject(key, project)
+      carry(made, answer.moved.issues.map((i) => [i.from, i.to]))
+      return answer
+    },
+    (e) => (refused = e),
+    { names },
+  )
+  if (!answer) throw refused
+  return answer
 }
 
 /** Not optimistic: only the server knows the new keys. Throws what it refused. */
 export async function moveNow(key: string, project: string) {
   const workspace = currentWorkspace()
-  const { issue, moved, events } = await api.moveToProject(key, project)
+  const { issue, moved, events } = await sendMove(key, project)
   receiveAnswer(events)
   follow(workspace, moved.issues.map((i) => [i.from, i.to]))
   const name = useReplica.getState().view.projects[issue.project_id]?.name
@@ -62,10 +99,13 @@ const CLAIMED = 'claimed'
 const UNDO_CLAIMED = 'The move cannot be undone while an issue in it is claimed'
 
 async function undoMove(workspace: string, old: string, moved: MoveOutcome['issues']) {
+  const made = replicaWorkspace()
   try {
     const { events } = await inWorkspace(workspace, () => api.restoreIssue(old))
+    const back = moved.map((i): [string, string] => [i.to, i.from])
+    carry(made, back)
     receiveAnswer(events)
-    follow(workspace, moved.map((i) => [i.to, i.from]))
+    follow(workspace, back)
   } catch (e) {
     showToast(e instanceof ApiError && e.code === CLAIMED ? UNDO_CLAIMED : moveFailure(e), 'x')
   }

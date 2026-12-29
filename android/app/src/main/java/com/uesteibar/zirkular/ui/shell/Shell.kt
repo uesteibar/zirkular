@@ -11,6 +11,7 @@ import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.replica.WriteResult
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.ViewCompat
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.uesteibar.zirkular.ui.recurring.recurrenceToast
 import com.uesteibar.zirkular.ui.newissue.DISCARDED_DRAFT
@@ -117,7 +118,11 @@ import com.uesteibar.zirkular.ui.lists.MyIssuesScreen
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import com.uesteibar.zirkular.ui.newissue.NewIssueOrigin
 import com.uesteibar.zirkular.ui.newissue.NewIssueSheet
-import com.uesteibar.zirkular.ui.lists.ProjectScreen
+import com.uesteibar.zirkular.ui.lists.ProjectTools
+import com.uesteibar.zirkular.ui.lists.RowHold
+import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuActions
+import com.uesteibar.zirkular.ui.views.ViewActions
+import com.uesteibar.zirkular.ui.views.viewLink
 import com.uesteibar.zirkular.ui.members.ConnectAgentSheet
 import com.uesteibar.zirkular.ui.members.ConnectNext
 import com.uesteibar.zirkular.ui.pickers.ConnectAgentBox
@@ -125,12 +130,12 @@ import com.uesteibar.zirkular.ui.members.InviteHumanSheet
 import com.uesteibar.zirkular.ui.members.MemberScreen
 import com.uesteibar.zirkular.ui.members.MembersScreen
 import com.uesteibar.zirkular.ui.members.ProjectAgentsRoute
-import com.uesteibar.zirkular.ui.projects.ArchivedEpicsScreen
 import com.uesteibar.zirkular.ui.projects.ProjectsScreen
 import com.uesteibar.zirkular.ui.pulse.PulseScreen
 import com.uesteibar.zirkular.ui.search.RecentItemsStore
 import com.uesteibar.zirkular.ui.search.SearchContext
 import com.uesteibar.zirkular.ui.search.SearchScreen
+import com.uesteibar.zirkular.ui.search.Waiting
 import com.uesteibar.zirkular.ui.issue.issueRoute
 import com.uesteibar.zirkular.ui.issue.ISSUE_ROUTE_PATTERN
 import com.uesteibar.zirkular.ui.issue.IssueNavTargets
@@ -159,6 +164,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private val ISSUE_TOAST_CLEARANCE = 84.dp
@@ -275,7 +281,7 @@ fun Shell(
                 recentItems.recordIssue(key)
                 searchContext = SearchContext(openIssueKey = key)
             }
-            "project/{id}", "project/{id}/epic/{epicId}" -> {
+            PROJECT_PAGE, VIEW_PAGE, EPICS_PAGE -> {
                 val pid = entry?.arguments?.getString("id").orEmpty()
                 recentItems.recordProject(pid)
                 searchContext = SearchContext(projectId = pid.takeIf { it != ALL_SCOPE })
@@ -340,6 +346,32 @@ fun Shell(
     val marks by savedGetStarted.collectAsStateWithLifecycle()
     val getStarted = rememberGetStarted(replicaState, session.replicaKey, person, marks, onPersistGetStarted)
     val projectActions = remember(writes, toastState, scope) { ProjectActions(writes, toastState, scope) }
+    val gone = remember { booleanArrayOf(false) }
+    DisposableEffect(Unit) {
+        gone[0] = false
+        onDispose { gone[0] = true }
+    }
+    val projectRoutes = remember(nav) { ProjectRoutes(nav, isOpen = { !gone[0] }) }
+    LaunchedEffect(replica, listsUi) { listsUi.views.follow(replica.state.map { it.view.views }) }
+    val context = LocalContext.current
+    val projectTools = remember(session, replica, writes, toastState, scope, listsUi, projectActions, recurrenceReads, context) {
+        ProjectTools(
+            me = session.member.id,
+            replica = replica,
+            writes = writes,
+            toasts = toastState,
+            writeScope = scope,
+            ui = listsUi,
+            actions = projectActions,
+            views = ViewActions(replica, writes, toastState, scope, listsUi.views),
+            occurrences = recurrenceReads::occurrences,
+            copyLink = { view ->
+                val link = viewLink(session.server, session.workspace?.slug.orEmpty(), view)
+                val copied = CtxMenuActions.systemClipboard(context)("Link", link)
+                toastState.show(if (copied) CtxMenuActions.LINK_COPIED else CtxMenuActions.COPY_FAILED)
+            },
+        )
+    }
     var newProjectOpen by rememberSaveable { mutableStateOf(false) }
     fun openStep(step: Step) {
         menuOpen = false
@@ -363,11 +395,6 @@ fun Shell(
         runCatching { nav.navigate(route) }.onFailure { toastState.show("That page is not ready yet") }
     }
     val window = LocalView.current
-    val gone = remember { booleanArrayOf(false) }
-    DisposableEffect(Unit) {
-        gone[0] = false
-        onDispose { gone[0] = true }
-    }
     // An answer the server did not take is still a draft: go back to it, or offer to if the reader is writing.
     fun answerFailed(requestId: String, refused: WriteResult.Refused) {
         val route = "request/${Uri.encode(requestId)}"
@@ -433,7 +460,7 @@ fun Shell(
                 openWorkspaceSettings()
             }
             SearchCommandId.GoRecurring -> command.projectId?.let { nav.navigate(recurringListRoute(it)) }
-            SearchCommandId.GoArchivedEpics -> command.projectId?.let { nav.navigate("project/$it/archived") }
+            SearchCommandId.GoEpics -> command.projectId?.let(projectRoutes::showEpics)
             // Not pages: Search runs these itself.
             SearchCommandId.CreateIssue, SearchCommandId.CreateProject, SearchCommandId.CreateEpic,
             SearchCommandId.ConnectAgent, SearchCommandId.EditTitle, SearchCommandId.AddSubIssue,
@@ -447,7 +474,8 @@ fun Shell(
         when (val target = (openLink ?: return@LaunchedEffect).target) {
             is LinkTarget.Issue -> open(issueRoute(target.key))
             is LinkTarget.Request -> open("request/${Uri.encode(target.id)}")
-            is LinkTarget.Project -> open("project/${Uri.encode(target.id)}")
+            is LinkTarget.Project -> open(projectRoute(target.id))
+            is LinkTarget.View -> open(viewRoute(target.project, target.id))
             is LinkTarget.Screen -> open(target.screen)
             is LinkTarget.NotAMember -> toastState.show("You are not in the workspace ${target.slug}")
             LinkTarget.Workspace -> Unit
@@ -611,9 +639,8 @@ fun Shell(
                                     writeScope = scope,
                                     onOpenAllProjects = { nav.navigate("project/$ALL_SCOPE") },
                                     onOpenProject = { id -> nav.navigate("project/$id") },
-                                    onOpenEpic = { pid, eid -> nav.navigate("project/$pid/epic/$eid") },
                                     onOpenProjectAgents = { id -> nav.navigate("project/$id/agents") },
-                                    onOpenArchivedEpics = { id -> nav.navigate("project/$id/archived") },
+                                    onOpenEpics = projectRoutes::showEpics,
                                     onOpenRecurring = { id -> nav.navigate(recurringListRoute(id)) },
                                     onTransferProject = onTransferProject,
                                 )
@@ -625,11 +652,17 @@ fun Shell(
                                     writeScope = scope,
                                     recentStore = recentItems,
                                     context = searchContext,
+                                    waiting = Waiting(openDecisionCount, mentionsState.unreadCount),
                                     onClose = { nav.popBackStack() },
+                                    onOpenInbox = { segment ->
+                                        nav.popBackStack()
+                                        inboxUi.segment = segment
+                                        showPlace(Place.Inbox)
+                                    },
                                     onGo = ::openFromSearch,
                                     onOpenIssue = { key -> nav.popBackStack(); nav.navigate("issue/$key") },
                                     onOpenProject = { id -> nav.popBackStack(); nav.navigate("project/$id") },
-                                    onOpenEpic = { pid, eid -> nav.popBackStack(); nav.navigate("project/$pid/epic/$eid") },
+                                    onOpenEpic = { pid, eid -> nav.popBackStack(); projectRoutes.showEpic(projectTools, pid, eid) },
                                     onOpenMember = { id -> nav.popBackStack(); nav.navigate("member/$id") },
                                     onConnectAgent = { connectAgentOpen = true },
                                     onCreateIssue = {
@@ -735,113 +768,14 @@ fun Shell(
                             onMembersShown = { showWorkspaceMembers = false },
                         )
                     }
-                    composable(
-                        route = "project/{id}",
-                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
-                    ) { backStack ->
-                        val id = backStack.arguments?.getString("id").orEmpty()
-                        ProjectScreen(
-                            projectId = id,
-                            epicId = null,
-                            memberId = session.member.id,
-                            replica = replica,
-                            writes = writes,
-                            uiState = listsUi,
-                            onBack = { nav.popBackStack() },
-                            onOpenIssue = { key -> nav.navigate("issue/$key") },
-                            onSelectEpic = { nextEpic ->
-                                if (nextEpic != null) nav.navigate("project/$id/epic/$nextEpic")
-                            },
-                            onToast = { message, icon -> toastState.show(message, icon = icon) },
-                            onNewIssue = { due, status -> newIssue = NewIssueOrigin(project = id, dueDate = due, status = status) },
-                            toastState = toastState,
-                            writeScope = scope,
-                            onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
-                            onOpenArchivedEpics = { pid -> nav.navigate("project/$pid/archived") },
-                            onOpenRecurring = { pid -> nav.navigate(recurringListRoute(pid)) },
-                            occurrences = recurrenceReads::occurrences,
-                            onOpenRecurrence = { pid, rid -> nav.navigate(recurringRoute(pid, rid)) },
-                            onTransferProject = onTransferProject,
-                            onProjectDeleted = {
-                                if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
-                                    nav.goTo(Place.Projects)
-                                }
-                            },
-                            highlightedIssueKey = ctxMenuState.highlightedKey,
-                            onIssueLongPress = { ctxMenuState.open(it) },
-                        )
-                    }
-                    composable(
-                        route = "project/{id}/epic/{epicId}",
-                        arguments = listOf(
-                            navArgument("id") { type = NavType.StringType },
-                            navArgument("epicId") { type = NavType.StringType },
-                        ),
-                    ) { backStack ->
-                        val id = backStack.arguments?.getString("id").orEmpty()
-                        val epicId = backStack.arguments?.getString("epicId").orEmpty()
-                        ProjectScreen(
-                            projectId = id,
-                            epicId = epicId,
-                            memberId = session.member.id,
-                            replica = replica,
-                            writes = writes,
-                            uiState = listsUi,
-                            onBack = { nav.popBackStack() },
-                            onOpenIssue = { key -> nav.navigate("issue/$key") },
-                            onSelectEpic = { nextEpic ->
-                                if (nextEpic == null) {
-                                    if (!nav.popBackStack("project/$id", inclusive = false)) {
-                                        nav.navigate("project/$id") { launchSingleTop = true }
-                                    }
-                                } else {
-                                    nav.navigate("project/$id/epic/$nextEpic") {
-                                        popUpTo("project/$id") { inclusive = false }
-                                        launchSingleTop = true
-                                    }
-                                }
-                            },
-                            onToast = { message, icon -> toastState.show(message, icon = icon) },
-                            onNewIssue = { due, status -> newIssue = NewIssueOrigin(project = id, epic = epicId, dueDate = due, status = status) },
-                            toastState = toastState,
-                            writeScope = scope,
-                            onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
-                            onOpenArchivedEpics = { pid -> nav.navigate("project/$pid/archived") },
-                            onOpenRecurring = { pid -> nav.navigate(recurringListRoute(pid)) },
-                            occurrences = recurrenceReads::occurrences,
-                            onOpenRecurrence = { pid, rid -> nav.navigate(recurringRoute(pid, rid)) },
-                            onTransferProject = onTransferProject,
-                            onProjectDeleted = {
-                                if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
-                                    nav.goTo(Place.Projects)
-                                }
-                            },
-                            highlightedIssueKey = ctxMenuState.highlightedKey,
-                            onIssueLongPress = { ctxMenuState.open(it) },
-                            onOpenMember = { mid -> nav.navigate("member/$mid") },
-                            onOpenProject = { pid -> nav.navigate("project/$pid") },
-                        )
-                    }
-                    composable(
-                        route = "project/{id}/archived",
-                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
-                    ) { backStackEntry ->
-                        val id = backStackEntry.arguments?.getString("id").orEmpty()
-                        ArchivedEpicsScreen(
-                            projectId = id,
-                            replica = replica,
-                            writes = writes,
-                            toastState = toastState,
-                            writeScope = scope,
-                            onBack = { nav.popBackStack() },
-                            onOpenEpic = { pid, eid -> nav.navigate("project/$pid/epic/$eid") },
-                            onOpenProject = { pid ->
-                                if (!nav.popBackStack("project/$pid", inclusive = false)) {
-                                    nav.navigate("project/$pid") { launchSingleTop = true }
-                                }
-                            },
-                        )
-                    }
+                    projectPages(
+                        nav = nav,
+                        routes = projectRoutes,
+                        tools = projectTools,
+                        hold = { RowHold(ctxMenuState.highlightedKey) { ctxMenuState.open(it) } },
+                        onNewIssue = { newIssue = it },
+                        onTransfer = { onTransferProject },
+                    )
                     composable(
                         route = RECURRING_LIST_ROUTE,
                         arguments = listOf(navArgument("id") { type = NavType.StringType }),

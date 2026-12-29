@@ -171,6 +171,15 @@ function slot<T>(what: string, worth: (content: T) => boolean, words: (content: 
 export const commentDraft = (issueKey: string) =>
   slot<CommentDraft>(issueKey, (d) => !!(d.body || d.reply || d.files.some((h) => !h.inline)))
 
+/** An issue changed its key: what is being written on it goes along. */
+export function carryCommentDraft(from: string, to: string) {
+  const old = commentDraft(from)
+  const written = old.read()
+  if (!written) return
+  commentDraft(to).write(written)
+  old.finish()
+}
+
 /** An epic's description that is too long to save. */
 export const epicDescriptionDraft = (epicId: string) => slot<{ body: string }>(`epic-${epicId}`, (d) => !!d.body)
 

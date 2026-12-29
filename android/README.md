@@ -53,7 +53,7 @@ calls about the account itself (`Credentials.account`): the server answers 404 t
   the open one and *Create a workspace*. No page gives up space to say which one is open. A switch keeps the tab and
   opens that workspace's cached replica.
 - **Links:** `zirkular://w/<slug>` opens a workspace, and `zirkular://w/<slug>/issue/<KEY>` or
-  `…/request/<id>` something in it. A link without `w/<slug>` is for the open workspace.
+  `…/request/<id>` something in it, as `…/project/<id>` and `…/project/<id>/view/<id>` do. A link without `w/<slug>` is for the open workspace.
 - **The other workspaces' numbers** come from `GET /api/me/workspaces` (`WaitingStore`), asked again when the stream
   says one may have changed. A request just answered on this phone is left out at once: the server counts it until
   the time for Undo is over.
@@ -188,7 +188,7 @@ follows `reducer.ts` case by case. Two things differ on purpose: the phone keeps
   foreground stream or performs a one-shot background catch-up and immediate cache flush for future
   push wakes (ZIR-90).
 - **Writes (`api/WriteModels.kt`, `api/ZirkularApi.kt`, `ReplicaWrites.kt`):** REST client for
-  issues, comments, links, claims, pause/resume, requests, files, epics, labels, and projects
+  issues, comments, links, claims, pause/resume, requests, files, epics, saved views, labels, and projects
   (clearable PATCH fields use `SetTo` so `SetTo(null)` sends an explicit JSON `null`). Writes stage
   optimistic overlays on `ReplicaStore.state.view` until the log passes `confirmedSeq` (or 8 s
   timeout), roll back with the server's message on refusal, and are refused immediately when offline.

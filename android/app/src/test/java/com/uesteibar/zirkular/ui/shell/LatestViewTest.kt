@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.shell
 
+import com.uesteibar.zirkular.replica.SavedView
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Epic
@@ -24,6 +25,8 @@ private val PATTERNS = listOf(
     "request/{id}",
     "project/{id}",
     "project/{id}/epic/{epicId}",
+    "project/{id}/view/{viewId}",
+    "project/{id}/epics",
     "project/{id}/archived",
     "project/{id}/recurring",
     "project/{id}/recurring/{recurrenceId}",
@@ -54,6 +57,7 @@ class LatestViewTest {
         return Replica(
             projects = ids("projects").associateWith { Project(it, "ZIR", it, 1, 1) },
             epics = owned("epics").mapValues { (id, p) -> Epic(id = id, projectId = p, name = id, createdAt = 1) },
+            views = owned("views").mapValues { (id, p) -> SavedView(id = id, projectId = p, name = id) },
             issues = owned("issues").mapValues { (key, p) ->
                 Issue(key = key, projectId = p, number = 1, title = key, status = "todo", creatorId = "m1", createdAt = 1, updatedAt = 1, rank = "a")
             },

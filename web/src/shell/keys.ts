@@ -18,6 +18,7 @@ import { isAt, issueAt, issuesPageAt, path, projectAt, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
 import { chordPlace, placeOf } from './workspaceKeys'
 import { openWorkspaceAt } from './WorkspaceSwitcher'
+import { propertyAnchor } from './propertyAnchor'
 
 const GO_WINDOW_MS = 900
 const TOGGLE_SIDEBAR_KEY = '['
@@ -175,11 +176,9 @@ export function useGlobalKeys() {
       const issueKey = openIssue ?? hover.current
       const kind = PROPERTY_KEYS[e.key]
       if (kind && issueKey) {
-        const scope = openIssue
-          ? document.querySelector(window.innerWidth <= 760 ? '.mprops' : '.props')
-          : document.querySelector(`.row[data-key="${issueKey}"], .kcard[data-key="${issueKey}"]`)
         // The menu hangs from the property's control; a property the card or row does not show hangs from the card or row.
-        const anchor = scope?.querySelector(`[data-menu="${kind}"]`) ?? scope
+        const row = openIssue ? null : document.querySelector(`.row[data-key="${issueKey}"], .kcard[data-key="${issueKey}"]`)
+        const anchor = openIssue ? propertyAnchor(kind) : (row?.querySelector(`[data-menu="${kind}"]`) ?? row)
         if (anchor) {
           e.preventDefault()
           openIssueMenu(kind, issueKey, anchor)

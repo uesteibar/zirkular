@@ -89,6 +89,14 @@ class ReplicaCacheTest {
         assertEquals(dayOnly, cache.load(home)?.issues?.get(dayOnly.key))
     }
 
+    /** The version before views. A cache of it has none, and only a fresh snapshot brings them. */
+    @Test fun aCacheFromBeforeViewsIsLeftForAFreshSnapshot() = runTest {
+        val dir = temp.newFolder("cache")
+        FileReplicaCache(dir, schemaVersion = 4).save(home, sampleReplica())
+
+        assertNull(FileReplicaCache(dir).load(home))
+    }
+
     @Test fun corruptFileIsDroppedAndReturnsNull() = runTest {
         val dir = temp.newFolder("cache")
         val cache = FileReplicaCache(dir)

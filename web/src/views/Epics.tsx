@@ -8,7 +8,7 @@ import { EpicDescribe } from '../shell/EpicDescription'
 import { EpicMenuButton, EpicProgress, EpicRename, toggleEpicArchived, useEditingEpic } from '../shell/EpicUi'
 import { openNewEpic } from '../shell/epics'
 import { path } from '../shell/routes'
-import { Topbar } from '../shell/Topbar'
+import { Sep, Topbar } from '../shell/Topbar'
 import { Icon } from '../ui/icons'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { Rich } from '../ui/rich'
@@ -28,6 +28,7 @@ export function Epics() {
         <ProjectIcon id={id} size="sm" />
         {project.name}
       </Link>
+      <Sep />
       <b>Epics</b>
     </>
   )

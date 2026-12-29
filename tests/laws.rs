@@ -3758,7 +3758,13 @@ fn in_a_closed_project(world: &Snapshot, past: &[Event], command: &Command) -> b
             named.contains(&format!("\"{}\"", a.id))
                 && issue_of(world, &a.issue_id).is_some_and(|i| in_one(&i.project_id))
         })
-        // A removed file is not in the snapshot any more: its issue is in the log.
+        // A deleted view is not in the snapshot any more: its project is in the log.
+        || past.iter().any(|e| {
+            e.kind == events::VIEW_DELETED
+                && e.payload["id"].as_str().is_some_and(|id| named.contains(&format!("\"{id}\"")))
+                && e.payload["project_id"].as_str().is_some_and(in_one)
+        })
+        // Nor is a removed file: its issue is in the log.
         || past.iter().any(|e| {
             e.kind == events::FILE_ADDED
                 && e.payload["id"].as_str().is_some_and(|id| named.contains(&format!("\"{id}\"")))

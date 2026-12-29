@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -67,6 +69,8 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
  * A floating card near the top of the screen for choosing a value: a title, a round close
  * button, an optional search field (shown when [searchable], focused when [autoFocus]) and
  * the choices as [ZkPickerRow]s. A light scrim behind it; a tap on it or back closes the card.
+ * With [onBack] the card is a step into another: an arrow by the title, and the system's back, go there instead of
+ * closing it. [titleEnd] sits by the close button.
  * [footer] stays under the choices while they scroll. A tap on the scrim can do more than close: [onScrimTap].
  */
 @Composable
@@ -90,9 +94,11 @@ fun ZkPickerCard(
     listState: LazyListState = rememberLazyListState(),
     listModifier: Modifier = Modifier,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    titleEnd: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
-    ZkOverlay(visible, onDismiss) { transition ->
+    ZkOverlay(visible, onBack ?: onDismiss) { transition ->
         val c = Zk.colors
         val p by transition.animateFloat(
             { if (targetState) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f) else tween(140) },
@@ -100,16 +106,9 @@ fun ZkPickerCard(
         ) { if (it) 1f else 0f }
         val scrim = if (c.isDark) c.scrim.copy(alpha = c.scrim.alpha * 0.7f) else Color.Black.copy(alpha = 0.07f)
         val focus = remember { FocusRequester() }
-        if (searchable && autoFocus) {
-            LaunchedEffect(visible) {
-                if (visible) {
-                    try {
-                        focus.requestFocus()
-                    } catch (_: IllegalStateException) {
-                        // Focus target not attached yet.
-                    }
-                }
-            }
+        LaunchedEffect(visible) {
+            // The field may not be there yet.
+            if (visible && searchable && autoFocus) runCatching { focus.requestFocus() }
         }
         Box(Modifier.fillMaxSize()) {
             Box(
@@ -143,13 +142,8 @@ fun ZkPickerCard(
                 val beside = searchable && isRoomShort() && LocalConfiguration.current.screenWidthDp >= SIDE_BY_SIDE_WIDTH
                 PickerParts(
                     beside,
-                    title = {
-                        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ZkText(title, Modifier.weight(1f), style = Zk.type.heading)
-                            ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
-                        }
-                    },
-                    close = { ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled) },
+                    title = { PickerTitle(title, titleEnd) { PickerWaysOut(onBack, onDismiss, it) } },
+                    close = { PickerWaysOut(onBack, onDismiss) },
                     search = {
                         if (searchable) {
                             ZkSearchField(
@@ -172,11 +166,39 @@ fun ZkPickerCard(
                             content = content,
                         )
                     },
-                    footer = { Column { footer?.invoke(this) } },
+                    footer = { PickerFooter(titleEnd.takeIf { beside }, footer) },
                 )
             }
         }
     }
+}
+
+/** The title between the ways out: the arrow back goes before it, and what is [end] sits by the close button. */
+@Composable
+private fun PickerTitle(title: String, end: (@Composable () -> Unit)?, waysOut: @Composable (between: @Composable RowScope.() -> Unit) -> Unit) =
+    Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp)) {
+        waysOut {
+            ZkText(title, Modifier.weight(1f), style = Zk.type.heading)
+            if (end != null) {
+                end()
+                Spacer(Modifier.width(8.dp))
+            }
+        }
+    }
+
+@Composable
+private fun PickerWaysOut(onBack: (() -> Unit)?, onDismiss: () -> Unit, between: @Composable RowScope.() -> Unit = {}) =
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) ZkIconButton(ZkIcons.ArrowLeft, "Back", onBack, Modifier.offset(x = (-8).dp), look = ZkButtonLook.Plain, size = 36.dp)
+        between()
+        ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
+    }
+
+/** Without room for a title, what sits at its end goes over the footer. */
+@Composable
+private fun PickerFooter(titleEnd: (@Composable () -> Unit)?, footer: (@Composable ColumnScope.() -> Unit)?) = Column {
+    if (titleEnd != null) Box(Modifier.padding(horizontal = 12.dp)) { titleEnd() }
+    footer?.invoke(this)
 }
 
 /** Narrower than this, the field and the choices do not fit next to each other. */
@@ -231,7 +253,10 @@ private fun PickerParts(
 
 private val LeadingSize = 20.dp
 
-/** One choice in a [ZkPickerCard]: a leading icon (or [leading]), a label, a check when [selected]. */
+/**
+ * One choice in a [ZkPickerCard]: a leading icon (or [leading]), a label with a quiet word after it ([trailing]), and
+ * a check when [selected]. With [chevron] it leads to more choices.
+ */
 @Composable
 fun ZkPickerRow(
     label: String,
@@ -240,6 +265,8 @@ fun ZkPickerRow(
     selected: Boolean = false,
     icon: ImageVector? = null,
     leadingSize: Dp = LeadingSize,
+    trailing: String? = null,
+    chevron: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val c = Zk.colors
@@ -260,6 +287,8 @@ fun ZkPickerRow(
         }
         if (leading != null || icon != null) Spacer(Modifier.width(12.dp))
         ZkText(label, Modifier.weight(1f))
+        if (trailing != null) ZkText(trailing, Modifier.padding(horizontal = 8.dp), style = Zk.type.secondary, color = c.t3)
+        if (chevron) ZkIcon(ZkIcons.ChevronRight, tint = c.t3, size = 16.dp)
         if (selected) ZkIcon(ZkIcons.Check, tint = c.t1, size = 18.dp)
     }
 }

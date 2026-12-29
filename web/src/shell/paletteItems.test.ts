@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { EMPTY_REPLICA, type Issue, type Member, type Project, type Replica } from '../replica/types'
-import { paletteResults, paletteSections, PALETTE_ISSUES } from './paletteItems'
+import { paletteResults, paletteSections, PALETTE_ISSUES, selectedAt } from './paletteItems'
+import { path } from './routes'
 
 const issue = (n: number, title: string, updated: number): Issue => ({
   key: `ZIR-${n}`,
@@ -167,5 +168,59 @@ describe('projects in the palette', () => {
     expect(titles('web')).toEqual(['Projects', 'Issues', 'Members'])
     expect(titles('e')).toEqual(['Commands', 'Projects', 'Issues', 'Members'])
     expect(titles('login')).toEqual(['Issues'])
+  })
+})
+
+describe('what waits for you', () => {
+  const waiting = (decisions: number, mentions: number) => ({ decisions, mentions })
+  const rows = (q: string, w: { decisions: number; mentions: number }) =>
+    paletteResults(replica([]), q, null, null, 'me', w).waiting.map((row) => row.label)
+
+  it.each([
+    [{ decisions: 0, mentions: 0 }, []],
+    [{ decisions: 1, mentions: 0 }, ['1 open decision']],
+    [{ decisions: 2, mentions: 0 }, ['2 open decisions']],
+    [{ decisions: 0, mentions: 1 }, ['1 unread mention']],
+    [{ decisions: 0, mentions: 3 }, ['3 unread mentions']],
+    [{ decisions: 2, mentions: 1 }, ['2 open decisions', '1 unread mention']],
+  ])('labels the counts of %j, and only those above zero', (w, labels) => {
+    expect(rows('', w)).toEqual(labels)
+  })
+
+  it('opens the Decisions segment for decisions and the Mentions segment for mentions', () => {
+    const found = paletteResults(replica([]), '', null, null, 'me', waiting(1, 1)).waiting
+    expect(found.map((row) => row.to)).toEqual([path.decisions(), path.inbox()])
+  })
+
+  it('keeps a row only while the query matches its label, whatever the case', () => {
+    expect(rows('OPEN', waiting(2, 1))).toEqual(['2 open decisions'])
+    expect(rows('mention', waiting(2, 3))).toEqual(['3 unread mentions'])
+    expect(rows('zzz', waiting(2, 3))).toEqual([])
+  })
+
+  it('is the first section, above the commands, and absent when nothing waits', () => {
+    const titles = (w: { decisions: number; mentions: number }) =>
+      paletteSections(paletteResults(replica([]), '', null, null, 'me', w)).map((s) => s.title)
+    expect(titles(waiting(1, 0))).toEqual(['Waiting for you', 'Commands'])
+    expect(titles(waiting(0, 0))).toEqual(['Commands'])
+  })
+
+  it('leaves the other results alone when the query matches none of the rows', () => {
+    const found = paletteResults(replica([]), 'members', null, null, 'me', waiting(2, 2))
+    expect(found.waiting).toEqual([])
+    expect(found.commands.map((c) => c.id)).toEqual(['members', 'members-roles'])
+  })
+})
+
+describe('the row the palette selects', () => {
+  it('is the first row until one is chosen, or when the chosen one is gone', () => {
+    expect(selectedAt(['waiting-decisions', 'ZIR-1'], null)).toBe(0)
+    expect(selectedAt(['waiting-decisions', 'ZIR-1'], 'ZIR-9')).toBe(0)
+  })
+
+  it('stays on the chosen row when rows arrive above it or leave', () => {
+    expect(selectedAt(['decisions', 'ZIR-1', 'ZIR-2'], 'ZIR-1')).toBe(1)
+    expect(selectedAt(['waiting-decisions', 'decisions', 'ZIR-1', 'ZIR-2'], 'ZIR-1')).toBe(2)
+    expect(selectedAt(['decisions', 'ZIR-2'], 'ZIR-1')).toBe(0)
   })
 })

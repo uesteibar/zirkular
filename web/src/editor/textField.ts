@@ -60,12 +60,15 @@ export class TextField {
 
   private keeps = () => this.unsaved() !== undefined || this.theirs !== null
 
+  /** The server trims what it stores: only the space at an end sets the typed text apart from it. */
+  private spaced = () => this.held !== null && this.held.trim() === this.server
+
   /** The text the field holds. */
-  shown = () => (this.held !== null && (this.focused || this.keeps()) ? this.held : this.server)
+  shown = () => (this.held !== null && (this.focused || this.keeps() || this.spaced()) ? this.held : this.server)
 
   focus() {
     if (this.unsaved() === undefined) {
-      this.held = null
+      if (!this.spaced()) this.held = null
       this.theirs = null
       this.mine.clear()
     }

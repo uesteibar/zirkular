@@ -299,6 +299,28 @@ class ZirkularApi(
     suspend fun restoreEpic(credentials: Credentials, id: String): Written =
         postEmptySignedIn(credentials, "/api/epics/${pathPart(id)}/restore", Written.serializer())
 
+    // ---- Saved views ----
+
+    internal suspend fun createView(credentials: Credentials, projectId: String, body: CreateViewBody, idempotencyKey: String? = null): WrittenView =
+        postSignedIn(
+            credentials,
+            "/api/projects/${pathPart(projectId)}/views",
+            body,
+            CreateViewBody.serializer(),
+            WrittenView.serializer(),
+            idempotencyKey ?: newKey(),
+        )
+
+    suspend fun updateView(credentials: Credentials, id: String, body: ViewPatch): WrittenView =
+        patchSignedIn(credentials, "/api/views/${pathPart(id)}", body, ViewPatch.serializer(), WrittenView.serializer())
+
+    suspend fun deleteView(credentials: Credentials, id: String) {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/views/${pathPart(id)}").delete())
+    }
+
+    suspend fun restoreView(credentials: Credentials, id: String): WrittenView =
+        postEmptySignedIn(credentials, "/api/views/${pathPart(id)}/restore", WrittenView.serializer())
+
     // ---- Recurrences ----
 
     /** Reads a rule without storing it; a rule it cannot read answers 400 with what works. */

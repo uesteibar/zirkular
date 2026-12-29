@@ -5,7 +5,9 @@ import com.uesteibar.zirkular.api.MovePreview
 import com.uesteibar.zirkular.api.AnswerDraft
 import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.CreateViewBody
 import com.uesteibar.zirkular.api.EpicPatch
+import com.uesteibar.zirkular.api.ViewPatch
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.api.LinkArg
 import com.uesteibar.zirkular.api.LinkRelation
@@ -724,6 +726,77 @@ class ReplicaWrites private constructor(
         WrittenOutcome(Unit, api.restoreEpic(creds, id).events)
     }
 
+    // ---- Saved views ----
+
+    suspend fun createView(
+        projectId: String,
+        name: String,
+        filters: List<ViewFilter>,
+        display: ViewDisplay,
+        sendKey: String? = null,
+    ): WriteResult<SavedView> = commit(emptyList()) { creds ->
+        val made = api.createView(creds, projectId, CreateViewBody(name.trim(), filters, display), sendKey)
+        WrittenOutcome(made.view, made.events, showsEvents = true)
+    }
+
+    /** Makes a copy of the view as it is saved, right after it. Answers once the copy is there. */
+    suspend fun duplicateView(id: String): WriteResult<SavedView> {
+        val view = view().views[id] ?: return WriteResult.Refused(VIEW_GONE)
+        val isLast = projectViews(view(), view.projectId).last().id == id
+        return commit(emptyList(), names = listOf(id)) { creds ->
+            val made = api.createView(creds, view.projectId, CreateViewBody(copyName(view.name), view.filters, view.display))
+            // The copy is made by now: one that cannot take its place stays at the end.
+            val moved = if (isLast) null else try {
+                api.updateView(creds, made.view.id, ViewPatch(after = id))
+            } catch (_: ApiException) {
+                null
+            }
+            WrittenOutcome(moved?.view ?: made.view, made.events + moved?.events.orEmpty(), showsEvents = true)
+        }
+    }
+
+    suspend fun updateView(id: String, patch: ViewPatch): WriteResult<Unit> = updateView(id, patch, rank = null)
+
+    /** Moves the view [by] places among its project's: -1 is one to the left. */
+    suspend fun moveView(id: String, by: Int): WriteResult<Unit> {
+        val view = view().views[id] ?: return WriteResult.Refused(VIEW_GONE)
+        val row = projectViews(view(), view.projectId)
+        val at = row.indexOf(view)
+        val beside = row.getOrNull(at + by) ?: return WriteResult.Ok(Unit, emptyList())
+        val beyond = row.getOrNull(at + 2 * by)
+        val (lower, upper) = if (by < 0) beyond to beside else beside to beyond
+        // Two views of one rank leave no place between them: the server finds one, and the log brings it.
+        val rank = runCatching { between(lower?.rank, upper?.rank) }.getOrNull()
+        return updateView(id, if (by < 0) ViewPatch(before = beside.id) else ViewPatch(after = beside.id), rank)
+    }
+
+    private suspend fun updateView(id: String, patch: ViewPatch, rank: String?): WriteResult<Unit> {
+        val local = view().views[id]?.let { view ->
+            val payload = buildJsonObject {
+                put("id", id)
+                patch.name?.let { put("name", change(view.name, it.trim())) }
+                patch.filters?.let { put("filters", change(VIEW_FILTERS, view.filters, it)) }
+                patch.display?.let { put("display", change(ViewDisplay.serializer(), view.display, it.over(view.display))) }
+                rank?.let { put("rank", change(view.rank, it)) }
+            }
+            localEvent(actorId(), Kind.VIEW_UPDATED, null, payload, store.now())
+        }
+        return commit(listOfNotNull(local), names = listOf(id)) { creds ->
+            val written = api.updateView(creds, id, patch)
+            WrittenOutcome(Unit, written.events, foundDone(fieldsOf(written.view)))
+        }
+    }
+
+    suspend fun deleteView(id: String): WriteResult<Unit> {
+        val view = view().views[id] ?: return WriteResult.Refused(VIEW_GONE)
+        fun event(kind: String) = listOf(restored(kind, null, SavedView.serializer(), view))
+        return delete(Kind.VIEW_DELETED, id, event(Kind.VIEW_DELETED), event(Kind.VIEW_RESTORED)) { api.deleteView(it, id) }
+    }
+
+    suspend fun restoreView(id: String): WriteResult<Unit> = restore(id) { creds ->
+        WrittenOutcome(Unit, api.restoreView(creds, id).events)
+    }
+
     suspend fun createLabel(name: String): WriteResult<Unit> {
         val local = listOf(localEvent(actorId(), Kind.LABEL_CREATED, null, buildJsonObject { put("name", name) }, store.now()))
         return commit(local) { creds ->
@@ -784,7 +857,7 @@ class ReplicaWrites private constructor(
         }
         val local = listOf(localEvent(actorId(), Kind.PROJECT_DELETED, null, payload, store.now()))
         val back = project?.let {
-            val contents = ProjectRestored(id, it, r.epics.values.filter { e -> e.projectId == id }, issues.map { i -> sliceOf(r, i) })
+            val contents = ProjectRestored(id, it, r.epics.values.filter { e -> e.projectId == id }, issues.map { i -> sliceOf(r, i) }, projectViews(r, id))
             restored(Kind.PROJECT_RESTORED, null, ProjectRestored.serializer(), contents)
         }
         return delete(Kind.PROJECT_DELETED, id, local, listOfNotNull(back)) { api.deleteProject(it, id) }
@@ -1028,6 +1101,11 @@ class ReplicaWrites private constructor(
 
     private fun change(from: Long?, to: Long?): JsonObject = change(JsonPrimitive(from), JsonPrimitive(to))
 
+    private fun <T> change(shape: KSerializer<T>, from: T, to: T): JsonObject = buildJsonObject {
+        put("from", ZkJson.encodeToJsonElement(shape, from))
+        put("to", ZkJson.encodeToJsonElement(shape, to))
+    }
+
     private fun change(from: JsonPrimitive, to: JsonPrimitive): JsonObject = buildJsonObject {
         put("from", from)
         put("to", to)
@@ -1064,6 +1142,7 @@ class ReplicaWrites private constructor(
 /** What the Undo toast of a deleted recurring issue says, as the web's does. */
 private const val RECURRENCE_DELETED = "Recurring issue deleted"
 
+private const val VIEW_GONE = "This view was deleted"
 private const val RECURRENCE_GONE = "This recurring issue is gone"
 
 /** A write already in flight, paired with its toast message and a real inverse Undo write. */

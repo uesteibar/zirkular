@@ -51,6 +51,7 @@ import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.NewIssue
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.ui.inbox.InboxSegment
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.LinkKind
 import com.uesteibar.zirkular.replica.Project
@@ -103,7 +104,11 @@ fun SearchScreen(
     writeScope: CoroutineScope,
     recentStore: RecentItemsStore,
     context: SearchContext,
+    /** What waits for the reader, as the Inbox counts it. */
+    waiting: Waiting,
     onClose: () -> Unit,
+    /** Opens the Inbox on the segment of a "Waiting for you" row. */
+    onOpenInbox: (InboxSegment) -> Unit,
     /** Opens the page of a command in the Go to group. */
     onGo: (SearchCommand) -> Unit,
     onOpenIssue: (String) -> Unit,
@@ -131,8 +136,8 @@ fun SearchScreen(
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() }.getOrNull() }
 
-    val output = remember(view, meId, query, context) {
-        searchResults(view, meId, query, context)
+    val output = remember(view, meId, query, context, waiting) {
+        searchResults(view, meId, query, context, waiting)
     }
     val recentResolved = remember(view, recentStore.refs) {
         recentStore.resolve(view)
@@ -192,6 +197,7 @@ fun SearchScreen(
                     contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                 ) {
                     if (query.isBlank()) {
+                        waitingSection(output.waiting, onOpenInbox)
                         recentSection(
                             recent = recentResolved,
                             fallbackIssues = output.issues,
@@ -204,6 +210,7 @@ fun SearchScreen(
                         commandSection("Go to", output.goTo, canWrite, ::runCommand)
                         commandSection("Create", output.create, canWrite, ::runCommand)
                     } else {
+                        waitingSection(output.waiting, onOpenInbox)
                         projectsSection(output.projects, onOpenProject)
                         issuesSection(output.issues, view, onOpenIssue)
                         membersSection(output.members, onOpenMember)
@@ -332,6 +339,39 @@ fun SearchScreen(
                 writeScope.launch { if (!deleting.await()) withdraw() }
             },
             onDismiss = { confirmingDeleteKey = null },
+        )
+    }
+}
+
+private fun LazyListScope.waitingSection(
+    rows: List<WaitingRow>,
+    onOpen: (InboxSegment) -> Unit,
+) {
+    if (rows.isEmpty()) return
+    item(key = "hdr-waiting") { ZkSectionHeader("Waiting for you") }
+    items(rows, key = { "waiting-${it.segment.name}" }) { row ->
+        WaitingRowItem(row, onClick = { onOpen(row.segment) })
+    }
+}
+
+/** The same as the palette's row: the label in semibold, with the Inbox's dot. Monochrome, no box. */
+@Composable
+private fun WaitingRowItem(row: WaitingRow, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(ZkDimens.row)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = ZkDimens.page),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(Zk.colors.ink))
+        }
+        ZkText(
+            text = row.label,
+            modifier = Modifier.weight(1f),
+            style = Zk.type.body.copy(fontWeight = FontWeight.SemiBold),
         )
     }
 }
@@ -563,7 +603,7 @@ private fun commandIcon(id: SearchCommandId): ImageVector = when (id) {
     SearchCommandId.GoDeviceSettings -> ZkIcons.Smartphone
     SearchCommandId.GoMembersAndRoles -> ZkIcons.Users
     SearchCommandId.GoRecurring -> ZkIcons.Repeat
-    SearchCommandId.GoArchivedEpics -> ZkIcons.Archive
+    SearchCommandId.GoEpics -> ZkIcons.Layers
     SearchCommandId.CreateIssue -> ZkIcons.Plus
     SearchCommandId.CreateProject -> ZkIcons.Plus
     SearchCommandId.CreateEpic -> ZkIcons.Layers

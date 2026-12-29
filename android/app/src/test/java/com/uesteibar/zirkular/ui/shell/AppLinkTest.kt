@@ -16,6 +16,7 @@ class AppLinkTest {
             "zirkular://w/home/issue/ZIR-12" to AppLink("home", LinkTarget.Issue("ZIR-12")),
             "zirkular://w/home/request/r_9f2" to AppLink("home", LinkTarget.Request("r_9f2")),
             "zirkular://w/home/project/p_4c1" to AppLink("home", LinkTarget.Project("p_4c1")),
+            "zirkular://w/home/project/p_4c1/view/v_3f9" to AppLink("home", LinkTarget.View("p_4c1", "v_3f9")),
             "zirkular://w/home/compose" to AppLink("home", LinkTarget.Screen(ShellLink.NewIssue)),
         )
 
@@ -41,6 +42,8 @@ class AppLinkTest {
             "zirkular://w/home/nowhere",
             "zirkular://w/home/issue",
             "zirkular://w/home/issue/ZIR-12/more",
+            "zirkular://w/home/issue/ZIR-12/view/v_3f9",
+            "zirkular://w/home/project/p_4c1/view/",
             "not a link",
             "",
         )

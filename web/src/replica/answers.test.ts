@@ -12,7 +12,7 @@ import { uploadFile } from './fileActions'
 import * as idb from './idb'
 import { createRecurrence } from './recurrenceActions'
 import { applyEvents } from './reducer'
-import { commit, localEvent, receiveEvents, useReplica } from './store'
+import { commit, localEvent, receiveEvents, useReplica, wipeReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
 
 const event = (seq: number, kind: string, key: string | null, payload: object, actor = 'ane'): LogEvent => ({ seq, at: seq, actor, kind, issue_key: key, payload })
@@ -38,7 +38,9 @@ const create = (seq: number, number: number, titled: string) => {
   return createIssue({ project_id: 'p1', title: titled } as never)
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  // An earlier case's write that never got its answer would hold the next move of the same issue.
+  await wipeReplica()
   vi.useFakeTimers()
   const base = applyEvents(EMPTY_REPLICA, [project, first])
   useReplica.setState({ base, view: base, held: [], overlays: [], phase: 'ready' })
