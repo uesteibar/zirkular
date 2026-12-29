@@ -62,8 +62,7 @@ function InboxPage({ selKey }: { selKey?: string }) {
   const scope = useNarrowed('inbox', rows, issueKeyOfRow)
   const listed = scope.shown
   const issue = useReplica((s) => (selKey ? s.view.issues[selKey] : undefined))
-  const columns = useRef<HTMLDivElement>(null)
-  const { phone, narrow, single } = useOneColumn(columns)
+  const { ref: columns, phone, narrow, single } = useOneColumn()
   // An archived row stays where it was while it collapses.
   const [leaving, setLeaving] = useState<{ row: InboxRow; at: number } | null>(null)
   // Each open of an unread row scrolls to what reached me and flashes it once.

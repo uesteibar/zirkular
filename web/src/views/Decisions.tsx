@@ -79,8 +79,7 @@ export function Decisions() {
   const arrived = useRef(false)
   const [pages, setPages] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
-  const folds = useRef<HTMLDivElement>(null)
-  const { phone, narrow, single, measured } = useOneColumn(folds)
+  const { ref: folds, phone, narrow, single, measured } = useOneColumn()
   useKeptScroll(path.decisions(), listRef, single && !!id)
   const now = useNow()
   const { recent, older } = useMemo(() => splitAnswered(answered, now), [answered, now])
@@ -230,20 +229,8 @@ export function Decisions() {
     [pending, visibleAnswered, open, selId, navigate],
   )
 
-  useEffect(() => {
-    if (selected?.kind === 'group') return // its detail takes the keys between requests
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement
-      if (e.metaKey || e.ctrlKey || e.altKey || /^(input|textarea|select)$/i.test(t.tagName) || t.isContentEditable || viewerOpen()) return
-      const k = e.key.toLowerCase()
-      const dir = k === 'j' || k === 'arrowdown' ? 1 : k === 'k' || k === 'arrowup' ? -1 : 0
-      if (!dir || !all.length || e.repeat) return
-      e.preventDefault()
-      step(dir)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [step, selected?.kind]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A group's detail takes these keys itself, between its requests.
+  useStepKeys(step, selected?.kind !== 'group' && all.length > 0)
 
   // What the detail column shows: the item that is folding away, the receipt over All clear, or the selected one.
   const receiptShown = !!closed && !closing && onReceiptPage
@@ -373,6 +360,29 @@ export function Decisions() {
       </div>
     </>
   )
+}
+
+const STEP_KEYS: Record<string, 1 | -1> = { j: 1, arrowdown: 1, k: -1, arrowup: -1 }
+
+/** Whether a key press is someone else's: a shortcut with a modifier, typing, or a key for the open viewer. */
+function keyTaken(e: KeyboardEvent) {
+  const t = e.target as HTMLElement
+  return e.metaKey || e.ctrlKey || e.altKey || /^(input|textarea|select)$/i.test(t.tagName) || t.isContentEditable || viewerOpen()
+}
+
+/** J and K, or the arrows, step through the list while `on`. */
+function useStepKeys(step: (dir: 1 | -1) => void, on: boolean) {
+  useEffect(() => {
+    if (!on) return
+    const onKey = (e: KeyboardEvent) => {
+      const dir = STEP_KEYS[e.key.toLowerCase()]
+      if (!dir || e.repeat || keyTaken(e)) return
+      e.preventDefault()
+      step(dir)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [step, on])
 }
 
 function Short({ id }: { id: string }) {

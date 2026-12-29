@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { usePhone } from './state'
 
@@ -6,10 +6,11 @@ import { usePhone } from './state'
 export const TWO_COLUMNS_MIN_PX = 900
 
 /**
- * Whether the page in `ref` shows one thing at a time: the list, or the open item. It goes by the room of the page,
+ * Whether a page shows one thing at a time: the list, or the open item. It goes by the room of the page, the element of `ref`,
  * not of the window, and follows it live. A phone always does, with a look of its own.
  */
-export function useOneColumn(ref: RefObject<HTMLElement | null>) {
+export function useOneColumn() {
+  const ref = useRef<HTMLDivElement>(null)
   const phone = usePhone()
   /** Null until the page is measured, which is before its first paint. */
   const [width, setWidth] = useState<number | null>(null)
@@ -23,10 +24,10 @@ export function useOneColumn(ref: RefObject<HTMLElement | null>) {
     const watch = new ResizeObserver(() => flushSync(measure))
     watch.observe(el)
     return () => watch.disconnect()
-  }, [ref])
+  }, [])
   // No width means no layout to go by.
   const narrow = !phone && !!width && width < TWO_COLUMNS_MIN_PX
-  return { phone, narrow, single: phone || narrow, measured: width !== null }
+  return { ref, phone, narrow, single: phone || narrow, measured: width !== null }
 }
 
 /** The classes of a list with its open item. `one` is the single column of a desktop; a phone goes by its own styles. */
