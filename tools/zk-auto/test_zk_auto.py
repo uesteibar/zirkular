@@ -516,7 +516,7 @@ class ZkAutoCase(unittest.TestCase):
         for pid in self.spawned:  # a detached `_run` leads its own process group
             try:
                 os.killpg(pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # a Mac refuses it when all have ended
                 pass
         self.board.stop()
         shutil.rmtree(self.root, ignore_errors=True)
