@@ -41,6 +41,17 @@ alone. These turns run outside --max-running, never beside a live turn of the sa
 notifying background process; a session idle while it waits on a person costs
 nothing.
 
+Answers without a claim: a person answered a request of this agent on an issue that no zk-auto session
+holds. A chat may have asked and read the answer itself, so zk-auto waits 5 minutes. If the agent did
+nothing on the issue since, the issue's session is resumed (or started) with the answer. It takes a slot
+like a wake, and claims nothing.
+
+Stopped half way: the last zk-auto turn of an issue ended, the issue still says In progress and this
+session holds it, and for 5 minutes nothing runs, nothing is asked and nothing is on its way to it. The
+first time zk-auto wakes the session, the second time it tells a person in a comment. Then it is silent,
+until a person does something on the issue or the status leaves In progress. State: stopped.json in the
+issue folder.
+
 Asking: when the harness says a session waits on a person inside the harness itself, the claim stays,
 and wakes, mention answers and a start wait until it no longer does. The turn that ends this way says
 so in one comment, which mentions the issue's creator, else a workspace owner, if that is a person.
@@ -156,13 +167,19 @@ LIMIT_BACKOFF = (15 * 60, 30 * 60, 60 * 60, 120 * 60)  # seconds, when the harne
 LIMIT_MARGIN = 60  # seconds added to a reset time the harness gave: the provider may lag by a few
 ROUTE_FILE = "route.json"  # in an issue folder: the model or provider its newest session started with
 FALLBACK_FILE, FALLBACK_LOCK = "fallback.json", "fallback.lock"  # in the state dir: routed models at their limit
-RETRY_DROP_STATUSES = ("done", "canceled", "backlog")
 FIRST_WORKSPACE_FILE = "first-workspace"  # in the state dir: whose old `KEY` names are (first_workspace)
 FEED_CURSOR_FILE = "feed.cursor"  # in the state dir: how far the feed is read
 RUN_LOCK = "run.lock"  # in the folder SLUG/KEY of an issue: held by its `_run` for as long as that lives
 RUNS_LOCK = "runs.lock"  # in the state dir: held while a run lock is taken or looked at
 PASS_LOCK = "pass.lock"  # in the state dir: held during a pass
 FAILED_FILE, FAILED_LOCK = "failed.json", "failed.lock"  # in an issue folder: the wait after a failed turn
+STOPPED_FILE = "stopped.json"  # in an issue folder: when its last turn ended, and what was done about it since
+STOPPED_WAIT = 5 * 60  # seconds a session must be quiet before it counts as stopped half way
+ANSWER_WAIT = 5 * 60  # seconds the agent has to read an answer itself, on an issue without a zk-auto claim
+WOKEN, TOLD = "woken", "told"  # how far zk-auto got with a session that stopped half way
+ANSWER_TURN = "answer-turn"  # next to run.lock: the turn acts on an answer without a claim, and takes a slot
+IN_PROGRESS, BACKLOG, FINISHED = "in_progress", "backlog", ("done", "canceled")
+RETRY_DROP_STATUSES = (*FINISHED, BACKLOG)
 # What the server adds to the feed after an edit that is there already: not a second change by a person.
 FOLLOW_UP_KINDS = ("issue.text_settled",)
 WORKSPACE_SLUG = r"[a-z0-9-]+"
@@ -215,6 +232,40 @@ zk-auto started this turn because a comment on Zirkular issue {key} is addressed
 Read the issue and its comments first, and the Zirkular skill: the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources. Answer the comment as the skill says. If it asks for work, you may do it.
 When you must wait on a person, keep your claim (if any) and end your turn: zk-auto resumes this session.
 """
+
+STOPPED_PROMPT = """\
+zk-auto resumed this session: your last turn on Zirkular issue {key} ended, but {key} still says In progress. You have no open request, and nothing that zk-auto knows of will wake you. So the work stands still, and nobody knows it.{unseen}
+
+- Board: {board}
+- Your claim on {key} is still live: session `{session}`, label `{label}`.
+
+Read {key} and its comments first. Then do the first of these that is true, as the Zirkular skill says. If the skill is no longer in your context, read it again: the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources.
+
+1. The work is done: hand it over. If a person must check it, send `ask_human`, then move {key} to `in_review`. If nothing is left to check, move it to `done`.
+2. You need a person to decide or answer: send `ask_human`, then move {key} to `in_review`.
+3. You wait for something else: move {key} to `waiting`, with a `note` that says for what and from whom.
+4. Else: go on with the work now.
+"""
+STANDS_STILL = "The work on this issue stands still."  # how zk-auto knows its own comment in the history
+UNSEEN_WORK = " zk-auto cannot see whether something that you started still runs: check that first."
+
+ANSWER_PROMPT = """\
+zk-auto started this turn because a person answered your request on Zirkular issue {key}, and you have done nothing on {key} since.
+
+{digest}
+
+- Board: {board}
+- zk-auto did not claim {key} for you. If you claim it: session `{session}`, label `{label}`, TTL 24 h.
+
+1. Read the Zirkular skill: the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources. Then read {key}, its comments, and your requests with their answers.
+2. {work}
+3. Act on the answer as the skill says. If it needs nothing more from you, say so in a short comment on {key}.
+
+When you must wait on a person again, keep your claim (if any) and end your turn: zk-auto resumes this session.
+"""
+ANSWER_WORK = "If you go on with the work, claim {key} first, then move it to `in_progress`."
+ANSWER_IN_BACKLOG = ("{key} is in Backlog, and an answer alone is no permission to start the work: leave it unclaimed "
+                     "and in Backlog, unless the answer says that you may start.")
 
 # Put before every prompt of an agent in two or more workspaces.
 WORKSPACE_NOTE = """\
@@ -325,10 +376,9 @@ class Board:
         return sorted((i for i in found if not i.get("paused_at")),
                       key=lambda i: (statuses.index(i["status"]), i.get("rank") or "", i["number"]))
 
-    def labelled(self, project, label):
-        """Issues assigned to me whose claim, live or lapsed, carries ``label`` (a zk-auto session)."""
-        return [i for i in self.issues({"assignee": "me"}, project)
-                if (i.get("claim") or {}).get("label") == label]
+    def assigned(self, project):
+        """All issues assigned to me."""
+        return self.issues({"assignee": "me"}, project)
 
     def projects(self):
         return [p for p in self.call("GET", "/api/projects") or [] if isinstance(p, dict) and p.get("key")]
@@ -475,6 +525,11 @@ def is_wake_event(event, me_id):
     return False
 
 
+def is_answer(event, me_id):
+    """True when someone else answered a request. The feed has only the answers to this agent's own."""
+    return event.get("kind") == "request.answered" and event.get("actor") != me_id
+
+
 def is_mention_trigger(event, me_id):
     """True for a comment by someone else that names ``me_id`` in `mentions` or replies to one of its
     comments (`reply_to_author`). Read from the payload: no lookups."""
@@ -554,7 +609,7 @@ def describe(event, names, me_id=None):
 
 # ---- harness ---------------------------------------------------------------
 
-Session = namedtuple("Session", "id title started cwd background asking")
+Session = namedtuple("Session", "id title started cwd background asking")  # background is None when it cannot tell
 
 
 def is_number(value):
@@ -686,8 +741,9 @@ class Harness:
             self._check("sessions", isinstance(row, dict) and isinstance(row.get("id"), str)
                         and isinstance(row.get("title"), str) and is_number(row.get("started")),
                         "a session needs id, title and started")
+            background = row.get("background")
             session = Session(row["id"], row["title"], row["started"], row.get("cwd"),
-                              bool(row.get("background")), bool(row.get("asking")))
+                              None if background is None else bool(background), bool(row.get("asking")))
             if session.title not in found or session.started > found[session.title].started:
                 found[session.title] = session
         return found
@@ -875,11 +931,11 @@ def render_prompt(args, board, issue, info, project_name):
         background=BACKGROUND_PROMPT[args.background_wakes]))
 
 
-def render_news(args, board, template, issue, lines):
-    """A wake or mention prompt: what happened on ``issue``."""
+def render_news(args, board, template, issue, lines, **more):
+    """The prompt of a wake, a mention or an answer: what happened on ``issue``. ``more`` is for the template."""
     return with_workspace(board, issue, template.format(
         key=issue.key, workspace=issue.workspace, digest="\n".join(lines), board=board.url,
-        session=issue.session, label=args.label))
+        session=issue.session, label=args.label, **more))
 
 
 def save_prompt(run_dir, prompt, tag=""):
@@ -888,9 +944,14 @@ def save_prompt(run_dir, prompt, tag=""):
     (run_dir / f"prompt-{time.strftime('%Y%m%d-%H%M%S')}{tag}.md").write_text(prompt)
 
 
-def spawn(args, issue, prompt):
+def is_answer_turn(args, ref):
+    """Whether the latest turn of ``ref`` acts on an answer without a claim."""
+    return (args.state_dir / ref / ANSWER_TURN).exists()
+
+
+def spawn(args, issue, prompt, answer=False):
     """Write the turn's prompt, then run the harness for ``issue`` in a detached ``_run``. Returns its
-    pid, or None when a session of the issue runs already.
+    pid, or None when a session of the issue runs already. ``answer``: it acts on an answer without a claim.
 
     The run inherits its lock, held: no pass can miss it between here and its first line."""
     with run_lock(args, issue.ref) as lock:
@@ -900,6 +961,10 @@ def spawn(args, issue, prompt):
         run_dir = args.state_dir / issue.name
         run_dir.mkdir(parents=True, exist_ok=True)
         save_prompt(run_dir, prompt)
+        if answer:
+            (args.state_dir / issue.ref / ANSWER_TURN).touch()
+        else:
+            (args.state_dir / issue.ref / ANSWER_TURN).unlink(missing_ok=True)
         seen = read_json(args.state_dir / FEED_CURSOR_FILE, None)
         since = [] if seen is None else ["--feed-seen", str(seen)]
         with open(run_dir / "zk-auto.log", "ab") as out:
@@ -989,6 +1054,7 @@ def start(args, board, issue, info, names):
     pid = spawn(args, issue, render_prompt(args, board, issue, info, project))
     if pid is None:
         return False
+    drop_pending(args, issue, lambda entry: entry.get("answer"))  # the session reads them on the issue
     log(f"{issue.ref}: claimed as {issue.session}; session '{title(args, issue)}' starting (pid {pid}, "
         f"log {args.state_dir / issue.name / HARNESS_LOG})")
     return True
@@ -1030,8 +1096,9 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
     """Read the feed since the saved cursor and add wake events on ``claimed`` issues to
     each issue's pending list. Comments that mention this agent or reply to it, on issues not in
     ``claimed``, go to the pending list of that issue as mentions, unless this member claimed the
-    issue for another session. Their Issues are put in ``issues``.
-    Returns ({ref: [digest lines]}, {ref: [mention entries]}).
+    issue for another session. So do answers to this agent's requests there: what becomes of them is
+    decided later (``judge_answer``). Their Issues are put in ``issues``.
+    Returns ({ref: [digest lines]}, {ref: [mention entries]}, {ref: [answer entries]}, the feed position).
 
     The first run only records the feed end: it never replays old events."""
     cursor_file = args.state_dir / FEED_CURSOR_FILE
@@ -1039,16 +1106,27 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
     pending = {ref: read_json(args.state_dir / issues[ref].name / "pending.json", []) for ref in claimed}
     others = stored_mention_lists(args, board, issues, claimed, first)
 
-    def result():
-        mentions = {k: [e for e in v if isinstance(e, dict) and e.get("mention")] for k, v in others.items()}
-        return ({k: [e["line"] for e in v] for k, v in pending.items() if v},
-                {k: v for k, v in mentions.items() if v})
+    def marked(name):
+        found = {k: [e for e in v if isinstance(e, dict) and e.get(name)] for k, v in others.items()}
+        return {k: v for k, v in found.items() if v}
+
+    def result(seen):
+        return {k: [e["line"] for e in v] for k, v in pending.items() if v}, marked("mention"), marked("answer"), seen
+
+    def keep(ref, event, **more):
+        """Add ``event`` to the list of an issue that is not claimed, once."""
+        entries = others.setdefault(ref, [])
+        if all(p.get("seq") != event.get("seq") for p in entries):
+            entries.append({"seq": event.get("seq"), "line": describe(event, board.names(), me_id),
+                            "by": board.names().get(event.get("actor"), event.get("actor") or "someone"),
+                            "workspace": event.get("workspace"), **more})
+            added.add(ref)
 
     if not isinstance(cursor, int):
         _, end = board.feed(0)
         if save:
             write_json(cursor_file, end)
-        return result()
+        return result(end)
     events, nxt = board.feed(cursor)
     me_id = board.me()["id"]
     added, verdicts = set(), {}
@@ -1069,19 +1147,28 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
             verdict, claim = verdicts[ref]
             if verdict == "answer":
                 issues.setdefault(ref, resolve_issue(args, board, workspace, key, claim, titles, first))
-                entries = others.setdefault(ref, [])
-                if all(p.get("seq") != e.get("seq") for p in entries):
-                    entries.append({"seq": e.get("seq"), "line": describe(e, board.names(), me_id), "mention": True,
-                                    "by": board.names().get(e.get("actor"), e.get("actor") or "someone"),
-                                    "workspace": workspace})
-                    added.add(ref)
+                keep(ref, e, mention=True)
+        elif is_answer(e, me_id) and (not args.project or project_key(key) == args.project):
+            issues.setdefault(ref, resolve_issue(args, board, workspace, key, None, titles, first))
+            keep(ref, e, answer=(e.get("payload") or {}).get("id"), seen=time.time())
     if save:
         for ref in added:
             folder = args.state_dir / issues[ref].name
             folder.mkdir(parents=True, exist_ok=True)
             write_json(folder / "pending.json", pending[ref] if ref in pending else others[ref])
         write_json(cursor_file, nxt)
-    return result()
+    return result(nxt)
+
+
+def drop_pending(args, issue, gone):
+    """Take the pending events of ``issue`` for which ``gone`` is true off its list."""
+    path = args.state_dir / issue.name / "pending.json"
+    entries = read_json(path, [])
+    left = [e for e in entries if not gone(e)]
+    if not left:
+        path.unlink(missing_ok=True)
+    elif left != entries:
+        write_json(path, left)
 
 
 def wake(args, board, issue, lines):
@@ -1099,9 +1186,279 @@ def answer_mention(args, board, issue, entries):
     pid = spawn(args, issue, render_news(args, board, MENTION_PROMPT, issue, [e["line"] for e in entries]))
     if pid is None:
         return False
-    (args.state_dir / issue.name / "pending.json").unlink(missing_ok=True)
+    drop_pending(args, issue, lambda entry: not entry.get("answer"))  # an answer that nobody read still counts
     log(f"{issue.ref}: {len(entries)} mention(s) to answer; session '{title(args, issue)}' (pid {pid})")
     return True
+
+
+def judge_answer(args, board, info, entries, free, now):
+    """What becomes of the answers ``entries`` on an issue without a zk-auto claim: ("wake", why, those
+    that nobody read), ("wait", why, []) or ("drop", why, []). ``info`` is the issue in the list of those
+    assigned to this agent, or None. The board is asked only when all that is known says "wake"."""
+    until = max(e["seen"] for e in entries) + ANSWER_WAIT
+    if until > now:
+        return "wait", waits_until(ANSWER_WAIT, until, now), []
+    if not info or info["status"] in FINISHED:
+        return "drop", f"the issue is {'in ' + STATUS_LABELS[info['status']] if info else 'not assigned to this agent'}", []
+    if info.get("paused_at"):
+        return "wait", "waits: the issue is paused", []
+    if not free:
+        return "wait", WAITS_FOR_SLOT, []
+    me_id = board.me()["id"]
+    page = board.call("GET", issue_path(Issue(info["workspace"], info["key"], "", ""))) or {}
+    claim = (page.get("issue") or {}).get("claim") or {}
+    if claim.get("member") == me_id and not claim.get("stale"):
+        if own_claim(args, info["key"], claim, me_id):
+            return "wait", "waits: a session of zk-auto just claimed it", []
+        return "drop", "this agent holds a claim for another session", []
+    answered = {r["id"] for r in page.get("requests") or [] if r.get("from") == me_id and r.get("state") == "answered"}
+    entries = [e for e in entries if e["answer"] in answered]
+    if not entries:
+        return "drop", "its request has no answer any more", []
+    did = max((e["seq"] for e in page.get("history") or [] if e.get("actor") == me_id), default=0)
+    unread = [e for e in entries if e["seq"] > did]
+    return ("wake", None, unread) if unread else ("drop", "the agent did something there since", [])
+
+
+def judge_answers(args, board, issues, assigned, answers, blocked, free, dry, now):
+    """``judge_answer`` for each of ``answers``, unless ``blocked(ref)`` says why it must wait. What is
+    dropped leaves the pending list. Returns ({ref: (verdict, why, entries)}, the slots left)."""
+    found = {}
+    for ref, entries in sorted(answers.items()):
+        why = blocked(ref)
+        try:
+            verdict = ("wait", f"waits: {why}", []) if why else judge_answer(
+                args, board, assigned.get(ref), entries, free, now)
+        except ApiError as e:
+            log(f"{ref}: could not read the issue of an answer; the next pass tries again: {e}")
+            continue
+        found[ref] = verdict
+        free -= verdict[0] == "wake"
+        if verdict[0] == "drop" and not dry:
+            drop_pending(args, issues[ref], lambda entry: entry in entries)
+            log(f"{ref}: an answer without a claim is left alone: {verdict[1]}")
+    return found, free
+
+
+def act_on_answer(args, board, issue, status, entries):
+    """Start or resume the session of ``issue`` with answers that nobody read, then clear them."""
+    work = (ANSWER_IN_BACKLOG if status == BACKLOG else ANSWER_WORK).format(key=issue.key)
+    prompt = render_news(args, board, ANSWER_PROMPT, issue, [e["line"] for e in entries], work=work)
+    pid = spawn(args, issue, prompt, answer=True)
+    if pid is None:
+        return False
+    drop_pending(args, issue, lambda entry: entry.get("answer"))
+    log(f"{issue.ref}: {len(entries)} answer(s) without a claim that the agent did nothing with; "
+        f"session '{title(args, issue)}' (pid {pid})")
+    return True
+
+
+# ---- sessions that stopped half way
+
+WAITS_FOR_SLOT = "waits for a free slot"
+Stop = namedtuple("Stop", "act why mark")  # act: "wake", "tell" or None; why: for `status`; mark: stopped.json
+
+
+def waits_until(seconds, until, now):
+    return f"waits {seconds // 60} minutes, until {clock(until, now)}"
+
+
+def read_stopped(args, issue):
+    """stopped.json. Written by the run while there is one, else by the pass.
+    - `ended`: when the last turn ended. None while one runs, or when it did not end well.
+    - `quiet`: since when nothing goes on, with `seen`, the feed position then.
+    - `stage`: None, WOKEN or TOLD, with `after`, the feed position then.
+    - `asks`: the issue where its open request is.
+    - `looked`: how new the issue was at the last look that found nothing to do yet."""
+    mark = read_json(args.state_dir / issue.name / STOPPED_FILE, None)
+    return mark if isinstance(mark, dict) else {}
+
+
+def write_stopped(args, issue, mark):
+    write_json(args.state_dir / issue.name / STOPPED_FILE, mark)
+
+
+def turn_began(args, issue):
+    mark = read_stopped(args, issue)
+    if mark:
+        write_stopped(args, issue, {**mark, "ended": None, "quiet": None})
+
+
+def turn_ended(args, issue):
+    write_stopped(args, issue, {**read_stopped(args, issue), "workspace": issue.workspace,
+                                "ended": time.time(), "quiet": None})
+
+
+def forget_stopped(args, held, live, first, now):
+    """Remove the marks of issues that no session holds any more: one that comes back starts afresh. Not
+    of a turn that ended after ``now``: it can have made its claim after this pass read them."""
+    for name, path in saved_files(args, STOPPED_FILE):
+        mark = read_json(path, None) or {}
+        slug, key = split_ref(name)
+        ref = issue_ref(mark.get("workspace") or slug or first, key)
+        other_project = args.project and project_key(key) != args.project
+        if ref not in held and ref not in live and not other_project and (mark.get("ended") or 0) < now:
+            path.unlink(missing_ok=True)
+
+
+def quiet_sessions(args, issues, claimed, live, idle, seen, dry, now):
+    """{ref: mark} of the issues in progress whose last turn ended and for which ``idle(ref)`` holds.
+    Keeps in each mark since when that is so."""
+    found = {}
+    for ref in sorted(set(claimed) - live):
+        old = mark = read_stopped(args, issues[ref])
+        if not old:  # no turn has ended since zk-auto knows this rule
+            continue
+        if claimed[ref]["status"] != IN_PROGRESS:
+            mark = {name: old.get(name) for name in ("workspace", "ended")}
+        elif not old.get("ended") or not idle(ref):
+            mark = {**old, "quiet": None, "asks": None}
+        elif not old.get("quiet") or old.get("seen") is None:
+            mark = {**old, "quiet": old.get("quiet") or now, "seen": seen}
+        if mark != old and not dry:
+            write_stopped(args, issues[ref], mark)
+        if mark.get("quiet"):
+            found[ref] = mark
+    return found
+
+
+def open_request(board, issue, page):
+    """The ref of an issue on which this session waits for an answer, or None: its own (``page``), or
+    another that it holds a claim on, such as a sub-issue."""
+    me_id = board.me()["id"]
+
+    def asks(of):
+        return any(r.get("from") == me_id and r.get("state") == "pending" for r in of.get("requests") or [])
+
+    if asks(page):
+        return issue.ref
+    for i in board.issues({"claimed": "true"}, None):
+        claim, other = i.get("claim") or {}, Issue(i["workspace"], i["key"], "", "")
+        if ((claim.get("member"), claim.get("session")) == (me_id, issue.session) and other.ref != issue.ref
+                and asks(board.call("GET", issue_path(other)) or {})):
+            return other.ref
+    return None
+
+
+def picture_changed(board, history, after):
+    """Whether, after the feed position ``after``, a person did something or the status left In progress."""
+    events = [e for e in history if e["seq"] > after and e.get("kind") not in FOLLOW_UP_KINDS]
+    if any(e.get("kind") == "issue.updated" and ((e.get("payload") or {}).get("status") or {}).get("from") == IN_PROGRESS
+           for e in events):
+        return True
+    actors = {e.get("actor") for e in events} - {board.me()["id"]}
+    return bool(actors and actors & board.people())
+
+
+def look_at_stopped(args, board, issue, mark, seen, now):
+    """Read the quiet issue and decide. When it turns out that something goes on, the wait starts again:
+    the board is asked once per wait, not at every pass."""
+    me_id = board.me()["id"]
+    page = board.call("GET", issue_path(issue)) or {}
+    info, history = page.get("issue") or {}, page.get("history") or []
+    if (info.get("status") != IN_PROGRESS or info.get("paused_at")
+            or not holds_claim(args, board, issue, info.get("claim") or {})
+            or any(e["seq"] > seen and e.get("actor") != me_id for e in history)):
+        return Stop(None, "it changed just now", mark)  # the next pass reads it
+    if mark.get("stage") == WOKEN and any(  # the board took the comment, and zk-auto never heard so
+            e["seq"] > mark["after"] and e.get("actor") == me_id and e.get("kind") == "comment.created"
+            and STANDS_STILL in (e.get("payload") or {}).get("body", "") for e in history):
+        return Stop(None, TOLD, {**mark, "stage": TOLD, "seen": None})
+    again = {**mark, "quiet": now, "seen": seen}
+    # The claim is renewed by zk-auto itself. All else comes from a turn that zk-auto did not start.
+    if any(e["seq"] > mark["seen"] and e.get("actor") == me_id and e.get("kind") != "issue.claimed" for e in history):
+        return Stop(None, waits_until(STOPPED_WAIT, now + STOPPED_WAIT, now), again)
+    asked = open_request(board, issue, page)
+    if asked:
+        return Stop(None, None, {**again, "asks": asked})
+    mark = {**mark, "asks": None}
+    if mark.get("stage") and picture_changed(board, history, mark["after"]):
+        mark = {**mark, "stage": None}
+    if mark.get("stage") == TOLD:
+        return Stop(None, TOLD, {**mark, "looked": info.get("updated_at")})
+    return Stop("tell" if mark.get("stage") else "wake", None, mark)
+
+
+def judge_stopped(args, board, issue, info, mark, seen, free, now):
+    """What to do about the quiet session of ``issue``. The board is asked only once the wait is over, and
+    not again on an unchanged issue where a person was told, or whose wake waits for a slot."""
+    until = mark["quiet"] + STOPPED_WAIT
+    if until > now:
+        return Stop(None, waits_until(STOPPED_WAIT, until, now), mark)
+    if "looked" in mark and mark["looked"] == info.get("updated_at"):
+        if mark.get("stage") == TOLD:
+            return Stop(None, TOLD, mark)
+        if not mark.get("stage") and not free:
+            return Stop(None, WAITS_FOR_SLOT, mark)
+    try:
+        stop = look_at_stopped(args, board, issue, mark, seen, now)
+    except ApiError as e:
+        log(f"{issue.ref}: could not read whether it stopped half way; the next pass tries again: {e}")
+        return Stop(None, "cannot read the issue", mark)
+    if stop.act == "wake" and not free:
+        return Stop(None, WAITS_FOR_SLOT, {**stop.mark, "looked": info.get("updated_at")})
+    return stop
+
+
+def judge_all_stopped(args, board, issues, claimed, quiet, seen, free, dry, now):
+    """``judge_stopped`` for each of ``quiet``. Returns ({ref: Stop}, the slots left)."""
+    stops = {}
+    for ref, mark in quiet.items():
+        stop = stops[ref] = judge_stopped(args, board, issues[ref], claimed[ref], mark, seen, free, now)
+        free -= stop.act == "wake"
+        if stop.mark != mark and not dry:
+            write_stopped(args, issues[ref], stop.mark)
+            if stop.mark.get("asks") not in (None, mark.get("asks")):
+                log(f"{ref}: quiet in progress, and its session asked something on {stop.mark['asks']}: left alone")
+    return stops, free
+
+
+def wake_stopped(args, board, issue, mark, seen):
+    """Resume the session that stopped half way. Marked first: it is never done twice."""
+    write_stopped(args, issue, {**mark, "stage": WOKEN, "after": seen})
+    prompt = render_news(args, board, STOPPED_PROMPT, issue, [], unseen="" if args.background_wakes else UNSEEN_WORK)
+    pid = spawn(args, issue, prompt)
+    if pid is None:
+        write_stopped(args, issue, mark)
+        return False
+    log(f"{issue.ref}: stopped half way: its turn ended at {clock(mark['ended'], time.time())}, and it is in progress with "
+        f"nothing asked and nothing on its way; resuming session '{title(args, issue)}' once (pid {pid})")
+    return True
+
+
+def tell_stopped(args, board, issue, info, mark, seen):
+    """Say on the issue, once, that its session stopped half way again, and what a person can do. It is
+    marked as told only when the board took the comment; else the next try is one wait later."""
+    try:
+        person = person_to_ask(board, issue, info)
+        name = board.names().get(person, "nobody by name")
+        url = (info.get("claim") or {}).get("url")
+        said = [(f"@{{{person}}} " if person else "") + f"{STANDS_STILL} The agent stopped twice while the issue was "
+                "in progress, and it did not say why or what it waits for. It will not go on by itself."]
+        if not args.background_wakes:
+            said[0] += " This computer cannot see whether something that it started still runs."
+        said.append("To wake the agent, write a comment here, for example what to do next." + (
+            f" You can also look at what it did. {open_session(url)}" if url else ""))
+        board.call("POST", issue_path(issue, "/comments"), {"body": "\n\n".join(said)})
+    except ApiError as e:
+        log(f"{issue.ref}: stopped half way again, but the comment about it failed; the next try is in "
+            f"{STOPPED_WAIT // 60} minutes: {e}")
+        write_stopped(args, issue, {**mark, "quiet": time.time(), "seen": seen})
+        return
+    write_stopped(args, issue, {**{k: v for k, v in mark.items() if k != "looked"}, "stage": TOLD, "after": seen,
+                                "seen": None})  # from the next pass on: this comment is no work of the agent
+    log(f"{issue.ref}: stopped half way again after it was woken; told {name} on the issue")
+
+
+def act_on_stopped(args, board, issues, claimed, stops, seen):
+    """Wake or tell, as ``stops`` says. Returns how many turns started."""
+    started = 0
+    for ref, stop in stops.items():
+        if stop.act == "wake":
+            started += wake_stopped(args, board, issues[ref], stop.mark, seen)
+        elif stop.act == "tell":
+            tell_stopped(args, board, issues[ref], claimed[ref], stop.mark, seen)
+    return started
 
 
 def passthrough(args):
@@ -1215,7 +1572,8 @@ def release_failed_claim(args, board, issue, why, log_path, worked=False):
             body = (f"zk-auto could not run the session `{title(args, issue)}` ({why}), so it released "
                     f"the claim. {next_try(args, board, info, wait)}Log on the agent host: `{log_path}`.")
         else:  # a turn that only answered a mention holds no claim: tell the person who asked
-            body = (f"zk-auto could not answer on the session `{title(args, issue)}` ({why}). "
+            what = "act on your answer in" if is_answer_turn(args, issue.ref) else "answer on"
+            body = (f"zk-auto could not {what} the session `{title(args, issue)}` ({why}). "
                     f"Log on the agent host: `{log_path}`.")
         if wait:
             log(f"{issue.ref}: failed (attempt {wait['attempt']}){', released the claim' if released else ''}; "
@@ -1384,7 +1742,8 @@ def save_turn(args, board, issue, run_dir):
     """Keep the turn in prompt.md to run again (retry.json). Returns whether this session holds the claim."""
     claimed = holds_claim_now(args, board, issue)
     shutil.copyfile(run_dir / "prompt.md", run_dir / RETRY_PROMPT)
-    write_json(run_dir / RETRY_FILE, {"prompt": RETRY_PROMPT, "claimed": claimed, "workspace": issue.workspace})
+    write_json(run_dir / RETRY_FILE, {"prompt": RETRY_PROMPT, "claimed": claimed, "workspace": issue.workspace,
+                                      **({"answer": True} if is_answer_turn(args, issue.ref) else {})})
     return claimed
 
 
@@ -1419,7 +1778,7 @@ def retry_state(args, board, issue, retry):
             return "drop", "the issue is gone", {}
         raise
     claim = found.get("claim") or {}
-    if found.get("status") in RETRY_DROP_STATUSES:
+    if found.get("status") in (FINISHED if retry.get("answer") else RETRY_DROP_STATUSES):  # an answer arrives in Backlog too
         return "drop", f"the issue is in {STATUS_LABELS[found['status']]}", claim
     if retry.get("claimed") and (not own_claim(args, issue.key, claim, board.me()["id"]) or claim.get("stale")):
         return "drop", "this session no longer holds the claim", claim
@@ -1432,15 +1791,15 @@ def keeps_claim(args, info):
     return info.get("status") not in (*args.status, *RETRY_DROP_STATUSES)
 
 
-def claimed_issues(args, board, me_id, dry, now):
-    """The issues a zk-auto session of this agent works on or waits on, and the refs among them whose
+def claimed_issues(args, board, assigned, me_id, dry, now):
+    """Those of the ``assigned`` issues that a zk-auto session of this agent works on or waits on, and the refs among them whose
     lapsed claim could not be taken back. A claim that lasts (``keeps_claim``) is renewed once it is
     half way to its end, and taken back when it has passed it. Right after the list is read: a claim
     that a session releases later in the pass must stay released. Posts nothing when ``dry``."""
     found, lapsed = [], set()
-    for i in board.labelled(args.project, args.label):
+    for i in assigned:
         claim = i.get("claim") or {}
-        name = own_claim(args, i["key"], claim, me_id)
+        name = claim.get("label") == args.label and own_claim(args, i["key"], claim, me_id)
         if not name or (claim.get("stale") and not keeps_claim(args, i)):
             continue
         found.append(i)
@@ -1501,7 +1860,7 @@ def run_again(args, board, issue, lines):
     prompt = (run_dir / str(retry.get("prompt") or RETRY_PROMPT)).read_text()
     if lines:
         prompt += RETRY_NEWS.format(key=issue.key, digest="\n".join(lines))
-    pid = spawn(args, issue, prompt)
+    pid = spawn(args, issue, prompt, answer=bool(retry.get("answer")))
     if pid is None:
         return False
     for name in (RETRY_FILE, "pending.json"):
@@ -1653,6 +2012,8 @@ def finish_turn(args, board, harness, issue, record, worked):
         end_failures(args, issue)
         if outcome == ASKING:
             tell_asking(args, board, harness, issue, record.get("reason"))
+        else:
+            turn_ended(args, issue)
     return 0 if outcome in (ENDED, ASKING) else 1
 
 
@@ -1731,6 +2092,7 @@ def run_alone(args, board, harness):
 def run_one(args, board, harness, issue):
     """Run the harness for one issue; on failure, free the issue and say why."""
     run_dir = args.state_dir / issue.name
+    turn_began(args, issue)
     try:
         resume = harness.sessions(titles=[title(args, issue)]).get(title(args, issue))
         # a session keeps the model it started with
@@ -1781,6 +2143,74 @@ def link_claim(args, board, issue, sid, url):
         log(f"{issue.ref}: could not link the claim to session {sid}: {e}")
 
 
+def log_unserved(args, harness, waiting, dry):
+    """Say once which projects of the ``waiting`` issues the harness does not run."""
+    unserved = sorted({project_key(issue.key) for issue in waiting if not serves(harness, issue)})
+    if unserved and unserved != getattr(args, "_unserved", None) and not dry:
+        log(f"{harness.name} does not run projects {', '.join(unserved)}: their issues are left alone")
+    args._unserved = unserved
+
+
+def is_quiet(session):
+    """Whether nothing runs in ``session`` and it asks nothing, as far as the harness can tell."""
+    return bool(session and session.background is False and not session.asking)
+
+
+def serves(harness, issue):
+    """Whether the harness runs the project of ``issue``."""
+    return harness.projects is None or project_key(issue.key) in harness.projects
+
+
+def print_limits(args, limit, now):
+    """The `status` lines of the usage limits that hold: of the profile (``limit``) and of the models."""
+    if limit:
+        print(f"usage limit: waits until {clock(limit['until'], now)} "
+              f"(attempt {limit.get('attempt')}, hit on {limit.get('key')})")
+    for key, entry in sorted(read_fallbacks(args).items()):
+        if entry["until"] > now:
+            print(f"fallback: {key} is at its usage limit until {clock(entry['until'], now)} "
+                  f"(attempt {entry.get('attempt')}, hit on {entry.get('issue')})")
+
+
+def retry_text(retry, state, hold, runs, else_waits):
+    """The `status` words for a saved turn."""
+    what = "its turn" + (" (holds the claim)" if retry.get("claimed") else
+                         " (an answer without a claim)" if retry.get("answer") else " (answers a mention)")
+    if state == "paused":
+        return "waits: the issue is paused"
+    if hold:
+        return f"runs {what} again after the wait"
+    return f"would run {what} again" if runs else else_waits
+
+
+def print_issue(state, ref, info):
+    print(f"  {state:<40} {ref}  {info['status']:<12} {info['title'][:60]}")
+
+
+def print_wake(state, ref, instead, lines):
+    print(f"  {state} {ref}:")
+    for line in ([instead] if instead else []) + lines:
+        print(f"    {line}")
+
+
+def authors(entries):
+    return ", ".join(dict.fromkeys(e.get("by") or "someone" for e in entries))
+
+
+ANSWER_TEXT = {"wake": "would wake it", "drop": "left alone: ", "wait": ""}  # then the reason, if any
+
+
+def stopped_text(stop):
+    """The `status` words for a session where nothing runs. ``stop`` is None when it is not quiet in progress."""
+    if not stop:
+        return "idle (waits)"
+    if stop.mark.get("asks"):
+        return f"idle (waits), it asked something on {stop.mark['asks']}"
+    if stop.act == "tell":
+        return "stopped half way again: would tell a person"
+    return "stopped half way: " + ("would wake it" if stop.act else stop.why)
+
+
 def share_slots(refs, free, needs_none):
     """Which of ``refs`` run now, in their order, with ``free`` slots: (those that run, those queued
     for a slot, the slots left). One for which ``needs_none`` is true runs without taking one."""
@@ -1811,7 +2241,8 @@ def one_pass(args, board, harness, dry=False):
     now = time.time()
     me_id = board.me(again=True)["id"]  # read each pass: the agent may join or leave a workspace
     first = first_workspace(args, board, save=not dry)
-    running, lapsed = claimed_issues(args, board, me_id, dry, now)
+    assigned = board.assigned(args.project)
+    running, lapsed = claimed_issues(args, board, assigned, me_id, dry, now)
     waiting = board.waiting(args.project, args.status)
     live = live_runs(args)  # a zk-auto run follows a turn of these
     # Read once per pass, and after live_runs: a turn that ended in between has its background work here.
@@ -1820,25 +2251,23 @@ def one_pass(args, board, harness, dry=False):
     for i in running:
         issue = resolve_issue(args, board, i["workspace"], i["key"], i.get("claim"), sessions, first)
         issues[issue.ref], claimed[issue.ref] = issue, i
-    pending, mentions = collect_wakes(args, board, issues, set(claimed), sessions, first, save=not dry)
+    pending, mentions, answers, seen = collect_wakes(args, board, issues, set(claimed), sessions, first, save=not dry)
     queue = {issue_ref(i["workspace"], i["key"]): i for i in waiting}
     for ref, i in queue.items():
         issues.setdefault(ref, resolve_issue(args, board, i["workspace"], i["key"], None, sessions, first))
     waiting = list(queue)
-    if harness.projects is not None:  # the harness runs only these: never claim what it would fail
-        unserved = sorted({project_key(issues[ref].key) for ref in waiting} - harness.projects)
-        waiting = [ref for ref in waiting if project_key(issues[ref].key) in harness.projects]
-        mentions = {k: v for k, v in mentions.items() if project_key(issues[k].key) in harness.projects}
-        if unserved and unserved != getattr(args, "_unserved", None) and not dry:
-            log(f"{harness.name} does not run projects {', '.join(unserved)}: their issues are left alone")
-        args._unserved = unserved
+    log_unserved(args, harness, [issues[ref] for ref in waiting], dry)
+    waiting = [ref for ref in waiting if serves(harness, issues[ref])]  # never claim what it would fail
+    mentions = {k: v for k, v in mentions.items() if serves(harness, issues[k])}
+    answers = {k: v for k, v in answers.items() if serves(harness, issues[k])}
     names = board.project_names() if waiting else {}
 
     def session_of(ref):
         return sessions.get(title(args, issues[ref]))
 
     watch = {k for k in claimed if session_of(k) and session_of(k).background}
-    busy = (live & set(claimed)) | watch            # a turn that only answers a mention takes no slot
+    # A turn that only answers a mention takes no slot.
+    busy = {ref for ref in live if ref in claimed or is_answer_turn(args, ref)} | watch
 
     def instead(ref, choice=None):
         """`status` line when a turn of ``ref`` would not get the model it asks for, else None.
@@ -1854,6 +2283,7 @@ def one_pass(args, board, harness, dry=False):
         session = session_of(ref)
         return bool(session and session.asking) and ref not in live
 
+    asks = f"asking inside {harness.name}"
     limit = read_limit(args)
     hold = bool(limit and limit["until"] > now)     # the usage limit: nothing starts, wakes or answers
     retries, dropped = settle_retries(args, board, issues, first, dry, now)
@@ -1865,100 +2295,113 @@ def one_pass(args, board, harness, dry=False):
     # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
     ready = sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k))
     again, queued_again, free = share_slots([] if hold else ready, free,
-                                            lambda ref: not retries[ref][0].get("claimed") or ref in busy)
+                                            lambda ref: ref in busy or not (
+                                                retries[ref][0].get("claimed") or retries[ref][0].get("answer")))
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
     to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries
                and k not in lapsed]  # it would be told it holds the claim: its events wait
     woken, queued_wakes, free = share_slots([] if hold else to_wake, free, lambda ref: ref in busy)
+
+    def turn_waits(ref, starts):
+        """Why a turn that acts on a mention or an answer cannot start yet, or None. ``starts``: the
+        issues whose own start goes first."""
+        return ("its saved turn runs first" if ref in retries else "the usage limit" if hold
+                else "its zk-auto turn runs" if ref in live else asks if asking(ref)
+                else "the issue starts first" if ref in starts else None)
+
+    def answer_waits(ref):
+        return turn_waits(ref, queue) or ("a mention is answered first" if ref in mentions else None)
+
+    def idle(ref):
+        """Nothing goes on in its session, and zk-auto has nothing for it."""
+        return (not hold and is_quiet(session_of(ref)) and not claimed[ref].get("paused_at") and serves(harness, issues[ref])
+                and not any(ref in due for due in (pending, retries, failed, lapsed)))
+
+    mine = {issue_ref(i["workspace"], i["key"]): i for i in assigned}
+    verdicts, free = judge_answers(args, board, issues, mine, answers, answer_waits, free, dry, now)
+    quiet = quiet_sessions(args, issues, claimed, live, idle, seen, dry, now)
+    stops, free = judge_all_stopped(args, board, issues, claimed, quiet, seen, free, dry, now)
+    to_act = [ref for ref, (verdict, _, _) in verdicts.items() if verdict == "wake"]
+    to_resume = [ref for ref, stop in stops.items() if stop.act == "wake"]
     # A mention is answered outside the slot limit, but never beside a live turn of that issue, and
     # never on an issue that starts now (its pending mention then goes out as a wake).
     starting = {ref for ref in waiting[:free] if ref not in live}
-    to_answer = [k for k in sorted(mentions) if k not in live and not asking(k) and k not in starting
-                 and k not in retries and not hold]
+    to_answer = [k for k in sorted(mentions) if not turn_waits(k, starting)]
     if not harness.parallel_safe:  # one shared folder: a mention answer waits until nothing else runs
-        to_answer = to_answer[:1] if not (live or busy or starting or woken or again) else []
+        to_answer = to_answer[:1] if not (live or busy or starting or woken or again or to_act or to_resume) else []
     if dry:
         print(f"board {board.url} · project {args.project or 'all'} · "
               f"busy {len(busy)}/{args.max_running} · zk-auto claims {len(claimed)}")
-        asks = f"asking inside {harness.name}"
-        if hold:
-            print(f"usage limit: waits until {clock(limit['until'], now)} "
-                  f"(attempt {limit.get('attempt')}, hit on {limit.get('key')})")
-        for key, entry in sorted(read_fallbacks(args).items()):
-            if entry["until"] > now:
-                print(f"fallback: {key} is at its usage limit until {clock(entry['until'], now)} "
-                      f"(attempt {entry.get('attempt')}, hit on {entry.get('issue')})")
+        print_limits(args, limit if hold else None, now)
         for ref, (retry, state) in sorted(retries.items()):
-            what = "its turn" + (" (holds the claim)" if retry.get("claimed") else " (answers a mention)")
-            print(f"  retry {ref}: " + ("waits: the issue is paused" if state == "paused"
-                                       else f"runs {what} again after the wait" if hold
-                                       else f"would run {what} again" if ref in again
-                                       else "queued (limit)" if ref in queued_again
-                                       else f"waits: {asks}" if asking(ref) else "waits: its zk-auto turn runs"))
+            blocked = f"waits: {asks}" if asking(ref) else "waits: its zk-auto turn runs"
+            print(f"  retry {ref}: " + retry_text(
+                retry, state, hold, ref in again, "queued (limit)" if ref in queued_again else blocked))
             if instead(ref):
                 print(f"    {instead(ref)}")
         for ref, why in sorted(dropped.items()):
             print(f"  would drop retry {ref}: {why}")
         for ref in sorted(claimed):
-            i = claimed[ref]
-            state = "working" if ref in live else f"waits: {asks}" if asking(ref) else "watching its workers" if ref in watch else "idle (waits)"
-            if ref in pending:
-                state += f", {len(pending[ref])} event(s) pending"
-            print(f"  {state:<40} {ref}  {i['status']:<12} {i['title'][:60]}")
+            state = ("working" if ref in live else f"waits: {asks}" if asking(ref)
+                     else "watching its workers" if ref in watch else stopped_text(stops.get(ref)))
+            events = f", {len(pending[ref])} event(s) pending" if ref in pending else ""
+            print_issue(state + events, ref, claimed[ref])
         held_back = [ref for ref in queue if ref in failed and ref not in retries]
         for ref in held_back:
-            i, verdict = queue[ref], f"held: failed, next try after {clock(failed[ref]['until'], now)}"
-            print(f"  {verdict:<40} {ref}  {i['status']:<12} {i['title'][:60]}")
+            print_issue(f"held: failed, next try after {clock(failed[ref]['until'], now)}", ref, queue[ref])
             print(f"  {'':<40} last failure: {failed[ref].get('reason')}")
         for n, ref in enumerate(waiting):
-            i, key = queue[ref], issues[ref].key
-            place = (issues[ref].workspace, project_key(key))
-            verdict = f"waits: {asks}" if asking(ref) else "would start" if n < free else "held (usage limit)" if hold else "queued (limit)"
-            print(f"  {verdict:<40} {ref}  {i['status']:<12} {i['title'][:60]}")
+            place = (issues[ref].workspace, project_key(issues[ref].key))
+            print_issue(f"waits: {asks}" if asking(ref) else "would start" if n < free
+                        else "held (usage limit)" if hold else "queued (limit)", ref, queue[ref])
             print(f"  {'':<40} {describe_target(harness, place, names)}")
             route = {}
             if args.router:
-                route, why = route_issue(args, i, names.get(place, place[1]))
-                print(f"  {'':<40} {route_text(i, route, why)}")
+                route, why = route_issue(args, queue[ref], names.get(place, place[1]))
+                print(f"  {'':<40} {route_text(queue[ref], route, why)}")
             note = instead(ref, {"model": args.model, **route})
             if note:
                 print(f"  {'':<40} {note}")
         for ref in to_wake:
-            print(f"  {'would wake' if ref in woken else 'held wake (usage limit)' if hold else 'queued wake'} {ref}:")
-            if instead(ref):
-                print(f"    {instead(ref)}")
-            for line in pending[ref]:
-                print(f"    {line}")
+            print_wake("would wake" if ref in woken else "held wake (usage limit)" if hold else "queued wake",
+                       ref, instead(ref), pending[ref])
         for ref in sorted(mentions):
-            who = ", ".join(dict.fromkeys(e.get("by") or "someone" for e in mentions[ref]))
             if ref in to_answer:
-                print(f"  would answer mention {ref} (by {who})")
+                print(f"  would answer mention {ref} (by {authors(mentions[ref])})")
             else:
-                print(f"  mention {ref} (by {who}) waits: " + (
-                    "its saved turn runs first" if ref in retries else "the usage limit" if hold
-                    else "its zk-auto turn runs" if ref in live else asks if asking(ref)
-                    else "the issue starts first" if ref in starting
-                    else f"{harness.name} runs one session at a time"))
+                print(f"  mention {ref} (by {authors(mentions[ref])}) waits: " + (
+                    turn_waits(ref, starting) or f"{harness.name} runs one session at a time"))
             if instead(ref):
                 print(f"    {instead(ref)}")
+        for ref, (verdict, why, _) in verdicts.items():
+            print(f"  an answer without a claim {ref} (by {authors(answers[ref])}): {ANSWER_TEXT[verdict]}{why or ''}")
+        for ref in to_act + to_resume:
+            if instead(ref):
+                print(f"    {ref} {instead(ref)}")
         archive_done(args, board, harness, sessions, live, dry=True)
-        if not claimed and not waiting and not held_back and not mentions and not retries:
+        if not any((claimed, waiting, held_back, mentions, retries, answers)):
             print("  nothing waits for this agent")
         return
     for ref in again:
-        run_again(args, board, issues[ref], pending.get(ref, []) + [e["line"] for e in mentions.get(ref, [])])
+        run_again(args, board, issues[ref], pending.get(ref, []) + [
+            e["line"] for e in mentions.get(ref, []) + answers.get(ref, [])])
     end_limit_wait(args, limit, hold, again, queued_again, live, now)
     for ref in woken:
         wake(args, board, issues[ref], pending[ref])
     started = len(woken) + len(again)
+    started += sum(act_on_answer(args, board, issues[ref], mine[ref]["status"], verdicts[ref][2]) for ref in to_act)
+    started += act_on_stopped(args, board, issues, claimed, stops, seen)
+    forget_stopped(args, claimed, live | set(to_act), first, now)
     for ref in waiting[:free]:
-        if ref not in live and not asking(ref):  # a turn that answers a mention still runs there
+        if ref in starting and not asking(ref):  # else a turn that answers a mention still runs there
             started += start(args, board, issues[ref], queue[ref], names)
     for ref in to_answer:
         started += answer_mention(args, board, issues[ref], mentions[ref])
-    archive_done(args, board, harness, sessions, live | {*again, *woken, *to_answer})  # just started
+    archive_done(args, board, harness, sessions, live | {*again, *woken, *to_answer, *to_act})  # just started
+    queued_wakes += [ref for ref, stop in stops.items() if stop.why == WAITS_FOR_SLOT]
     queued = [] if hold else sorted([f"wake {k}" for k in queued_wakes] + [f"retry {k}" for k in queued_again]
+                                    + [f"answer {k}" for k, v in verdicts.items() if v[1] == WAITS_FOR_SLOT]
                                     + [ref for ref in waiting[free:] if not asking(ref)])
     if queued and queued != getattr(args, "_queued", None):
         log(f"waiting for a free slot (limit {args.max_running}): {', '.join(queued)}")

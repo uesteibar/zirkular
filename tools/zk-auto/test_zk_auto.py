@@ -320,6 +320,7 @@ class FakeBoard:
                         {"id": ME, "name": "Agent", "short": "Agent", "kind": "agent"},
                         {"id": AGENT, "name": "Forge", "short": "Forge", "kind": "agent"}]
         self.owners = []  # of every workspace
+        self.asked = {}  # {stored ref: the requests of that issue}
         self.on_claim = self.on_release = None  # called with the issue, before the answer
         self.token = TOKEN
         board = self
@@ -377,6 +378,17 @@ class FakeBoard:
         slug, key = split_ref(ref)
         self.events.append({"seq": len(self.events) + 1, "issue_key": key, "workspace": slug, "kind": kind,
                             "actor": actor, "payload": payload})
+        if stored(ref) in self.issues and kind != "issue.claimed":  # as the server: a claim is no edit
+            self.issues[stored(ref)]["updated_at"] = self.events[-1]["seq"]
+
+    def ask(self, ref, rid, asker=ME, state="pending"):
+        self.asked.setdefault(stored(ref), []).append({"id": rid, "from": asker, "to": HUMAN, "state": state})
+        self.add_event(ref, "request.created", actor=asker, id=rid)
+
+    def answer(self, ref, rid, words="Yes, go on"):
+        """A person answers the request ``rid``."""
+        next(r for r in self.asked[stored(ref)] if r["id"] == rid)["state"] = "answered"
+        self.add_event(ref, "request.answered", id=rid, words=words)
 
     def calls(self, method, suffix):
         return [r for r in self.requests if r["method"] == method and r["path"].endswith(suffix)]
@@ -410,6 +422,7 @@ class FakeBoard:
             found = [i for i in self.issues.values()
                      if slug in (None, i["workspace"])
                      and (q.get("status") in (None, i["status"]))
+                     and (q.get("assignee") is None or i["assignee_id"] == ME)
                      and (q.get("project") in (None, i["key"].rsplit("-", 1)[0]))
                      and (q.get("claimed") is None or (q["claimed"] == "true") == bool(i["claim"] and not i["claim"]["stale"]))]
             return 200, found
@@ -432,6 +445,7 @@ class FakeBoard:
                 url = body.get("url") or (held or {}).get("url")
                 issue["claim"] = {"member": ME, "session": body["session"], "label": body["label"], "url": url,
                                   "stale": False, "expires_at": int((time.time() + body["ttl_secs"]) * 1000)}
+                self.add_event(f"{issue['workspace']}/{issue['key']}", "issue.claimed", actor=ME)
                 if self.on_claim:
                     self.on_claim(issue)
                 return 200, {"issue": issue}
@@ -444,9 +458,11 @@ class FakeBoard:
                 if self.comment_failures:
                     self.comment_failures -= 1
                     return 500, {"error": "the board is down"}
+                self.add_event(f"{issue['workspace']}/{issue['key']}", "comment.created", actor=ME, **body)
                 return 201, {"ok": True}
             if method == "GET" and path.count("/") == 3:
-                return 200, {"issue": issue}
+                return 200, {"issue": issue, "requests": self.asked.get(key, []), "history": [
+                    e for e in self.events if (e["workspace"], e["issue_key"]) == (issue["workspace"], issue["key"])]}
         return 404, {"error": "not found"}
 
 
@@ -2874,6 +2890,39 @@ class HermesAdapterTests(ZkAutoCase):
         found = self.answer("sessions", prefix="", key_re="s-.*")["sessions"]
         self.assertEqual([s["id"] for s in found if s["background"]], ["s-live"])
 
+    def test_a_process_that_may_wake_the_session_some_day_is_one_it_cannot_tell(self):
+        watch = {"watch_patterns": ["ERROR"]}
+        rows = [("s-watch", os.getpid(), watch), ("s-beat", os.getpid(), {"heartbeat_seconds": 60}),
+                ("s-both", os.getpid(), watch), ("s-both", os.getpid(), {"notify_on_complete": True}),
+                ("s-server", os.getpid(), {"notify_on_complete": False, "watch_patterns": []})]
+        for sid in sorted({sid for sid, *_ in rows}):
+            self.seed_session(sid, sid)
+        (self.home / "processes.json").write_text(json.dumps(
+            [{"pid": pid, "parent_session_id": sid, **more} for sid, pid, more in rows]))
+        found = self.answer("sessions", prefix="", key_re="s-.*")["sessions"]
+        self.assertEqual({s["id"]: s.get("background", "cannot tell") for s in found},
+                         {"s-watch": "cannot tell", "s-beat": "cannot tell", "s-both": True, "s-server": False})
+
+    def test_a_turn_that_hermes_opened_itself_and_a_running_subagent_are_background_work(self):
+        for sid in ("s-queued", "s-notified", "s-ours", "s-over", "s-parent", "s-crashed", "s-returned"):
+            self.seed_session(sid, sid)
+        gone = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+        gone.wait()
+        con = sqlite3.connect(self.home / "state.db")
+        con.execute("CREATE TABLE session_admissions (target_session_id TEXT, status TEXT, payload_json TEXT)")
+        con.executemany("INSERT INTO session_admissions VALUES (?, ?, ?)", [
+            ("s-queued", "queued", "{}"), ("s-notified", "started", '{"local_automation_v1": {}}'),
+            ("s-ours", "started", '{"finite": true}'), ("s-over", "terminal", "{}")])
+        con.execute("CREATE TABLE async_delegations (parent_session_id TEXT, state TEXT, owner_pid INTEGER)")
+        con.executemany("INSERT INTO async_delegations VALUES (?, ?, ?)", [
+            ("s-parent", "running", os.getpid()), ("s-crashed", "running", gone.pid),
+            ("s-returned", "completed", os.getpid())])
+        con.commit()
+        con.close()
+        found = self.answer("sessions", prefix="", key_re="s-.*")["sessions"]
+        self.assertEqual({s["id"] for s in found if s["background"]}, {"s-queued", "s-notified", "s-parent"})
+        self.assertEqual({s["id"] for s in found if s["asking"]}, {"s-ours"})
+
     def test_without_ps_a_live_process_still_counts(self):
         hermes = mod_for_unit_tests(HERMES_ADAPTER)
         gone = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
@@ -4016,7 +4065,7 @@ def turn(call, sid):
         self.go.touch()
         self.assertEqual(first.wait(timeout=60), 0)
         self.assertEqual(len(self.calls("run")), 1)
-        self.assertRegex(self.status(), rf"idle \(waits\) +{named('ZIR-1')}")
+        self.assertRegex(self.status(), rf"stopped half way: waits 5 minutes, until \S+ +{named('ZIR-1')}")
 
     def test_looking_at_the_locks_never_stops_a_start(self):
         zk = mod_for_unit_tests()
@@ -4067,6 +4116,544 @@ class BackgroundWorkTests(AdapterCase):
         run = self.zk("once", "--profile", PROFILE)
         self.assertEqual(run.returncode, 1)
         self.assertIn("background_wakes", run.stderr)
+
+
+class NobodyWaitsCase(AdapterCase):
+    """Time is not slept: ``five_minutes`` moves the start of each wait in the state files into the past."""
+
+    def shift(self, path, name, seconds=301):
+        data = json.loads(path.read_text())
+        for entry in data if isinstance(data, list) else [data]:
+            if entry.get(name):
+                entry[name] -= seconds
+        path.write_text(json.dumps(data))
+
+    def five_minutes(self):
+        for path in self.state_dir.glob("*/*/stopped.json"):
+            self.shift(path, "quiet")
+        for path in self.state_dir.glob("*/*/pending.json"):
+            self.shift(path, "seen")
+
+    def settle(self, run):
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))), "a turn still runs")
+        return run
+
+    def later(self, *extra):
+        """The pass that sees how things are, and the one 5 minutes after it. Returns the second."""
+        self.settle(self.once(*extra))
+        self.five_minutes()
+        return self.settle(self.once(*extra))
+
+    def status(self, *extra):
+        """What ``status`` says. It changes no state file and writes nothing on the board."""
+        files = lambda: {p: p.read_text() for p in self.state_dir.rglob("*.json")}
+        before, writes = files(), len([r for r in self.board.requests if r["method"] != "GET"])
+        run = self.zk("status", "--profile", PROFILE, *extra)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual((files(), len([r for r in self.board.requests if r["method"] != "GET"])), (before, writes))
+        return run.stdout
+
+    def prompts(self):
+        return [c["prompt"] for c in self.calls("run")]
+
+    def reads(self, key):
+        return len(self.board.calls("GET", f"/api/issues/{key}"))
+
+
+class StoppedTests(NobodyWaitsCase):
+    """A session whose turn ended while its issue still says In progress."""
+
+    def setUp(self):
+        super().setUp()
+        self.once()  # the first pass only records the end of the feed
+
+    def stopped(self, key="ZIR-1", **issue):
+        """An issue whose zk-auto turn moved it to In progress and ended."""
+        self.board.add_issue(key, creator_id=HUMAN, **issue)
+        self.settle(self.once())
+        self.board.issues[key]["status"] = "in_progress"
+
+    def session(self, key="ZIR-1", **more):
+        rows = json.loads(self.store.read_text())
+        for row in rows:
+            if row["title"] == named(key):
+                row.update(more)
+        self.store.write_text(json.dumps(rows))
+
+    def assert_silent(self, *extra):
+        """Two waits go by, and nothing starts and nothing is said."""
+        turns, said = len(self.calls("run")), len(self.board.calls("POST", "/comments"))
+        for _ in range(2):
+            self.assertEqual(self.later(*extra).pids, [])
+        self.assertEqual((len(self.calls("run")), len(self.board.calls("POST", "/comments"))), (turns, said))
+
+    def test_it_is_woken_once_after_five_minutes(self):
+        self.stopped()
+        self.assertEqual(self.once().pids, [])
+        self.assertEqual(self.once().pids, [])
+        self.five_minutes()
+        run = self.settle(self.once())
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        self.assertRegex(run.stdout, rf"{named('ZIR-1')}: stopped half way.*pid")
+        wake = self.calls("run")[1]
+        self.assertEqual(wake["session"], json.loads(self.store.read_text())[0]["id"])
+        for words in ("your last turn on Zirkular issue ZIR-1 ended", f"session `toy:{named('ZIR-1')}`", "`in_review`",
+                      "`waiting`", "`skill://zirkular/SKILL.md`"):
+            self.assertIn(words, wake["prompt"])
+        self.assertNotIn("cannot see", wake["prompt"])
+        self.assertEqual(self.comments("ZIR-1"), [])
+        self.assertEqual(self.once().pids, [])
+
+    def test_the_second_time_a_person_is_told_and_then_it_is_silent(self):
+        self.stopped()
+        self.later()
+        run = self.later()
+        self.assertEqual(run.pids, [])
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
+        self.assertIn(f"@{{{HUMAN}}}", self.comments("ZIR-1")[0])
+        self.assertIn("comment", self.comments("ZIR-1")[0])
+        self.assertIn("[Open the session](https://toy.example/", self.comments("ZIR-1")[0])
+        self.assertNotIn("zk-auto", self.comments("ZIR-1")[0])
+        issue = self.board.issues["ZIR-1"]
+        self.assertEqual((issue["status"], issue["claim"]["session"]), ("in_progress", f"toy:{named('ZIR-1')}"))
+        self.assert_silent()
+        reads = self.reads("ZIR-1")
+        self.assert_silent()
+        self.assertEqual(self.reads("ZIR-1"), reads)  # nothing changed there: the board is not asked again
+
+    def test_a_comment_that_the_board_took_is_not_said_again_when_zk_auto_never_heard_so(self):
+        self.stopped()
+        self.later()
+        path = self.state_dir / named("ZIR-1") / "stopped.json"
+        before = path.read_text()
+        self.later()
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
+        path.write_text(before)
+        for _ in range(3):
+            self.later()
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
+        self.assertRegex(self.status(), rf"stopped half way: told +{named('ZIR-1')}")
+
+    def test_a_comment_that_the_board_refused_is_tried_again_and_said_once(self):
+        self.stopped()
+        self.later()
+        self.board.comment_failures = 1
+        self.later()
+        self.later()
+        self.assertEqual(len(self.comments("ZIR-1")), 2)  # the refused one and the one that was taken
+        self.assert_silent()
+
+    def test_what_the_agent_does_itself_does_not_start_it_again(self):
+        self.stopped()
+        self.later()
+        self.board.add_event("ZIR-1", "comment.created", actor=ME, body="Half of it is done")
+        self.later()
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
+        self.board.add_event("ZIR-1", "comment.created", actor=ME, body="More")
+        self.assert_silent()
+
+    def test_a_person_or_a_status_that_left_in_progress_starts_it_from_the_first_time(self):
+        def comment(key):
+            self.board.add_event(key, "comment.created", body="Go on")
+            self.settle(self.once())  # an ordinary wake
+
+        def label(key):
+            self.board.add_event(key, "issue.updated", labels={"from": [], "to": ["a"]})
+
+        def seen_in_waiting(key):
+            self.board.issues[key]["status"] = "waiting"
+            self.settle(self.once())
+            self.board.issues[key]["status"] = "in_progress"
+
+        def there_and_back_between_two_passes(key):
+            for a, b in (("in_progress", "waiting"), ("waiting", "in_progress")):
+                self.board.add_event(key, "issue.updated", actor=ME, status={"from": a, "to": b})
+
+        for n, change in enumerate((comment, label, seen_in_waiting, there_and_back_between_two_passes), 1):
+            for told in (False, True):
+                key = f"ZIR-{n}{int(told)}"
+                with self.subTest(change.__name__, told=told):
+                    self.stopped(key)
+                    self.later()
+                    if told:
+                        self.later()
+                    self.assertEqual(len(self.comments(key)), int(told))
+                    change(key)
+                    turns = len(self.calls("run"))
+                    self.later()
+                    self.assertEqual(len(self.calls("run")), turns + 1)
+                    self.assertIn(f"your last turn on Zirkular issue {key} ended", self.prompts()[-1])
+                    self.later()
+                    self.assertEqual(len(self.comments(key)), 1 + int(told))
+                    self.board.issues[key].update(status="done", claim=None)
+
+    def test_a_session_that_waits_for_something_is_left_alone(self):
+        self.stopped()
+        for why, busy in (("background work", {"background": True}), ("a question in the harness", {"asking": True}),
+                          ("it cannot tell", {"background": None})):
+            with self.subTest(why):
+                self.session(**{"background": False, "asking": False, **busy})
+                self.assert_silent()
+        self.session(background=False, asking=False)
+        self.assertEqual(self.once().pids, [])  # five minutes from now, not from the end of the turn
+        self.assertEqual(len(self.later().pids), 1)
+
+    def test_an_open_request_on_any_issue_of_the_session_keeps_it_silent(self):
+        self.stopped()
+        self.stopped("ZIR-2")
+        self.board.ask("ZIR-1", "r_1")
+        self.board.add_issue("ZIR-3", status="in_review", claim={**self.board.issues["ZIR-2"]["claim"], "label": "part"},
+                             assignee_id=HUMAN)
+        self.board.ask("ZIR-3", "r_2")
+        self.assert_silent()
+        self.assertIn(f"asked something on {named('ZIR-3')}", self.status())
+        reads = self.reads("ZIR-1")
+        for _ in range(3):
+            self.once()
+        self.assertEqual(self.reads("ZIR-1"), reads)  # not at every pass: once in five minutes
+        for request in (self.board.asked["ZIR-1"][0], self.board.asked["ZIR-3"][0]):
+            request["state"] = "withdrawn"
+        self.assertEqual(len(self.later().pids), 2)
+
+    def test_a_request_of_another_member_or_another_session_does_not_count(self):
+        self.stopped()
+        self.board.ask("ZIR-1", "r_1", asker=AGENT)
+        self.board.add_issue("ZIR-3", claim={**self.board.issues["ZIR-1"]["claim"], "session": "chat:pm"})
+        self.board.ask("ZIR-3", "r_2")
+        self.assertEqual(len(self.later().pids), 1)
+
+    def test_an_issue_that_is_not_in_progress_or_not_held_is_left_alone(self):
+        for n, change in enumerate(({"paused_at": 1}, {"status": "waiting"}, {"status": "in_review"},
+                                    {"status": "backlog"}, {"claim": None}), 1):
+            with self.subTest(change=change):
+                self.stopped(f"ZIR-{n}")
+                self.board.issues[f"ZIR-{n}"].update(change)
+                self.assert_silent()
+
+    def test_a_turn_that_did_not_end_normally_is_not_one_that_stopped(self):
+        for n, (outcome, limit) in enumerate((("failed", False), ("usage_limit", True), ("asking", False)), 1):
+            with self.subTest(outcome):
+                self.adapter(f"""
+def turn(call, sid):
+    return {{"outcome": "{outcome}"}}
+""")
+                self.stopped(f"ZIR-{n}")
+                self.assert_silent()
+                self.assertEqual((self.state_dir / "limit.json").exists(), limit)
+                (self.state_dir / "limit.json").unlink(missing_ok=True)
+                self.board.issues[f"ZIR-{n}"].update(status="done", claim=None)
+
+    def test_nothing_happens_while_the_profile_waits_on_a_usage_limit(self):
+        self.stopped()
+        limit = self.state_dir / "limit.json"
+        limit.write_text(json.dumps({"until": time.time() + 3600, "attempt": 1, "key": "x", "notified": []}))
+        self.assert_silent()
+
+    def test_a_killed_run_is_not_one_that_stopped(self):
+        go = self.root / "go"
+        self.stopped()
+        self.adapter(f"""
+def turn(call, sid):
+    while not Path({str(go)!r}).exists() and Path({str(self.root)!r}).exists():
+        time.sleep(0.02)
+    return {{"outcome": "ended"}}
+""")
+        self.board.add_event("ZIR-1", "comment.created", body="Go on")
+        pid = self.once().pids[0]
+        self.assertTrue(wait_for(lambda: len(self.calls("run")) == 2))
+        os.kill(pid, signal.SIGKILL)
+        self.assert_silent()
+        go.touch()
+
+    def test_a_session_from_before_this_rule_is_left_alone(self):
+        self.held_issue("ZIR-1")
+        self.assert_silent()
+
+    def test_what_the_agent_did_meanwhile_starts_the_five_minutes_again(self):
+        self.stopped()
+        self.once()
+        self.board.add_event("ZIR-1", "comment.created", actor=ME, body="Still at it")  # a turn zk-auto did not start
+        self.five_minutes()
+        self.assertEqual(self.once().pids, [])
+        self.five_minutes()
+        self.assertEqual(len(self.once().pids), 1)
+
+    def test_done_and_back_carries_no_old_mark(self):
+        self.stopped()
+        self.later()
+        self.board.issues["ZIR-1"].update(status="done", claim=None)
+        self.once()
+        self.assertEqual(list(self.state_dir.glob("*/*/stopped.json")), [])
+        self.board.issues["ZIR-1"]["status"] = "todo"
+        self.settle(self.once())
+        self.board.issues["ZIR-1"]["status"] = "in_progress"
+        self.assertEqual(len(self.later().pids), 1)
+        self.assertEqual(self.comments("ZIR-1"), [])
+
+    def test_the_wake_waits_for_a_free_slot(self):
+        self.stopped()
+        self.held_issue("ZIR-9", background=True)  # takes the only slot
+        self.assertEqual(self.later("--max-running", "1").pids, [])
+        self.assertIn("stopped half way: waits for a free slot", self.status("--max-running", "1"))
+        self.assertIn(f"waiting for a free slot (limit 1): wake {named('ZIR-1')}",
+                      self.once("--max-running", "1").stdout)
+        reads = self.reads("ZIR-1")
+        self.once("--max-running", "1")
+        self.assertEqual(self.reads("ZIR-1"), reads)  # looked at once while it waits
+        self.assertEqual(len(self.once("--max-running", "2").pids), 1)
+
+    def test_without_a_free_slot_an_open_request_still_shows(self):
+        self.stopped()
+        self.held_issue("ZIR-9", background=True)  # takes the only slot
+        self.board.ask("ZIR-1", "r_1")
+        run = self.later("--max-running", "1")
+        self.assertNotIn("free slot", run.stdout)
+        self.assertIn(f"asked something on {named('ZIR-1')}", self.status("--max-running", "1"))
+
+    def test_where_zk_auto_cannot_see_background_work_it_says_so(self):
+        self.adapter("_describe = describe\n\n\ndef describe(call):\n"
+                     "    return {**_describe(call), 'background_wakes': False}\n")
+        self.stopped()
+        self.later()
+        self.assertIn("cannot see whether something that you started still runs", self.prompts()[1])
+        self.later()
+        self.assertIn("cannot see whether something that it started still runs", self.comments("ZIR-1")[0])
+
+    def test_a_project_the_harness_does_not_serve_any_more_is_left_alone(self):
+        self.stopped()
+        self.adapter("_describe = describe\n\n\ndef describe(call):\n"
+                     "    return {**_describe(call), 'projects': ['BLD']}\n")
+        self.assert_silent()
+
+    def test_an_issue_that_cannot_be_read_does_not_stop_the_pass(self):
+        self.stopped()
+        self.once()
+        self.five_minutes()
+        route = self.board.route
+        self.board.route = lambda method, path, q, body: (500, {}) if path == "/api/issues/ZIR-1" else route(method, path, q, body)
+        self.board.add_issue("ZIR-2")
+        run = self.settle(self.once())
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        self.assertIn("could not read", run.stdout)
+
+    def test_status_says_each_step(self):
+        self.stopped()
+        self.assertIn("stopped half way: waits 5 minutes", self.status())
+        self.once()
+        self.assertIn("stopped half way: waits 5 minutes", self.status())
+        self.five_minutes()
+        self.assertRegex(self.status(), rf"stopped half way: would wake it +{named('ZIR-1')}")
+        self.settle(self.once())
+        self.once()
+        self.five_minutes()
+        self.assertIn("stopped half way again: would tell a person", self.status())
+        self.once()
+        self.later()
+        self.assertIn("stopped half way: told", self.status())
+
+
+class UnclaimedAnswerTests(NobodyWaitsCase):
+    """A person answers a request of the agent on an issue that no zk-auto session holds."""
+
+    def setUp(self):
+        super().setUp()
+        self.once()  # the first pass only records the end of the feed
+
+    def answered(self, key="ZIR-1", status="in_progress", **issue):
+        self.board.add_issue(key, status=status, **issue)
+        self.board.ask(key, "r_1")
+        self.board.answer(key, "r_1", "The grey ones")
+
+    def pending(self, key="ZIR-1"):
+        path = self.state_dir / named(key) / "pending.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def assert_left(self, why, *extra):
+        run = self.later(*extra)
+        self.assertEqual(run.pids, [], run.stdout)
+        self.assertIn(why, run.stdout)
+        self.assertEqual(self.pending(), [])
+
+    def test_it_reaches_the_session_of_the_issue_after_five_minutes_without_a_claim(self):
+        self.toy_session(named("ZIR-1"))
+        self.answered()
+        self.assertEqual(self.once().pids, [])
+        self.assertEqual(self.once().pids, [])
+        self.five_minutes()
+        run = self.settle(self.once())
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        self.assertRegex(run.stdout, rf"{named('ZIR-1')}: .*answer.*pid")
+        call = self.calls("run")[0]
+        self.assertEqual(call["session"], f"toy-{named('ZIR-1')}")
+        for words in ('answered request r_1: "The grey ones"', "did not claim ZIR-1", f"session `toy:{named('ZIR-1')}`",
+                      "`in_progress`", "`skill://zirkular/SKILL.md`"):
+            self.assertIn(words, call["prompt"])
+        self.assertNotIn("Backlog", call["prompt"])
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        self.assertEqual(self.later().pids, [])
+
+    def test_without_a_session_a_new_one_starts(self):
+        self.answered()
+        self.assertEqual(len(self.later().pids), 1)
+        self.assertIsNone(self.calls("run")[0]["session"])
+        self.assertEqual(self.calls("run")[0]["title"], named("ZIR-1"))
+
+    def test_in_backlog_it_arrives_and_is_no_permission_to_start(self):
+        self.answered(status="backlog")
+        self.assertEqual(len(self.later().pids), 1)
+        self.assertIn("ZIR-1 is in Backlog", self.prompts()[0])
+        self.assertNotIn("move it to `in_progress`", self.prompts()[0])
+
+    def test_a_chat_that_read_its_own_answer_is_left_alone(self):
+        self.answered()
+        self.once()
+        self.board.add_event("ZIR-1", "comment.created", actor=ME, body="Thanks, the grey ones it is")
+        self.assert_left("did something there since")
+
+    def test_what_the_agent_did_before_the_answer_does_not_count(self):
+        self.board.add_issue("ZIR-1", status="in_progress")
+        self.board.ask("ZIR-1", "r_1")
+        self.board.add_event("ZIR-1", "comment.created", actor=ME, body="I asked")
+        self.board.answer("ZIR-1", "r_1")
+        self.board.add_event("ZIR-1", "comment.created", actor=AGENT, body="Nice")
+        self.assertEqual(len(self.later().pids), 1)
+
+    def test_a_claim_of_this_agent_for_another_session_is_left_alone(self):
+        self.answered(claim={**self.claim("ZIR-1"), "session": "chat:somewhere", "label": "PM chat"})
+        self.assert_left("holds a claim for another session")
+
+    def test_a_request_that_is_not_answered_any_more_is_left_alone(self):
+        for state in ("pending", "withdrawn"):
+            with self.subTest(state):
+                self.answered()
+                self.board.asked["ZIR-1"][-1]["state"] = state
+                self.assert_left("no answer")
+                self.board.asked.clear()
+
+    def test_an_issue_that_is_over_or_of_someone_else_is_left_alone(self):
+        for change in ({"status": "done"}, {"status": "canceled"}, {"assignee_id": HUMAN}):
+            with self.subTest(change=change):
+                self.answered()
+                self.board.issues["ZIR-1"].update(change)
+                self.assert_left("the issue is")
+
+    def test_on_a_paused_issue_it_waits_until_it_is_resumed_and_asks_nothing(self):
+        self.answered(paused_at=1)
+        reads = self.reads("ZIR-1")
+        self.assertEqual(self.later().pids, [])
+        self.assertIn("waits: the issue is paused", self.status())
+        self.assertEqual(self.reads("ZIR-1"), reads)
+        self.board.issues["ZIR-1"]["paused_at"] = None
+        self.assertEqual(len(self.once().pids), 1)
+
+    def test_an_issue_that_starts_reads_the_answer_itself(self):
+        self.answered(status="todo")
+        self.assertEqual(len(self.settle(self.once()).pids), 1)
+        self.assertIn("nobody had claimed it", self.prompts()[0])
+        self.board.issues["ZIR-1"]["status"] = "in_review"
+        self.assertEqual(self.later().pids, [])
+
+    def test_a_claim_that_came_with_the_answer_makes_it_an_ordinary_wake(self):
+        self.answered()
+        self.once()
+        self.board.issues["ZIR-1"]["claim"] = {"member": ME, "session": f"toy:{named('ZIR-1')}", "label": "zk-auto",
+                                               "stale": False}
+        self.assertEqual(len(self.settle(self.once()).pids), 1)
+        self.assertIn("something happened on Zirkular issue ZIR-1", self.prompts()[0])
+        self.board.issues["ZIR-1"]["status"] = "in_review"
+        self.assertEqual(self.later().pids, [])
+
+    def test_a_mention_goes_first_and_does_not_lose_the_answer(self):
+        self.answered()
+        self.board.add_event("ZIR-1", "comment.created", id="c_1", body="@m_agent see?", mentions=[ME])
+        self.assertEqual(len(self.settle(self.once()).pids), 1)
+        self.assertIn("is addressed to you", self.prompts()[0])
+        self.assertEqual([e["seq"] for e in self.pending()], [2])
+        self.assertEqual(len(self.later().pids), 1)  # the mention turn did nothing on the issue
+        self.assertIn("answered request r_1", self.prompts()[1])
+
+    def test_it_takes_a_slot_and_waits_for_one(self):
+        go = self.root / "go"
+        self.adapter(f"""
+def turn(call, sid):
+    while not Path({str(go)!r}).exists() and Path({str(self.root)!r}).exists():
+        time.sleep(0.02)
+    return {{"outcome": "ended"}}
+""")
+        one = ("--max-running", "1")
+        self.answered("ZIR-1")
+        self.answered("ZIR-2")
+        self.once(*one)
+        self.five_minutes()
+        run = self.once(*one)
+        self.assertEqual(len(run.pids), 1)
+        self.assertIn(f"waiting for a free slot (limit 1): answer {named('ZIR-2')}", run.stdout)
+        self.board.add_issue("ZIR-3")
+        self.assertTrue(wait_for(lambda: self.calls("run")))
+        said = self.status(*one)
+        self.assertIn("busy 1/1", said)
+        self.assertIn(f"an answer without a claim {named('ZIR-2')} (by Alex): waits for a free slot", said)
+        self.assertEqual(self.once(*one).pids, [])  # the turn that runs has no claim, and still counts
+        go.touch()
+        self.settle(None)
+        self.once(*one)
+        self.assertTrue(wait_for(lambda: len(self.calls("run")) == 2))
+        self.assertIn("answered request r_1", self.prompts()[1])
+
+    def test_during_a_usage_limit_it_waits(self):
+        self.answered()
+        limit = self.state_dir / "limit.json"
+        limit.write_text(json.dumps({"until": time.time() + 3600, "attempt": 1, "key": "x", "notified": []}))
+        self.assertEqual(self.later().pids, [])
+        self.assertIn("waits: the usage limit", self.status())
+        limit.unlink()
+        self.assertEqual(len(self.once().pids), 1)
+
+    def test_a_turn_that_hit_a_usage_limit_runs_again_in_a_slot_also_in_backlog(self):
+        self.adapter("""
+def turn(call, sid):
+    return {"outcome": "usage_limit"}
+""")
+        self.answered(status="backlog")
+        self.later()
+        self.adapter()
+        self.shift(self.state_dir / "limit.json", "until", 3600)
+        self.held_issue("ZIR-9", background=True)
+        self.assertEqual(self.once("--max-running", "1").pids, [])
+        self.assertEqual(len(self.settle(self.once()).pids), 1)
+        self.assertIn("answered request r_1", self.prompts()[1])
+
+    def test_a_turn_that_fails_says_so_on_the_issue(self):
+        self.adapter("""
+def turn(call, sid):
+    return {"outcome": "failed", "reason": "no such model"}
+""")
+        self.answered()
+        self.later()
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
+        self.assertIn("could not act on your answer", self.comments("ZIR-1")[0])
+        self.assertEqual(self.later().pids, [])
+
+    def test_a_project_the_harness_does_not_serve_is_left_alone(self):
+        self.adapter("_describe = describe\n\n\ndef describe(call):\n"
+                     "    return {**_describe(call), 'projects': ['BLD']}\n")
+        self.answered()
+        self.assertEqual(self.later().pids, [])
+
+    def test_the_first_run_of_a_watcher_replays_no_old_answer(self):
+        shutil.rmtree(self.state_dir)
+        self.answered()
+        self.assertEqual(self.later().pids, [])
+
+    def test_status_says_what_it_would_do(self):
+        self.answered()
+        name = f"an answer without a claim {named('ZIR-1')} (by Alex)"
+        self.assertIn(f"{name}: waits 5 minutes", self.status())
+        self.once()
+        self.five_minutes()
+        self.assertIn(f"{name}: would wake it", self.status())
+        self.board.add_event("ZIR-1", "comment.created", actor=ME, body="Read it")
+        self.assertIn(f"{name}: left alone: ", self.status())
 
 
 if __name__ == "__main__":
