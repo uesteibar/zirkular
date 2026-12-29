@@ -12,7 +12,7 @@ import { uploadFile } from './fileActions'
 import * as idb from './idb'
 import { createRecurrence } from './recurrenceActions'
 import { applyEvents } from './reducer'
-import { commit, localEvent, receiveEvents, useReplica } from './store'
+import { commit, localEvent, receiveEvents, TURN_LIMIT_MS, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
 
 const event = (seq: number, kind: string, key: string | null, payload: object, actor = 'ane'): LogEvent => ({ seq, at: seq, actor, kind, issue_key: key, payload })
@@ -29,6 +29,12 @@ const title = (number: number) => view().issues[`ZIR-${number}`]?.title
 const status = (number: number) => view().issues[`ZIR-${number}`]?.status
 /** How often the issue's history says it was made. */
 const creations = (number: number) => view().history[`ZIR-${number}`]!.filter((e) => e.kind === 'issue.created').length
+
+/** A move waits its turn behind the writes of ZIR-1 that earlier cases left without an answer. */
+const inTurnOfZir1 = async (moving: Promise<void>) => {
+  await vi.advanceTimersByTimeAsync(TURN_LIMIT_MS)
+  await moving
+}
 
 /** The next create answers with these events. */
 const answers = (events: LogEvent[]) =>
@@ -159,12 +165,12 @@ describe('the other writes that answer with events', () => {
     }],
     ['a move to another project', () => {
       moves([event(9, 'issue.deleted', 'ZIR-1', {})])
-      return moveNow('ZIR-1', 'p2')
+      return inTurnOfZir1(moveNow('ZIR-1', 'p2'))
     }],
     ['the Undo of a move', async () => {
       moves([])
       vi.spyOn(api, 'restoreIssue').mockResolvedValue(answered([event(9, 'issue.deleted', 'OPS-1', {})], {}))
-      await moveNow('ZIR-1', 'p2')
+      await inTurnOfZir1(moveNow('ZIR-1', 'p2'))
       lastToast()!.undo!()
       await vi.advanceTimersByTimeAsync(0)
     }],

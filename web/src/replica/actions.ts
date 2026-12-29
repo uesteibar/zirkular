@@ -4,7 +4,8 @@ import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { startAction, type Action } from '../shell/action'
 import { currentWorkspace } from '../shell/workspace'
 import { dismissKey, showToast, showUndo } from '../ui/toast'
-import { commit, commitAfter, localEvent, receiveAnswer, resettle, told, useReplica } from './store'
+import { commit, commitAfter, localEvent, receiveAnswer, resettle, told, useReplica, replicaWorkspace } from './store'
+import { keyNow } from './renames'
 import { alreadyGone, deletedBy, type Answer, type Delivered } from './settle'
 import { standingHandler } from './standing'
 import { COMPLEXITY_LABEL, projectIssues, projectViews } from './select'
@@ -245,12 +246,14 @@ export const saveFailure = (why: unknown) => (isUnreachable(why) ? (why as Error
  * Save a title or description that is typed in place. The failure is the caller's to report, and it throws:
  * the text on screen is the person's, so nothing here puts the old text back.
  */
-export async function saveText(key: string, field: 'title' | 'description', to: string, opts?: { keepalive?: boolean }): Promise<void> {
+export async function saveText(typedOn: string, field: 'title' | 'description', to: string, opts?: { keepalive?: boolean }): Promise<void> {
+  const workspace = replicaWorkspace()
+  const key = keyNow(workspace, typedOn)
   const issue = view().issues[key]
   if (!issue || issue[field] === to) return
   const local = localEvent(me(), KIND.issueUpdated, key, delta(issue, { [field]: to }))
   let why: unknown
-  const ok = await commit([local], () => api.updateIssue(key, { [field]: to }, opts), (e) => (why = e), { now: opts?.keepalive })
+  const ok = await commit([local], () => api.updateIssue(keyNow(workspace, key), { [field]: to }, opts), (e) => (why = e), { now: opts?.keepalive })
   if (!ok) throw saveFailure(why)
 }
 

@@ -4,6 +4,10 @@ import { applyEvents } from '../replica/reducer'
 import { useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type Issue, type LogEvent, type Member } from '../replica/types'
 import { useSession } from '../session'
+import { issueWrite } from '../editor/useTextField'
+import { fieldNamed, openField, TextField } from '../editor/textField'
+import { commentDraft } from '../views/unsent'
+import { saveText } from '../replica/actions'
 import { useUi } from '../ui/state'
 import { resetToasts } from '../ui/toast'
 import { lastToast } from '../ui/toast.testkit'
@@ -117,7 +121,8 @@ describe('picking a project for an issue', () => {
   })
 
   it('moves a sub-issue alone at once too', () => {
-    const send = vi.spyOn(api, 'moveToProject').mockReturnValue(new Promise(() => {}))
+    // A refusal: a move that never answered would hold the later ones of this issue.
+    const send = vi.spyOn(api, 'moveToProject').mockRejectedValue(new Error('no'))
     pickProject('ZIR-3', 'p2')
     expect(send).toHaveBeenCalledWith('ZIR-3', 'p2')
   })
@@ -186,5 +191,71 @@ describe('picking a project for an issue', () => {
     expect(toast()?.message).toBe('You are offline')
     expect(Object.keys(view().issues)).toContain('ZIR-1')
     expect(go).not.toHaveBeenCalled()
+  })
+})
+
+describe('what was typed on an issue that moves', () => {
+  it('is saved on the new key, and never on the old one', async () => {
+    movesZir1()
+    const saved = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] } as never)
+    const name = 'the title of ZIR-1'
+    const field = fieldNamed(name, () => new TextField({ stored: 'ZIR-1', write: (to) => issueWrite('ZIR-1', 'title')(to, { keepalive: false }), onError: () => {} }))
+    const close = openField(name, field)
+    field.focus()
+    field.type('typed just now', 'typed just now')
+
+    await moveNow('ZIR-1', 'p2')
+    close()
+
+    expect(saved.mock.calls.map(([key, patch]) => [key, patch])).toEqual([['WEB-1', { title: 'typed just now' }]])
+    expect(view().issues['WEB-1']!.title).toBe('typed just now')
+  })
+
+  it('keeps the comment being written, under the new key', async () => {
+    movesZir1()
+    const kept = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => void kept.set(k, v),
+      removeItem: (k: string) => void kept.delete(k),
+      get length() {
+        return kept.size
+      },
+      key: (i: number) => [...kept.keys()][i] ?? null,
+    })
+    commentDraft('ZIR-1').write({ body: 'half a thought', files: [], reply: null })
+
+    await moveNow('ZIR-1', 'p2')
+
+    expect(commentDraft('WEB-1').read()?.body).toBe('half a thought')
+    expect(commentDraft('ZIR-1').read()).toBeUndefined()
+  })
+
+  it('goes to the old key again once the move is undone', async () => {
+    movesZir1()
+    restoresZir1()
+    const saved = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] } as never)
+    await moveNow('ZIR-1', 'p2')
+    toast()!.undo!()
+    await vi.waitFor(() => expect(view().issues['ZIR-1']).toBeDefined())
+
+    await saveText('ZIR-1', 'title', 'after the undo')
+
+    expect(saved.mock.calls.map(([key]) => key)).toEqual(['ZIR-1'])
+  })
+
+  it('has a write that is already on its way answered before the move goes out', async () => {
+    let answer!: () => void
+    vi.spyOn(api, 'updateIssue').mockReturnValue(new Promise((resolve) => (answer = () => resolve({ events: [] } as never))))
+    const send = movesZir1()
+    void saveText('ZIR-1', 'title', 'sent on blur')
+
+    const moving = moveNow('ZIR-1', 'p2')
+    await Promise.resolve()
+    expect(send).not.toHaveBeenCalled()
+    answer()
+    await moving
+
+    expect(send).toHaveBeenCalled()
   })
 })
