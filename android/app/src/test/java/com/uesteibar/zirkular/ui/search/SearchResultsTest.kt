@@ -110,7 +110,10 @@ class SearchResultsTest {
     @Test
     fun filtersGoToAndCreateCommandsByLabelAndMatchText() {
         val r = Replica()
-        assertEquals(listOf(SearchCommandId.GoProjects), searchResults(r, "u1", "go to projects").goTo.map { it.id })
+        assertEquals(
+            listOf(SearchCommandId.GoProjects, SearchCommandId.GoAllProjects),
+            searchResults(r, "u1", "go to projects").goTo.map { it.id },
+        )
         assertEquals(
             listOf(SearchCommandId.GoMembers, SearchCommandId.GoMembersAndRoles),
             searchResults(r, "u1", "members").goTo.map { it.id },
@@ -302,5 +305,59 @@ class SearchResultsTest {
         assertEquals(listOf("p2"), current(SearchContext(projectId = "gone", openIssueKey = "BET-1")))
         assertEquals(emptyList<String>(), current(SearchContext(projectId = "gone", openIssueKey = "BET-9")))
         assertEquals(emptyList<String>(), current(SearchContext()))
+    }
+
+    // Word-start matching: the web is held to the same list.
+
+    private val wordSearch by lazy { ZkJson.parseToJsonElement(File("../parity/word-search.json").readText()).jsonObject }
+
+    private fun rows(name: String) = wordSearch.getValue(name).jsonArray.map { it.jsonObject }
+
+    private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
+
+    private fun JsonObject.number(name: String) = text(name).toLong()
+
+    private fun wordReplica() = Replica(
+        projects = rows("projects").map { project(it.text("id"), it.text("key"), it.text("name"), createdAt = it.number("created_at")) }
+            .associateBy { it.id },
+        issues = rows("issues")
+            .map { issue(it.text("key").substringAfter('-').toInt(), it.text("title"), it.number("updated_at"), it.text("project_id")).copy(key = it.text("key")) }
+            .associateBy { it.key },
+        views = rows("views").map { SavedView(it.text("id"), it.text("project_id"), it.text("name")) }.associateBy { it.id },
+        members = rows("members").map { member(it.text("id"), it.text("name")).copy(createdAt = it.number("created_at")) }
+            .associateBy { it.id },
+    )
+
+    private fun wordResults(query: String): SearchOutput {
+        val waiting = wordSearch.getValue("waiting").jsonObject
+        return searchResults(wordReplica(), "u1", query, waiting = Waiting(waiting.number("decisions").toInt(), waiting.number("mentions").toInt()))
+    }
+
+    @Test
+    fun findsByWordStartsWhatTheWebFinds() {
+        val cases = rows("cases")
+        assertTrue(cases.isNotEmpty())
+        for (case in cases) {
+            val res = wordResults(case.text("query"))
+            val found = mapOf(
+                "waiting" to res.waiting.map { it.label },
+                "commands" to (res.goTo + res.create + res.issueActions).map { it.matchText },
+                "projects" to res.projects.map { it.id },
+                "views" to res.views.map { it.view.id },
+                "issues" to res.issues.map { it.key },
+                "members" to res.members.map { it.id },
+            )
+            val expected = case.getValue("found").jsonObject
+            assertEquals(
+                case.text("name"),
+                found.keys.associateWith { group -> expected[group]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty() },
+                found,
+            )
+        }
+    }
+
+    @Test
+    fun aTitleHoldingTheTermAsTypedRanksAboveWhatTheLettersAloneMatch() {
+        assertEquals("CAF-1", wordResults("c++").issues.first().key)
     }
 }

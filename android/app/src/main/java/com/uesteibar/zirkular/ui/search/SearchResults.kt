@@ -158,7 +158,7 @@ private val ISSUE_COMMANDS = listOf(
 )
 
 /** The rows of "Waiting for you" that [query] keeps: each one only when its count is above zero, and then only if its label matches. */
-private fun waitingRows(waiting: Waiting, q: String): List<WaitingRow> {
+private fun waitingRows(waiting: Waiting, query: String): List<WaitingRow> {
     val rows = buildList {
         if (waiting.decisions > 0) {
             add(WaitingRow(InboxSegment.Decisions, if (waiting.decisions == 1) "1 open decision" else "${waiting.decisions} open decisions"))
@@ -167,27 +167,28 @@ private fun waitingRows(waiting: Waiting, q: String): List<WaitingRow> {
             add(WaitingRow(InboxSegment.Mentions, if (waiting.mentions == 1) "1 unread mention" else "${waiting.mentions} unread mentions"))
         }
     }
-    return rows.filter { q.isEmpty() || it.label.lowercase().contains(q) }
+    val found = bestMatches(rows, query) { it.label }.toSet()
+    return rows.filter { it in found }
 }
 
-private val WHITESPACE = Regex("\\s+")
-
 /**
- * The saved views that have every word of the query in their name, their project's name or its key. None before something
- * is typed. The views of the current project come first, then the others as the Projects group lists their projects.
+ * The saved views the query matches over their project's key and name and their own. None before something is typed.
+ * The views of the current project come first, then the best match, then the order of the projects as the Projects group lists them.
  */
-private fun viewRows(replica: Replica, meId: String, q: String, projectId: String?): List<ViewRow> {
-    val words = q.split(WHITESPACE).filter { it.isNotEmpty() }
-    if (words.isEmpty()) return emptyList()
-    // A stable sort: the other projects keep their order.
-    return projectsPersonalFirst(replica, meId).sortedByDescending { it.id == projectId }.flatMap { project ->
-        projectViews(replica, project.id)
-            .filter { view ->
-                val fields = listOf(view.name, project.name, project.key).map { it.lowercase() }
-                words.all { word -> fields.any { word in it } }
-            }
-            .map { ViewRow(it, project) }
-    }
+private fun viewRows(replica: Replica, meId: String, query: String, projectId: String?): List<ViewRow> {
+    if (query.isBlank()) return emptyList()
+    val rows = projectsPersonalFirst(replica, meId).flatMap { project -> projectViews(replica, project.id).map { ViewRow(it, project) } }
+    // A stable sort: within each half the best match stays first.
+    return bestMatches(rows, query) { "${it.project.key} ${it.project.name} ${it.view.name}" }.sortedByDescending { it.project.id == projectId }
+}
+
+/** The issues the query matches over their key, project name and title: an exact key first, then the best match, then the latest. */
+private fun issueRows(replica: Replica, query: String): List<Issue> {
+    val latest = issuesOf(replica).sortedByDescending { it.updatedAt }
+    if (query.isBlank()) return latest.take(RECENT_ISSUES_LIMIT)
+    return bestMatches(latest, query) { "${it.key} ${replica.projects[it.projectId]?.name.orEmpty()} ${it.title}" }
+        .sortedByDescending { namesKey(query, it.key) }
+        .take(SEARCH_ISSUES_LIMIT)
 }
 
 fun searchResults(
@@ -197,15 +198,14 @@ fun searchResults(
     context: SearchContext = SearchContext(),
     waiting: Waiting = Waiting(),
 ): SearchOutput {
-    val q = query.trim().lowercase()
+    val typed = query.isNotBlank()
     val issueOpen = !context.openIssueKey.isNullOrEmpty() && context.openIssueKey in replica.issues
     val effectiveProjectId = currentProjectId(replica, context)
 
-    fun matches(cmd: SearchCommand): Boolean =
-        q.isEmpty() || cmd.matchText.lowercase().contains(q) || cmd.label.lowercase().contains(q)
+    // The match text holds the label.
+    fun matching(commands: List<SearchCommand>) = bestMatches(commands, query) { it.matchText }
 
-    val goTo = (PAGE_COMMANDS + effectiveProjectId?.let(::projectPageCommands).orEmpty())
-        .filter { matches(it) && (q.isNotEmpty() || !it.searchOnly) }
+    val goTo = matching((PAGE_COMMANDS + effectiveProjectId?.let(::projectPageCommands).orEmpty()).filter { typed || !it.searchOnly })
 
     val createOffered = buildList {
         add(BASE_CREATE_COMMANDS[0])
@@ -213,43 +213,31 @@ fun searchResults(
         if (effectiveProjectId != null) add(CREATE_EPIC_COMMAND)
         add(BASE_CREATE_COMMANDS[2])
     }
-    val create = createOffered.filter(::matches)
+    val create = matching(createOffered)
 
-    val issueActions = if (issueOpen) ISSUE_COMMANDS.filter(::matches) else emptyList()
+    val issueActions = if (issueOpen) matching(ISSUE_COMMANDS) else emptyList()
 
-    val issues = issuesOf(replica)
-        .filter { i ->
-            q.isEmpty() ||
-                i.key.lowercase().contains(q) ||
-                i.title.lowercase().contains(q)
-        }
-        .sortedByDescending { it.updatedAt }
-        .take(if (q.isEmpty()) RECENT_ISSUES_LIMIT else SEARCH_ISSUES_LIMIT)
-
-    val projects = if (q.isEmpty()) {
-        emptyList()
+    val projects = if (typed) {
+        bestMatches(projectsPersonalFirst(replica, meId), query) { "${it.key} ${it.name}" }
     } else {
-        projectsPersonalFirst(replica, meId).filter { p ->
-            p.name.lowercase().contains(q) || p.key.lowercase().contains(q)
-        }
+        emptyList()
     }
 
-    val members = if (q.isEmpty()) {
-        emptyList()
+    val members = if (typed) {
+        val active = activeMembers(replica, "human") + activeMembers(replica, Member.KIND_AGENT)
+        bestMatches(active, query) { "${it.name} ${it.short}" }
     } else {
-        (activeMembers(replica, "human") + activeMembers(replica, Member.KIND_AGENT)).filter { m ->
-            m.name.lowercase().contains(q) || m.short.lowercase().contains(q)
-        }
+        emptyList()
     }
 
     return SearchOutput(
-        waiting = waitingRows(waiting, q),
+        waiting = waitingRows(waiting, query),
         goTo = goTo,
         create = create,
         issueActions = issueActions,
-        issues = issues,
+        issues = issueRows(replica, query),
         projects = projects,
-        views = viewRows(replica, meId, q, effectiveProjectId),
+        views = viewRows(replica, meId, query, effectiveProjectId),
         members = members,
     )
 }
