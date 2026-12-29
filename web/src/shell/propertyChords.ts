@@ -28,3 +28,26 @@ export function chordLabel(kind: ChordKind, mac: boolean): string {
   if (mac) return `⌘${shift ? '⇧' : ''}${name}`
   return `Ctrl+${shift ? 'Shift+' : ''}${name}`
 }
+
+type Press = {
+  inScope: boolean
+  /** A modal that is not the chord's own is on top. */
+  covered: boolean
+  /** A key repeat, or a press while a word is composed. */
+  again: boolean
+  /** The picker of a property that is open now. */
+  showing: ChordKind | null
+  /** The thing has this property. */
+  offered: boolean
+}
+
+/** `leave`: the browser's own key. `hold`: kept from the browser and the text, with nothing to do. */
+export function chordAction(kind: ChordKind, { inScope, covered, again, showing, offered }: Press): 'leave' | 'hold' | 'open' {
+  if (!inScope) return 'leave'
+  return covered || again || showing === kind || !offered ? 'hold' : 'open'
+}
+
+/** The property whose picker the menu `sig` is, among those `sigOf` names. */
+export function showingKind(sig: string | undefined, sigOf: (kind: ChordKind) => string): ChordKind | null {
+  return (Object.keys(PROPERTY_CHORDS) as ChordKind[]).find((kind) => sigOf(kind) === sig) ?? null
+}

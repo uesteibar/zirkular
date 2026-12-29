@@ -110,9 +110,9 @@ const projectItems = (r: Replica): MenuItem[] =>
 export const labelItems = (r: Replica): MenuItem[] => r.labels.map((l) => ({ id: l, label: l, lead: <span className="dot" /> }))
 
 /** A property menu hangs from the control that opened it, on a card as in a row or the rail. */
-export function openIssueMenu(kind: IssueMenuKind, key: string, control: Element) {
+export function openIssueMenu(kind: IssueMenuKind, key: string, control: Element, extra?: Partial<MenuConfig>) {
   const cfg = issueMenuConfig(kind, key)
-  if (cfg) openMenu(control, cfg)
+  if (cfg) openMenu(control, { ...cfg, ...extra })
 }
 
 /** The picker of one property of one issue: what the rail, the rows and the context menu all open. */

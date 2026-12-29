@@ -5,6 +5,7 @@ import { togglePause } from '../replica/actions'
 import { COMPLEXITY_LABEL, pauseOffered, STATUS_LABEL } from '../replica/select'
 import { showHistory, useReplica } from '../replica/store'
 import { MOVE_ICON, MOVE_LABEL, moveHold } from '../shell/move'
+import { usePageChords } from '../shell/usePageChords'
 import { openIssueMenu } from '../shell/issueMenus'
 import type { CommentPayload, Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
 import { Sep, Topbar } from '../shell/Topbar'
@@ -470,6 +471,7 @@ function Banners({ issue, me }: { issue: IssueT; me: string }) {
 export function Issue() {
   const { key = '' } = useParams()
   const navigate = useNavigate()
+  usePageChords(key)
   const issue = useReplica((s) => s.view.issues[key])
   const project = useReplica((s) => (issue ? s.view.projects[issue.project_id] : undefined))
   const epic = useReplica((s) => (issue?.epic_id ? s.view.epics[issue.epic_id] : undefined))

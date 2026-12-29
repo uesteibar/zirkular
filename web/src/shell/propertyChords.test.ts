@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chordLabel, chordOf, PROPERTY_CHORDS } from './propertyChords'
+import { chordAction, chordLabel, chordOf, PROPERTY_CHORDS } from './propertyChords'
 
 type Keys = Parameters<typeof chordOf>[0]
 const keys = (key: string, more: Partial<Keys> = {}): Keys => ({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...more })
@@ -46,5 +46,29 @@ describe('the property chords', () => {
   it('has one chord for each picker', () => {
     const chords = Object.values(PROPERTY_CHORDS).map((c) => `${c.shift}:${c.key}`)
     expect(new Set(chords).size).toBe(chords.length)
+  })
+})
+
+describe('a chord that was pressed', () => {
+  type At = Parameters<typeof chordAction>[1]
+  const at = (more: Partial<At> = {}): At => ({ inScope: true, covered: false, again: false, showing: null, offered: true, ...more })
+  const run = (more: Partial<At>) => chordAction('labels', at(more))
+
+  it('opens its picker, also in place of another one', () => {
+    expect(run({})).toBe('open')
+    expect(run({ showing: 'status' })).toBe('open')
+  })
+
+  it('is left to the browser where it does not count', () => {
+    expect(run({ inScope: false })).toBe('leave')
+  })
+
+  it.each([
+    ['another modal is on top', { covered: true }],
+    ['the key repeats, or a word is being composed', { again: true }],
+    ['its picker is already open', { showing: 'labels' as const }],
+    ['there is no such property, as the status of a recurring draft', { offered: false }],
+  ])('is only kept from the browser when %s', (_name, more) => {
+    expect(run(more)).toBe('hold')
   })
 })

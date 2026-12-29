@@ -96,7 +96,7 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
         </div>
       </RailSection>
       <RailSection title="Project">
-        <Link className="pick" to={path.project(project.id)}>
+        <Link className="pick" data-menu="project" to={path.project(project.id)}>
           <ProjectIcon id={project.id} size="sm" />
           <span>{project.name}</span>
         </Link>

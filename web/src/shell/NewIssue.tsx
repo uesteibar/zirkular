@@ -37,6 +37,8 @@ import { NewIssueFiles } from './NewIssueFiles'
 import { NewIssueTitle } from './NewIssueTitle'
 import { isAt, issueAt, issuesPageAt, path, projectAt, ROUTE } from './routes'
 import { useKeptNewIssue } from './useKeptNewIssue'
+import { chipTitle, useNewIssueChords } from './newIssueChords'
+import { onMac } from './appWindow'
 import { useNewIssueWords, useWordMarks } from './useNewIssueWords'
 import { workspaceLeft } from './workspace'
 
@@ -336,7 +338,7 @@ function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /
   }, [ready])
   const openRepeatPicker = (anchor: Element) => openRepeat(anchor, { kind: 'draft', value: words.sending().repeat, onChoose: words.onRepeat })
   const live = () => useReplica.getState().view
-  const open = (kind: ModalMenu, anchor: Element) => {
+  const open = (kind: ModalMenu, anchor: Element, extra?: Partial<MenuConfig>) => {
     const base = { sig: 'ni-' + kind, kind: 'pick' as const }
     const cfg: Record<ModalMenu, MenuConfig> = {
       status: {
@@ -403,8 +405,10 @@ function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /
         },
       },
     }
-    openMenu(anchor, cfg[kind])
+    openMenu(anchor, { ...cfg[kind], ...extra })
   }
+  const modal = useRef<HTMLDivElement>(null)
+  useNewIssueChords(modal, open)
 
   const project = view.projects[draft.project]
   const epic = draft.epic ? view.epics[draft.epic] : undefined
@@ -413,15 +417,16 @@ function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /
   const repeatDue = repeats ? firstDay(repeats.preview) : null
   const chip = (kind: ModalMenu, className = '') => ({
     className: 'chip' + className,
+    title: chipTitle(kind, onMac()),
     'data-menu': 'ni-' + kind,
     onClick: (e: { currentTarget: Element }) => open(kind, e.currentTarget),
   })
   return (
     <>
       <div className="scrim" onClick={close} />
-      <div className="modal" role="dialog" aria-modal="true" aria-label="New issue">
+      <div ref={modal} className="modal" role="dialog" aria-modal="true" aria-label="New issue">
         <div className="modal-h">
-          <button {...chip('project')} title={project?.name || 'Project'}>
+          <button {...chip('project')} title={chipTitle('project', onMac(), project?.name)}>
             <ProjectIcon id={draft.project} />
             <span className="ni-proj">{project?.name}</span>
             <Icon name="chevron-down" size="sm" />

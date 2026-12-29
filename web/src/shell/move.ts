@@ -7,6 +7,7 @@ import type { Replica } from '../replica/types'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { carryCommentDraft } from '../views/unsent'
+import { carrySpot } from './fieldSpot'
 import { goTo } from './navigator'
 import { pathIn } from './routes'
 import { currentWorkspace, inWorkspace } from './workspace'
@@ -44,7 +45,10 @@ export function pickProject(key: string, project: string) {
  */
 function follow(workspace: string, renamed: [gone: string, came: string][]) {
   const open = renamed.find(([gone]) => globalThis.location?.pathname === pathIn(workspace).issue(gone))
-  if (open) goTo(pathIn(workspace).issue(open[1]), { replace: true })
+  if (!open) return
+  const putBack = carrySpot(open[0])
+  goTo(pathIn(workspace).issue(open[1]), { replace: true })
+  putBack()
 }
 
 /** What a new key takes with it, before the screen shows it. */
