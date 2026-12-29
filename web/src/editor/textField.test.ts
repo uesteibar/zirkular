@@ -28,3 +28,28 @@ describe('a text field', () => {
     expect(field.shown()).toBe('Mine too')
   })
 })
+
+describe('a space at the end, which the server does not keep', () => {
+  it('stays in the field through a blur and back, so that the next word does not run into the last', async () => {
+    const field = new TextField({ stored: 'Draw', write: async () => {}, onError: () => {} })
+    field.focus()
+    field.type('Draw the ', 'Draw the ')
+    field.blur()
+    await field.flush()
+    field.moved('Draw the')
+    expect(field.shown()).toBe('Draw the ')
+    field.focus()
+    expect(field.shown()).toBe('Draw the ')
+  })
+
+  it('goes once someone else writes', async () => {
+    const field = new TextField({ stored: 'Draw', write: async () => {}, onError: () => {} })
+    field.focus()
+    field.type('Draw the ', 'Draw the ')
+    field.blur()
+    await field.flush()
+    field.moved('Draw the')
+    field.moved('Sweep')
+    expect(field.shown()).toBe('Sweep')
+  })
+})
