@@ -1,0 +1,399 @@
+{
+ "about": "The one list of cases for word-start matching in cmd+k (web) and Search (Android): no project or issue open, `waiting` as the Inbox counts it, and `found` the rows of each group in order. A group that is not listed is empty. `commands` are the web's labels and the phone's match text. Some accented names are decomposed (NFD) on purpose.",
+ "projects": [
+  {
+   "id": "p_zir",
+   "key": "ZIR",
+   "name": "Zirkular",
+   "created_at": 1
+  },
+  {
+   "id": "p_bil",
+   "key": "BIL",
+   "name": "BillingHub",
+   "created_at": 2
+  },
+  {
+   "id": "p_caf",
+   "key": "CAF",
+   "name": "Caf\u00e9 ordering",
+   "created_at": 3
+  }
+ ],
+ "issues": [
+  {
+   "key": "ZIR-34",
+   "project_id": "p_zir",
+   "title": "Label colors",
+   "updated_at": 1
+  },
+  {
+   "key": "ZIR-349",
+   "project_id": "p_zir",
+   "title": "MCP server sends events",
+   "updated_at": 2
+  },
+  {
+   "key": "ZIR-402",
+   "project_id": "p_zir",
+   "title": "Fuzzy search in the command menu",
+   "updated_at": 3
+  },
+  {
+   "key": "ZIR-12",
+   "project_id": "p_zir",
+   "title": "Re\u0301sume\u0301 of the re\u0301union",
+   "updated_at": 4
+  },
+  {
+   "key": "ZIR-15",
+   "project_id": "p_zir",
+   "title": "Reconnect in openWebSocket",
+   "updated_at": 5
+  },
+  {
+   "key": "ZIR-20",
+   "project_id": "p_zir",
+   "title": "Fix broken avatar upload",
+   "updated_at": 6
+  },
+  {
+   "key": "BIL-7",
+   "project_id": "p_bil",
+   "title": "Invoices round the wrong way",
+   "updated_at": 7
+  },
+  {
+   "key": "BIL-8",
+   "project_id": "p_bil",
+   "title": "Rotate tokens",
+   "updated_at": 8
+  },
+  {
+   "key": "BIL-9",
+   "project_id": "p_bil",
+   "title": "Rotate tokens",
+   "updated_at": 9
+  },
+  {
+   "key": "CAF-1",
+   "project_id": "p_caf",
+   "title": "Build the C++ bindings",
+   "updated_at": 10
+  },
+  {
+   "key": "CAF-2",
+   "project_id": "p_caf",
+   "title": "Revert zir349 and its 34 retries",
+   "updated_at": 11
+  },
+  {
+   "key": "CAF-3",
+   "project_id": "p_caf",
+   "title": "Check the printer",
+   "updated_at": 12
+  }
+ ],
+ "views": [
+  {
+   "id": "v_zir_bugs",
+   "project_id": "p_zir",
+   "name": "Bugs",
+   "rank": "a"
+  },
+  {
+   "id": "v_bil_late",
+   "project_id": "p_bil",
+   "name": "Late invoices",
+   "rank": "a"
+  }
+ ],
+ "members": [
+  {
+   "id": "m_maite",
+   "name": "Maite Okafor",
+   "created_at": 1
+  },
+  {
+   "id": "m_jose",
+   "name": "Jose\u0301 Ibarra",
+   "created_at": 2
+  }
+ ],
+ "waiting": {
+  "decisions": 2,
+  "mentions": 3
+ },
+ "cases": [
+  {
+   "name": "a chain runs from the project name into the title",
+   "query": "zirkmcp",
+   "found": {
+    "issues": [
+     "ZIR-349"
+    ]
+   }
+  },
+  {
+   "name": "a key shorthand, the issue of that project first",
+   "query": "zi349",
+   "found": {
+    "issues": [
+     "ZIR-349",
+     "CAF-2"
+    ]
+   }
+  },
+  {
+   "name": "an exact key comes first, with its dash",
+   "query": "zir-349",
+   "found": {
+    "issues": [
+     "ZIR-349",
+     "CAF-2"
+    ]
+   }
+  },
+  {
+   "name": "an exact key comes first, without it, over a newer title that holds it",
+   "query": "zir349",
+   "found": {
+    "issues": [
+     "ZIR-349",
+     "CAF-2"
+    ]
+   }
+  },
+  {
+   "name": "an issue number alone is an exact key",
+   "query": "349",
+   "found": {
+    "issues": [
+     "ZIR-349",
+     "CAF-2"
+    ]
+   }
+  },
+  {
+   "name": "an exact key before the longer keys that start with it",
+   "query": "ZIR-34",
+   "found": {
+    "issues": [
+     "ZIR-34",
+     "ZIR-349",
+     "CAF-2"
+    ]
+   }
+  },
+  {
+   "name": "two terms in any order",
+   "query": "  events   zirk ",
+   "found": {
+    "issues": [
+     "ZIR-349"
+    ]
+   }
+  },
+  {
+   "name": "a camelCase name splits into words",
+   "query": "hubround",
+   "found": {
+    "issues": [
+     "BIL-7"
+    ]
+   }
+  },
+  {
+   "name": "a camelCase title splits into words",
+   "query": "ows",
+   "found": {
+    "issues": [
+     "ZIR-15"
+    ]
+   }
+  },
+  {
+   "name": "a plain substring still counts",
+   "query": "pload",
+   "found": {
+    "issues": [
+     "ZIR-20"
+    ]
+   }
+  },
+  {
+   "name": "single letters count next to their neighbour",
+   "query": "fbau",
+   "found": {
+    "issues": [
+     "ZIR-20"
+    ]
+   }
+  },
+  {
+   "name": "single letters scattered over a title are noise",
+   "query": "fbu",
+   "found": {}
+  },
+  {
+   "name": "a typo finds nothing",
+   "query": "evnets",
+   "found": {}
+  },
+  {
+   "name": "accents and case are ignored in the text",
+   "query": "RESUME reunion",
+   "found": {
+    "issues": [
+     "ZIR-12"
+    ]
+   }
+  },
+  {
+   "name": "and in the query",
+   "query": "r\u00e9union",
+   "found": {
+    "issues": [
+     "ZIR-12"
+    ]
+   }
+  },
+  {
+   "name": "the same match: the latest updated first",
+   "query": "rotate",
+   "found": {
+    "issues": [
+     "BIL-9",
+     "BIL-8"
+    ]
+   }
+  },
+  {
+   "name": "a project by its key and name, and its issues latest first",
+   "query": "cafor",
+   "found": {
+    "projects": [
+     "p_caf"
+    ],
+    "issues": [
+     "CAF-3",
+     "CAF-2",
+     "CAF-1"
+    ]
+   }
+  },
+  {
+   "name": "a project by the words of its camelCase name, with its views and issues",
+   "query": "bilhu",
+   "found": {
+    "projects": [
+     "p_bil"
+    ],
+    "views": [
+     "v_bil_late"
+    ],
+    "issues": [
+     "BIL-9",
+     "BIL-8",
+     "BIL-7"
+    ]
+   }
+  },
+  {
+   "name": "a saved view by its project and name",
+   "query": "zibu",
+   "found": {
+    "views": [
+     "v_zir_bugs"
+    ]
+   }
+  },
+  {
+   "name": "a chain over project and title finds the view too",
+   "query": "billinv",
+   "found": {
+    "views": [
+     "v_bil_late"
+    ],
+    "issues": [
+     "BIL-7"
+    ]
+   }
+  },
+  {
+   "name": "a member",
+   "query": "maiok",
+   "found": {
+    "members": [
+     "m_maite"
+    ]
+   }
+  },
+  {
+   "name": "a member with a decomposed accent",
+   "query": "jose ib",
+   "found": {
+    "members": [
+     "m_jose"
+    ]
+   }
+  },
+  {
+   "name": "the open decisions that wait",
+   "query": "opdec",
+   "found": {
+    "waiting": [
+     "2 open decisions"
+    ]
+   }
+  },
+  {
+   "name": "the unread mentions that wait",
+   "query": "unmen",
+   "found": {
+    "waiting": [
+     "3 unread mentions"
+    ]
+   }
+  },
+  {
+   "name": "a command by its word starts",
+   "query": "crepr",
+   "found": {
+    "commands": [
+     "Create project"
+    ]
+   }
+  },
+  {
+   "name": "a command by single letters of neighbour words",
+   "query": "gtpu",
+   "found": {
+    "commands": [
+     "Go to Pulse"
+    ]
+   }
+  },
+  {
+   "name": "commands that match alike keep their order",
+   "query": "go settings",
+   "found": {
+    "commands": [
+     "Go to Workspace settings",
+     "Go to Notification settings",
+     "Go to Device settings"
+    ]
+   }
+  },
+  {
+   "name": "the command that says it sooner first",
+   "query": "members",
+   "found": {
+    "commands": [
+     "Go to Members",
+     "Go to Workspace members and roles"
+    ]
+   }
+  }
+ ]
+}

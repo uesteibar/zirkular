@@ -2,6 +2,7 @@ import { projectsPersonalFirst } from '../replica/personal'
 import type { Issue, Member, Project, Replica, View } from '../replica/types'
 import { issuesOf, projectViews } from '../replica/select'
 import { path, SECTION } from './routes'
+import { bestMatches, namesKey } from './wordMatch'
 
 export const PALETTE_ISSUES = 6
 export const PALETTE_ISSUES_SEARCHING = 12
@@ -61,34 +62,35 @@ const DELETE_ISSUE: Command = { id: 'delete-issue', label: 'Delete issue', icon:
 
 /** The rows of "Waiting for you" that the query keeps: each one only when its count is above zero, and then only if its label matches. */
 export function waitingRows({ decisions, mentions }: Waiting, query: string): WaitingRow[] {
-  const q = query.toLowerCase().trim()
   const rows: WaitingRow[] = [
     ...(decisions > 0 ? [{ key: 'waiting-decisions' as const, label: decisions === 1 ? '1 open decision' : `${decisions} open decisions`, to: path.decisions() }] : []),
     ...(mentions > 0 ? [{ key: 'waiting-mentions' as const, label: mentions === 1 ? '1 unread mention' : `${mentions} unread mentions`, to: path.inbox() }] : []),
   ]
-  return rows.filter((row) => !q || row.label.toLowerCase().includes(q))
+  const found = new Set(bestMatches(rows, query, (row) => row.label))
+  return rows.filter((row) => found.has(row))
 }
 
 /** A saved view as the palette finds it: its row names the project too. */
 export type ViewRow = { view: View; project: Project }
 
 /**
- * The saved views that have every word of the query in their name, their project's name or its key. None before something
- * is typed. The views of the current project come first, then the others as the Projects group lists their projects.
+ * The saved views the query matches over their project's key and name and their own. None before something is typed.
+ * The views of the current project come first, then the best match, then the order of the projects as the Projects group lists them.
  */
 function viewRows(r: Replica, query: string, projectId: string | null | undefined, memberId: string): ViewRow[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  if (!words.length) return []
-  const listed = projectsPersonalFirst(r, memberId)
-  const current = listed.filter((p) => p.id === projectId)
-  return [...current, ...listed.filter((p) => p.id !== projectId)].flatMap((project) =>
-    projectViews(r, project.id)
-      .filter((view) => {
-        const fields = [view.name, project.name, project.key].map((f) => f.toLowerCase())
-        return words.every((word) => fields.some((f) => f.includes(word)))
-      })
-      .map((view) => ({ view, project })),
-  )
+  if (!query.trim()) return []
+  const rows = projectsPersonalFirst(r, memberId).flatMap((project) => projectViews(r, project.id).map((view) => ({ view, project })))
+  const found = bestMatches(rows, query, ({ view, project }) => `${project.key} ${project.name} ${view.name}`)
+  // A stable sort: within each half the best match stays first.
+  return found.sort((a, b) => Number(b.project.id === projectId) - Number(a.project.id === projectId))
+}
+
+/** The issues the query matches over their key, project name and title: an exact key first, then the best match, then the latest. */
+function issueRows(r: Replica, query: string): Issue[] {
+  const latest = issuesOf(r).sort((a, b) => b.updated_at - a.updated_at)
+  if (!query.trim()) return latest.slice(0, PALETTE_ISSUES)
+  const found = bestMatches(latest, query, (i) => `${i.key} ${r.projects[i.project_id]?.name ?? ''} ${i.title}`)
+  return found.sort((a, b) => Number(namesKey(query, b.key)) - Number(namesKey(query, a.key))).slice(0, PALETTE_ISSUES_SEARCHING)
 }
 
 /**
@@ -98,21 +100,13 @@ function viewRows(r: Replica, query: string, projectId: string | null | undefine
  * "Create epic" and the project's pages only inside a project (`projectId`).
  */
 export function paletteResults(r: Replica, query: string, openIssue?: string | null, projectId?: string | null, memberId = '', waiting: Waiting = NOTHING_WAITING) {
-  const q = query.toLowerCase().trim()
+  const typed = !!query.trim()
   const issueOpen = !!openIssue && !!r.issues[openIssue]
   const offered = [...pages(memberId), ...(projectId ? projectPages(projectId) : []), ...CREATE, ...(projectId ? [CREATE_EPIC] : []), ...(issueOpen ? [...EDIT_ISSUE, ADD_SUB_ISSUE, DELETE_ISSUE] : [])]
-  const commands = offered.filter((c) => (q ? c.label.toLowerCase().includes(q) : !c.searchOnly))
-  const waitingFound = waitingRows(waiting, q)
-  const projects = q
-    ? projectsPersonalFirst(r, memberId).filter((p) => p.name.toLowerCase().includes(q) || p.key.toLowerCase().includes(q))
-    : []
-  const issues = issuesOf(r)
-    .filter((i) => !q || i.key.toLowerCase().includes(q) || i.title.toLowerCase().includes(q))
-    .sort((a, b) => b.updated_at - a.updated_at)
-    .slice(0, q ? PALETTE_ISSUES_SEARCHING : PALETTE_ISSUES)
-  const members = Object.values(r.members).filter((m) => q && !m.revoked_at && m.name.toLowerCase().includes(q))
-  const views = viewRows(r, query, projectId, memberId)
-  return { waiting: waitingFound, commands, projects, views, issues, members }
+  const commands = bestMatches(offered.filter((c) => typed || !c.searchOnly), query, (c) => c.label)
+  const projects = typed ? bestMatches(projectsPersonalFirst(r, memberId), query, (p) => `${p.key} ${p.name}`) : []
+  const members = typed ? bestMatches(Object.values(r.members).filter((m) => !m.revoked_at), query, (m) => m.name) : []
+  return { waiting: waitingRows(waiting, query), commands, projects, views: viewRows(r, query, projectId, memberId), issues: issueRows(r, query), members }
 }
 
 export type PaletteSection =

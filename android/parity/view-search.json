@@ -24,9 +24,9 @@
   {"name": "each word may match something else", "query": "zir bugs", "current": null, "found": ["v_zir_bugs"]},
   {"name": "words in any order, with space around them", "query": "  week   zirk ", "current": null, "found": ["v_zir_mine"]},
   {"name": "every word has to match", "query": "bugs operations", "current": null, "found": []},
-  {"name": "a word does not run over two fields", "query": "zirkularbugs", "current": null, "found": []},
-  {"name": "without a current project: the reader's own first, then as the projects are listed", "query": "a", "current": null, "found": ["v_own_later", "v_ops_oncall", "v_web_bugs", "v_zir_bugs", "v_zir_mine"]},
-  {"name": "the current project's views first", "query": "a", "current": "p_zir", "found": ["v_zir_bugs", "v_zir_mine", "v_own_later", "v_ops_oncall", "v_web_bugs"]},
-  {"name": "a current project that is not there changes nothing", "query": "bugs", "current": "p_gone", "found": ["v_web_bugs", "v_zir_bugs"]}
+  {"name": "a chain of word starts runs from one field to the next", "query": "zirkularbugs", "current": null, "found": ["v_zir_bugs"]},
+  {"name": "without a current project: the best match first, ties as the projects are listed", "query": "a", "current": null, "found": ["v_own_later", "v_web_bugs", "v_ops_oncall", "v_zir_bugs", "v_zir_mine"]},
+  {"name": "the current project's views first", "query": "a", "current": "p_zir", "found": ["v_zir_bugs", "v_zir_mine", "v_own_later", "v_web_bugs", "v_ops_oncall"]},
+  {"name": "a current project that is not there changes nothing", "query": "bugs", "current": "p_gone", "found": ["v_zir_bugs", "v_web_bugs"]}
  ]
 }

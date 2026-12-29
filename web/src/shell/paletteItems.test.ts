@@ -74,7 +74,7 @@ describe('paletteResults', () => {
   it('offers Create epic only inside a project', () => {
     const r = replica([])
     expect(paletteResults(r, 'epic').commands).toEqual([])
-    expect(paletteResults(r, 'epic', null, 'p').commands.map((c) => c.id)).toEqual(['epics', 'create-epic'])
+    expect(paletteResults(r, 'epic', null, 'p').commands.map((c) => c.id)).toEqual(['create-epic', 'epics'])
   })
 
   it('lists the pages on an empty finder, and keeps the rest for something typed', () => {
@@ -122,7 +122,7 @@ describe('paletteResults', () => {
 
   it('can take the user to Projects and start a new project', () => {
     const ids = (q: string) => paletteResults(replica([]), q).commands.map((c) => c.id)
-    expect(ids('go to projects')).toEqual(['projects'])
+    expect(ids('go to projects')).toEqual(['projects', 'all'])
     expect(ids('create project')).toEqual(['new-project'])
   })
 })
@@ -160,8 +160,8 @@ describe('projects in the palette', () => {
     expect(found('  ')).toEqual([])
   })
 
-  it('puts the personal project first, then the oldest', () => {
-    expect(found('web')).toEqual(['mine', 'old', 'new'])
+  it('puts the best match first, and keeps the personal project then the oldest among those that match alike', () => {
+    expect(found('web')).toEqual(['old', 'mine', 'new'])
   })
 
   it('groups commands, then projects, then issues, then members', () => {
@@ -250,5 +250,44 @@ describe('saved views in the palette', () => {
   it('groups them after Projects and before Issues', () => {
     const withIssue = { ...r, issues: { 'ZIR-1': { ...issue(1, 'Zirkular issue', 1), project_id: 'p_zir' } } }
     expect(paletteSections(paletteResults(withIssue, 'zirkular')).map((s) => s.title)).toEqual(['Projects', 'Views', 'Issues'])
+  })
+})
+
+/** The cases of the word-start matching, which the phone is held to as well. */
+type WordSearch = {
+  projects: Project[]
+  issues: Pick<Issue, 'key' | 'project_id' | 'title' | 'updated_at'>[]
+  views: View[]
+  members: Pick<Member, 'id' | 'name' | 'created_at'>[]
+  waiting: { decisions: number; mentions: number }
+  cases: { name: string; query: string; found: Partial<Record<'waiting' | 'commands' | 'projects' | 'views' | 'issues' | 'members', string[]>> }[]
+}
+const wordSearch = JSON.parse(readFileSync(fileURLToPath(new URL('../../../android/parity/word-search.json', import.meta.url)), 'utf8')) as WordSearch
+const byId = <T extends { id: string }>(rows: T[]) => Object.fromEntries(rows.map((row) => [row.id, row]))
+
+describe('word starts in the palette', () => {
+  const r: Replica = {
+    ...EMPTY_REPLICA,
+    projects: byId(wordSearch.projects),
+    views: byId(wordSearch.views),
+    members: byId(wordSearch.members.map((m) => ({ ...member(m.id, m.name), created_at: m.created_at }))),
+    issues: Object.fromEntries(wordSearch.issues.map((i) => [i.key, { ...issue(Number(i.key.split('-')[1]), i.title, i.updated_at), ...i }])),
+  }
+  const search = (query: string) => paletteResults(r, query, null, null, 'me', wordSearch.waiting)
+
+  it.each(wordSearch.cases)('$name', ({ query, found }) => {
+    const { waiting, commands, projects, views, issues, members } = search(query)
+    expect({
+      waiting: waiting.map((row) => row.label),
+      commands: commands.map((c) => c.label),
+      projects: projects.map((p) => p.id),
+      views: views.map((v) => v.view.id),
+      issues: issues.map((i) => i.key),
+      members: members.map((m) => m.id),
+    }).toEqual({ waiting: [], commands: [], projects: [], views: [], issues: [], members: [], ...found })
+  })
+
+  it('ranks a title that holds the term as typed, punctuation included, above what the letters alone match', () => {
+    expect(search('c++').issues[0]!.key).toBe('CAF-1')
   })
 })
