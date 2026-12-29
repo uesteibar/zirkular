@@ -159,7 +159,6 @@ async fn the_pages_are_filled_in_and_lead_to_each_other() {
     );
     for page in [&propose, &own, &auto] {
         assert!(page.contains(BASE), "{page}");
-        assert!(page.contains(FIRST_LINE), "{page}");
         for left in [
             "{url}",
             "{code}",
@@ -178,6 +177,9 @@ async fn the_pages_are_filled_in_and_lead_to_each_other() {
             assert!(!page.contains(left), "{left} in {page}");
         }
     }
+    // The line is for an issue the agent wrote, or one it starts after a yes.
+    assert!(propose.contains(FIRST_LINE) && auto.contains(FIRST_LINE));
+    assert!(!own.contains(FIRST_LINE), "{own}");
     for page in [&propose, &own] {
         assert!(
             page.contains(&format!("{BASE}/start/{CODE}/auto")),
