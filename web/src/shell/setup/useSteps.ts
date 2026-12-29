@@ -3,7 +3,7 @@ import { useLocation } from 'react-router'
 import { showHistory, useReplica } from '../../replica/store'
 import { useSession } from '../../session'
 import { layerOpen } from '../../ui/layers'
-import { useUi } from '../../ui/state'
+import { isMobile, useUi } from '../../ui/state'
 import { path } from '../routes'
 import { openBoard } from './actions'
 import { keep, keptAt, keptKey, useKept } from './device'
@@ -72,10 +72,15 @@ function useNarrowSidebar(beside: boolean) {
 
 const nothingAsked = (me: string) => !Object.values(useReplica.getState().view.requests).some((r) => r.to === me && r.state === 'pending')
 
-/** Whether the board may take the place of what is on the screen: an Inbox with nothing open, now or once the receipt of the answer goes. */
+/**
+ * Whether the board may take the place of what is on the screen: an Inbox with nothing open, now or once the receipt of the
+ * answer goes. A phone stays on the page of the answered question, so there that page is such an Inbox too.
+ */
 function turnFor(pathname: string, answered: string | undefined, me: string): 'now' | 'later' | 'never' {
-  if (pathname === path.decisions()) return nothingAsked(me) && !layerOpen() ? 'now' : 'later'
-  return pathname === path.decisions(answered) ? 'later' : 'never'
+  const onAnswered = pathname === path.decisions(answered)
+  if (pathname !== path.decisions() && !onAnswered) return 'never'
+  const isDone = (!onAnswered || isMobile()) && nothingAsked(me) && !layerOpen()
+  return isDone ? 'now' : 'later'
 }
 
 /** On the first look the steps just are in the card. The fold draws that card at once to measure it, so not inside an effect. */

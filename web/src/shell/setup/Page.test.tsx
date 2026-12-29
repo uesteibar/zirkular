@@ -300,8 +300,8 @@ describe('the steps, to the end', () => {
     await go('/home/decisions/r1')
     await sees(SENT, { before: ASKED })
     expect(at).toBe('/home/decisions/r1')
+    // A phone stays on the answered question: once the Undo is gone, there is nothing left to read there.
     await sees(SENT)
-    await go('/home/decisions')
     expect(at).toBe(BOARD)
 
     await sees([...ADDED, 'rule'])
