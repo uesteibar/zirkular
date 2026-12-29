@@ -7,7 +7,8 @@ import { Icon } from '../../ui/icons'
 import { menuIsOpen, openMenu } from '../../ui/menu'
 import { AvById } from '../../ui/people'
 import { plainText } from '../../ui/plainText'
-import { isMobile, reducedMotion, usePhone } from '../../ui/state'
+import { columnsClass, useOneColumn } from '../../ui/room'
+import { isMobile, reducedMotion } from '../../ui/state'
 import { abs, rel, useNow } from '../../ui/time'
 import { showUndo } from '../../ui/toast'
 import { IssueBody } from '../Issue'
@@ -61,14 +62,15 @@ function InboxPage({ selKey }: { selKey?: string }) {
   const scope = useNarrowed('inbox', rows, issueKeyOfRow)
   const listed = scope.shown
   const issue = useReplica((s) => (selKey ? s.view.issues[selKey] : undefined))
-  const phone = usePhone()
+  const columns = useRef<HTMLDivElement>(null)
+  const { phone, narrow, single } = useOneColumn(columns)
   // An archived row stays where it was while it collapses.
   const [leaving, setLeaving] = useState<{ row: InboxRow; at: number } | null>(null)
   // Each open of an unread row scrolls to what reached me and flashes it once.
   const [flash, setFlash] = useState<{ key: string; n: number }>({ key: '', n: 0 })
   const opened = useRef<string | undefined>(undefined)
   const listRef = useRef<HTMLDivElement>(null)
-  useKeptScroll(path.inbox(), listRef)
+  useKeptScroll(path.inbox(), listRef, single && !!selKey)
   const selNow = useRef(selKey)
   selNow.current = selKey
 
@@ -253,9 +255,9 @@ function InboxPage({ selKey }: { selKey?: string }) {
 
   return (
     <>
-      <Topbar crumbs={crumbs} back={selKey && phone ? path.inbox() : undefined} right={right} root={!selKey} />
+      <Topbar crumbs={crumbs} back={selKey && single ? path.inbox() : undefined} backInBar={narrow} right={right} root={!selKey} />
       <div className="content">
-        <div className={'inbox nb-inbox' + (selKey ? ' has-sel' : '')}>
+        <div className={columnsClass('inbox nb-inbox', !!selKey, narrow)} ref={columns}>
           <div className="ib-list nb-list" ref={listRef}>
             <SegmentBar segment="mentions" />
             {shown.map((r) => (

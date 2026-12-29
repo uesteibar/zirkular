@@ -498,6 +498,12 @@ code{font:var(--fs-sm)/1 var(--mono);background:var(--hover);border-radius:4px;p
 .empty{display:grid;place-items:center;height:100%;text-align:center;color:var(--t3);padding:40px}
 .empty .i{width:28px;height:28px;color:var(--t4);margin:0 auto 12px;display:block}
 .empty h2{font-size:15px;color:var(--t1);margin:0 0 4px;font-weight:600}
+
+/* One column: a desktop with too little room shows the list or the open item. `ui/room.ts` decides when. */
+.inbox.one{display:block}
+.inbox.one .ib-list{border-right:0;height:100%}
+.inbox.one .ib-detail,.inbox.one.has-sel .ib-list{display:none}
+.inbox.one.has-sel .ib-detail{display:block;height:100%}
 .empty p{margin:0;font-size:var(--fs-md)}
 .empty p.by-touch{display:none}
 @media (hover:none) and (pointer:coarse),(max-width:760px){.empty p.by-key{display:none}.empty p.by-touch{display:block}}

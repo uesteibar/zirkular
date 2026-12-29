@@ -8,7 +8,15 @@ import type { Status } from '../replica/types'
 import { BarSlotsContext } from './barSlots'
 import { OfflineSign } from './OfflineSign'
 
-type Props = { crumbs: ReactNode; right?: ReactNode; back?: string; /** A root tab: on a phone it gets the search button. */ root?: boolean }
+type Props = {
+  crumbs: ReactNode
+  right?: ReactNode
+  /** Where the back arrow leads: always shown on a phone, in the bar of the window only with `backInBar`. */
+  back?: string
+  backInBar?: boolean
+  /** A root tab: on a phone it gets the search button. */
+  root?: boolean
+}
 
 /** The title of a page and its buttons: in the bar of the window, or on a phone in a row at the top of the page. */
 export function Topbar(props: Props) {
@@ -16,7 +24,14 @@ export function Topbar(props: Props) {
   if (!bar) return <PageRow {...props} />
   return (
     <>
-      {bar.title && createPortal(<Crumbs>{props.crumbs}</Crumbs>, bar.title)}
+      {bar.title &&
+        createPortal(
+          <>
+            {props.backInBar && <Back to={props.back} />}
+            <Crumbs>{props.crumbs}</Crumbs>
+          </>,
+          bar.title,
+        )}
       {bar.actions && createPortal(props.right, bar.actions)}
     </>
   )
@@ -30,14 +45,19 @@ function Crumbs({ children }: { children: ReactNode }) {
   )
 }
 
+function Back({ to }: { to?: string }) {
+  if (!to) return null
+  return (
+    <Link className="back" to={to} aria-label="Back">
+      <Icon name="arrow-left" />
+    </Link>
+  )
+}
+
 function PageRow({ crumbs, right, back, root }: Props) {
   return (
     <header className="top">
-      {back && (
-        <Link className="back" to={back} aria-label="Back">
-          <Icon name="arrow-left" />
-        </Link>
-      )}
+      <Back to={back} />
       <Crumbs>{crumbs}</Crumbs>
       <div className="right">
         <OfflineSign at="top" />

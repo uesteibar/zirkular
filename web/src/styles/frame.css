@@ -44,6 +44,9 @@
    three shrink factors are far enough apart that one is done before the next starts. */
 .bar-page{--h-ctl:28px;--hover:#e7e7e8;--sel:#dedee1;--bg:var(--side);flex:1;min-width:0;height:100%;container-type:inline-size;display:flex;align-items:center;padding-right:10px}
 .bar-title{flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center}
+/* The way back to the list, when an open item fills the Inbox. */
+.bar .back{display:grid;place-items:center;flex:none;width:28px;height:28px;margin:0 4px 0 -6px;border-radius:7px;color:var(--t2)}
+.bar .back:hover{background:var(--hover);color:var(--t1)}
 .bar-offline{flex:0 1e10 66px;min-width:14px;margin-left:14px}
 .find{all:unset;box-sizing:border-box;flex:0 1e6 280px;min-width:112px;margin-left:10px;height:28px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border:1px solid var(--line2);border-radius:7px;background:#fff;color:var(--t3);font-size:13px;cursor:text;transition:border-color .12s}
 .find:hover{border-color:var(--t4)}

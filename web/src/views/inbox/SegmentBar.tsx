@@ -64,8 +64,8 @@ export function SegmentBar({ segment }: { segment: Segment }) {
 
 const scrolled = new Map<string, number>()
 
-/** A list comes back scrolled as it was left, for this visit. `key` is the list's own path. */
-export function useKeptScroll(key: string, list: RefObject<HTMLDivElement | null>) {
+/** A list comes back scrolled as it was left, for this visit. `key` is the list's own path, `hidden` whether an item covers it. */
+export function useKeptScroll(key: string, list: RefObject<HTMLDivElement | null>, hidden = false) {
   useLayoutEffect(() => {
     const el = list.current
     if (!el) return
@@ -73,5 +73,5 @@ export function useKeptScroll(key: string, list: RefObject<HTMLDivElement | null
     const keep = () => void scrolled.set(key, el.scrollTop)
     el.addEventListener('scroll', keep, { passive: true })
     return () => el.removeEventListener('scroll', keep)
-  }, [key, list])
+  }, [key, list, hidden])
 }
