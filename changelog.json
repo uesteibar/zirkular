@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.5.0",
+      "date": "2026-12-30",
+      "changes": [
+        {"title": "A guided start", "text": "A new workspace takes you from one line for your agent to its first finished issue, on a computer or a phone."},
+        {"title": "Keyboard shortcuts", "text": "See them all from your profile, or type “shortcuts” in ⌘K."},
+        {"title": "Saved views in ⌘K", "text": "Find a view by its name, or all the views of a project."},
+        {"title": "Search with fewer letters", "text": "Type how the words start: “fbau” finds “Fix broken avatar upload”."},
+        {"title": "An Inbox that fits narrow windows", "text": "When there is no room for two columns, it shows one thing at a time."}
+      ],
+      "fixes": true
+    },
+    {
       "version": "0.4.0",
       "date": "2026-12-29",
       "changes": [
