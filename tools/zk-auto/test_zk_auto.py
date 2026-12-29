@@ -1117,6 +1117,16 @@ class WakeTests(ZkAutoCase):
         self.assertIn('answered request r_3: approved with edits', prompt)
         self.assertIn('answered request r_4: "Neither, ship Friday"', prompt)
 
+    def test_a_wake_waits_for_a_free_slot(self):
+        self.board.add_issue("ZIR-3", status="in_progress", claim=self.claim("ZIR-3"))
+        self.live_run("ZIR-3")  # takes the only slot
+        self.board.add_event("ZIR-2", "comment.created", body="One more thing")
+        status = self.zk("status", "--profile", PROFILE, "--max-running", "1")
+        self.assertIn(f"queued wake {named('ZIR-2')}:", status.stdout)
+        run = self.once("--max-running", "1")
+        self.assertEqual(run.pids, [])
+        self.assertIn(f"waiting for a free slot (limit 1): wake {named('ZIR-2')}", run.stdout)
+
     def test_events_wait_while_a_turn_of_that_session_is_live(self):
         run = self.live_run("ZIR-2")
         self.board.add_event("ZIR-2", "comment.created", body="One more thing")
@@ -1666,6 +1676,18 @@ class UsageLimitTests(ZkAutoCase):
         self.assertFalse((self.state_dir / "limit.json").exists())
         self.assertEqual(len(self.renewals("ZIR-2")), 1)
         self.assertEqual(len(self.comments()), 1)
+
+    def test_a_saved_turn_with_a_claim_waits_for_a_free_slot(self):
+        self.hit()
+        self.end_wait()
+        self.board.add_issue("ZIR-3", status="in_progress", claim=self.claim("ZIR-3"))
+        self.live_run("ZIR-3")  # takes the only slot
+        status = self.zk("status", "--profile", PROFILE, "--max-running", "1")
+        self.assertIn(f"retry {named('ZIR-1')}: queued (limit)", status.stdout)
+        run = self.once("--max-running", "1")
+        self.assertEqual(run.pids, [])
+        self.assertIn(f"waiting for a free slot (limit 1): retry {named('ZIR-1')}", run.stdout)
+        self.assertTrue(self.retry_file().exists())
 
     def test_a_second_limit_extends_the_wait_and_says_nothing_new(self):
         started = time.time()
