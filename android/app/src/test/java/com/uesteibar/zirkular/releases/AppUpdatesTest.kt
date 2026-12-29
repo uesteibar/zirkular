@@ -27,7 +27,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-private const val DAY = 24 * 60 * 60 * 1000L
+private const val HOUR = 60 * 60 * 1000L
 private const val SOON_MS = 5_000L
 
 class AppUpdatesTest {
@@ -37,7 +37,7 @@ class AppUpdatesTest {
     private val prefs by lazy { TestPrefs(File(folder.root, "p.preferences_pb")) }
     private val downloads by lazy { File(folder.root, "updates") }
     private val apk = ByteArray(300_000) { (it % 251).toByte() }
-    private var now = 1_000 * DAY
+    private var now = 1_000 * HOUR
 
     @Before
     fun start() = server.start()
@@ -79,7 +79,7 @@ class AppUpdatesTest {
     }
 
     @Test
-    fun `it asks once in 24 hours, and a restart does not ask again`() = runBlocking {
+    fun `it asks once an hour, and a restart does not ask again`() = runBlocking {
         publish()
         val first = app()
         first.askIfDue()
@@ -87,7 +87,7 @@ class AppUpdatesTest {
         first.askIfDue()
 
         prefs.restart()
-        now += DAY - 1
+        now += HOUR - 1
         val second = app()
         assertEquals("known without asking", "0.15.0", second.offered())
         second.askIfDue()
@@ -103,7 +103,7 @@ class AppUpdatesTest {
     @Test
     fun `a clock that went back does not stop it`() = runBlocking {
         told()
-        now -= 30 * DAY
+        now -= 2 * HOUR
         publish("0.16.0")
         app().askIfDue()
         assertEquals(2, server.requestCount)
@@ -116,18 +116,19 @@ class AppUpdatesTest {
     }
 
     @Test
-    fun `a failure is silent, keeps what is known and waits for the next day`() = runBlocking {
+    fun `a failure is silent, keeps what is known and waits for the next hour`() = runBlocking {
         val app = told()
+        now += HOUR
         for (answer in listOf(MockResponse(code = 404), MockResponse(body = "<html>"), MockResponse(body = " ".repeat(65 * 1024) + "{}"))) {
-            now += DAY
             server.enqueue(answer)
             app.askIfDue()
+            now += HOUR - 1
             app.askIfDue()
             assertEquals("0.15.0", app.offered())
+            now += 1
         }
         assertEquals(4, server.requestCount)
         server.close()
-        now += DAY
         app.askIfDue()
         assertEquals("0.15.0", app.offered())
     }
@@ -146,7 +147,7 @@ class AppUpdatesTest {
         val app = told()
         app.hide("0.15.0")
         withTimeout(SOON_MS) { app.offer.first { it == null } }
-        now += DAY
+        now += HOUR
         publish("0.16.0")
         app.askIfDue()
         assertEquals("0.16.0", app.offered())
@@ -157,14 +158,14 @@ class AppUpdatesTest {
         val app = told()
         app.setChecks(false)
         withTimeout(SOON_MS) { app.offer.first { it == null } }
-        now += DAY
+        now += HOUR
         app.askIfDue()
         assertEquals(1, server.requestCount)
 
         publish("0.16.0")
         app.setChecks(true)
         withTimeout(SOON_MS) { app.offer.first { it?.version == "0.16.0" } }
-        assertEquals("turning it on asks when a day has passed", 2, server.requestCount)
+        assertEquals("turning it on asks when an hour has passed", 2, server.requestCount)
     }
 
     @Test
@@ -212,7 +213,7 @@ class AppUpdatesTest {
         val changed = apk.copyOf().also { it[100] = 0 }
         for (bytes in listOf(changed, apk.copyOf(apk.size - 1), apk + 1)) {
             prefs.restart()
-            now += DAY
+            now += HOUR
             val app = told()
             serve(bytes)
             app.get()

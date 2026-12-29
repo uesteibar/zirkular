@@ -134,7 +134,7 @@ and then tells the server the relay endpoint and its public key (`PUT /api/devic
   The rules are the web's (`web/src/shell/news.ts`), held to the same cases in `parity/whats-new.json`. What was seen is
   kept per phone, and a sign-in marks all of it as seen.
 - **A newer version** (`releases/AppUpdates.kt`): a release build reads `android.json`
-  ([docs/deploy.md](../docs/deploy.md#the-android-app)) from GitHub when it comes to the front, at most once in 24 hours.
+  ([docs/deploy.md](../docs/deploy.md#the-android-app)) from GitHub when it comes to the front, at most once an hour.
   A failure counts, and is silent. The request says the app's version and nothing else. *Check for updates* on the
   profile turns it off. A dot on the menu button and a row *Update to X* lead to the sheet.
 - **Getting it:** the APK must be an `https` address of this repository's GitHub releases. It is downloaded to

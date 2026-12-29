@@ -43,7 +43,7 @@ sealed interface Download {
 }
 
 /**
- * Tells of a newer version of the app and downloads it. It asks at most once a day, while the app is in front, and
+ * Tells of a newer version of the app and downloads it. It asks at most once an hour, while the app is in front, and
  * says nothing when that fails. Without a [source] it never asks.
  */
 class AppUpdates(
@@ -84,7 +84,7 @@ class AppUpdates(
         if (offerIn(data.data.first()) == null) withContext(Dispatchers.IO) { file.clear() }
     }
 
-    /** Asks for the newest version, unless it did in the last 24 hours. A failure counts too, and keeps what is known. */
+    /** Asks for the newest version, unless it did in the last hour. A failure counts too, and keeps what is known. */
     suspend fun askIfDue() {
         val source = source ?: return
         var due = false
@@ -152,7 +152,7 @@ class AppUpdates(
     fun forgetFailure() = _download.update { if (it is Download.Failed) Download.Idle else it }
 
     private companion object {
-        const val ASK_AGAIN_MS = 24 * 60 * 60 * 1000L
+        const val ASK_AGAIN_MS = 60 * 60 * 1000L
         const val ASK_SECONDS = 30L
         val CHECKS = booleanPreferencesKey("update_checks")
         val ASKED_AT = longPreferencesKey("update_asked_at")
