@@ -13,7 +13,8 @@ import { isMobile, useUi } from '../ui/state'
 import { removeIssue } from '../views/removeIssue'
 import { toggleLayout, wayBack } from '../views/saved/page'
 import { isCopyLinkChord } from './copyLinkChord'
-import { openIssueMenu, type IssueMenuKind } from './issueMenus'
+import { GO_TO, PROPERTY_KEYS, TOGGLE_SIDEBAR_KEY } from './keyBindings'
+import { openIssueMenu } from './issueMenus'
 import { isAt, issueAt, issuesPageAt, path, projectAt, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
 import { chordPlace, placeOf } from './workspaceKeys'
@@ -21,8 +22,6 @@ import { openWorkspaceAt } from './WorkspaceSwitcher'
 import { propertyAnchor } from './propertyAnchor'
 
 const GO_WINDOW_MS = 900
-const TOGGLE_SIDEBAR_KEY = '['
-const PROPERTY_KEYS: Record<string, IssueMenuKind> = { s: 'status', a: 'assignee', l: 'labels', e: 'epic' }
 const TYPING = /^(input|textarea|select)$/i
 /** Where ⌘B is bold, also in the code of a text, which has none. */
 const EDITOR = '[contenteditable="true"]'
@@ -76,9 +75,6 @@ function takeChord(e: KeyboardEvent): boolean {
 
 /** Pages that handle their own keys, Esc included. */
 const OWN_KEYS = [ROUTE.decisions, ROUTE.inbox]
-
-/** Where a key leads after G. */
-const GO_TO: Partial<Record<string, () => string>> = { d: () => path.decisions(), i: () => path.inbox(), p: () => path.pulse, m: () => path.my }
 
 /** The layout of the page on screen; on another page of the project, that of its All issues. */
 const swapLayout = (pathname: string, project: string) => toggleLayout(issuesPageAt(pathname) ?? { projectId: project, viewId: null })
@@ -139,7 +135,7 @@ export function useGlobalKeys() {
       if (goPending.current) {
         goPending.current = false
         const page = GO_TO[e.key]
-        if (page) void navigate(page())
+        if (page) void navigate(page.page())
         const place = placeOf(e)
         if (place !== null) {
           // Decisions and the Inbox listen on the window: a digit there answers the request on the page.

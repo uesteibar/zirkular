@@ -22,11 +22,17 @@ export function chordOf(e: Keys, mac: boolean): ChordKind | null {
   return found ?? null
 }
 
+export type Mods = { mod?: boolean; shift?: boolean; alt?: boolean }
+
+/** A key with its modifiers as the keyboard shows them: ⌘⇧A on a Mac, Ctrl+Shift+A elsewhere. `mod` is ⌘ or Ctrl. */
+export function modChord(mac: boolean, key: string, { mod = false, shift = false, alt = false }: Mods = {}): string {
+  if (mac) return `${mod ? '⌘' : ''}${shift ? '⇧' : ''}${alt ? '⌥' : ''}${key}`
+  return `${mod ? 'Ctrl+' : ''}${shift ? 'Shift+' : ''}${alt ? 'Alt+' : ''}${key}`
+}
+
 export function chordLabel(kind: ChordKind, mac: boolean): string {
   const { key, shift } = PROPERTY_CHORDS[kind]
-  const name = key.toUpperCase()
-  if (mac) return `⌘${shift ? '⇧' : ''}${name}`
-  return `Ctrl+${shift ? 'Shift+' : ''}${name}`
+  return modChord(mac, key.toUpperCase(), { mod: true, shift })
 }
 
 type Press = {
