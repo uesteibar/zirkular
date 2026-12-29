@@ -1,6 +1,7 @@
 //! The in-app updater: what it says and when it says nothing.
 
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 #[cfg(in_app_updates)]
 mod macos;
@@ -10,6 +11,8 @@ pub use macos::{check, start};
 /// The way out when the app cannot update itself.
 const RELEASES: &str = "https://github.com/uesteibar/zirkular/releases";
 const RESTART: &str = "Zirkular restarts to finish the update.";
+/// How old the last look is before the window's focus brings another.
+const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// What a dialog says.
 #[derive(Debug, PartialEq, Eq)]
@@ -73,6 +76,46 @@ pub fn next<U, E>(found: Result<Option<U>, E>, asked: bool, current: &str) -> Op
                 format!("Check your connection and try again. Releases are at {RELEASES}"),
             ))
         }),
+    }
+}
+
+/// What this run remembers of its checks.
+#[derive(Default)]
+pub struct Looks(Mutex<Seen>);
+
+#[derive(Default)]
+struct Seen {
+    /// The wall clock, so that the time asleep counts.
+    last: Option<SystemTime>,
+    /// The version last answered with "Later".
+    later: Option<String>,
+}
+
+impl Looks {
+    /// Whether it is time to look without being asked.
+    pub fn due(&self, now: SystemTime) -> bool {
+        // An error is a clock set back since the last look.
+        self.seen().last.is_none_or(|last| {
+            now.duration_since(last)
+                .map_or(true, |since| since >= LOOK_AGAIN_AFTER)
+        })
+    }
+
+    pub fn looked(&self, now: SystemTime) {
+        self.seen().last = Some(now);
+    }
+
+    pub fn later(&self, version: &str) {
+        self.seen().later = Some(version.into());
+    }
+
+    /// A version put off is offered again only to who asks.
+    pub fn offers(&self, version: &str, asked: bool) -> bool {
+        asked || self.seen().later.as_deref() != Some(version)
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.0.lock().expect("the update lock is poisoned")
     }
 }
 
@@ -215,5 +258,32 @@ mod tests {
         assert!(gate.enter(true).is_none());
         drop(turn);
         assert!(gate.enter(true).is_some());
+    }
+
+    #[test]
+    fn the_app_looks_again_an_hour_after_the_last_look() {
+        let looks = Looks::default();
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(looks.due(start), "it has never looked");
+        looks.looked(start);
+        for (later, due) in [(0, false), (3599, false), (3600, true), (86_400, true)] {
+            assert_eq!(
+                looks.due(start + Duration::from_secs(later)),
+                due,
+                "{later}"
+            );
+        }
+        // A clock set back would otherwise put the next look off for as long.
+        assert!(looks.due(start - Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_version_answered_with_later_is_offered_again_only_when_asked() {
+        let looks = Looks::default();
+        assert!(looks.offers("1.2.3", false));
+        looks.later("1.2.3");
+        assert!(!looks.offers("1.2.3", false));
+        assert!(looks.offers("1.2.3", true));
+        assert!(looks.offers("1.2.4", false), "a newer one");
     }
 }

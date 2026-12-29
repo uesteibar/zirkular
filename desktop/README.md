@@ -22,9 +22,11 @@ The page comes from the server you choose. The web app is the only interface.
 
 ## Update
 
-- Mac app from a release: it looks for a newer release when it starts, and says what is new in it.
-  - **Update and restart** installs it. **Later** asks again at the next start.
-  - **Zirkular → Check for updates…** looks now.
+- Mac app from a release: it looks for a newer release and says what is new in it.
+  - It looks when it starts, and when the window gets the focus an hour or more after the last look.
+  - **Update and restart** installs it.
+  - **Later** asks again at the next start. Until then, only a newer version is offered.
+  - **Zirkular → Check for updates…** looks now, and offers what it finds.
   - It can only update a copy it can write to, so run it from Applications, not from the dmg.
   - If an update fails, get it from [Releases](https://github.com/uesteibar/zirkular/releases).
 - Built from source: it has no updater. Quit it, `git pull`, `just desktop-install`.

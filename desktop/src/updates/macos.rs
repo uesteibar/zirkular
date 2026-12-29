@@ -3,13 +3,13 @@
 //! `tauri-plugin-dialog`: it replaces `window.confirm` and `window.alert` in every page,
 //! the server's included.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, WindowEvent};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
-use super::{download_failed, install_failed, next, offer, Gate, Message, Next};
+use super::{download_failed, install_failed, next, offer, Gate, Looks, Message, Next};
 
 const UPDATE: &str = "Update and restart";
 const LATER: &str = "Later";
@@ -17,12 +17,28 @@ const LATER: &str = "Later";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// Sets the updater up and looks for a newer version.
+/// Sets the updater up and looks for a newer version, now and when the window gets the focus
+/// after a while.
 pub fn start<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     app.plugin(tauri_plugin_updater::Builder::new().build())?;
     app.manage(Gate::default());
+    app.manage(Looks::default());
+    look_on_focus(app);
     check(app, false);
     Ok(())
+}
+
+fn look_on_focus<R: Runtime>(app: &AppHandle<R>) {
+    let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) else {
+        return;
+    };
+    let app = app.clone();
+    window.on_window_event(move |event| {
+        let focused = matches!(event, WindowEvent::Focused(true));
+        if focused && app.state::<Looks>().due(SystemTime::now()) {
+            check(&app, false);
+        }
+    });
 }
 
 /// Looks for a newer version without making the caller wait. `asked`: the person chose
@@ -38,6 +54,8 @@ pub fn check<R: Runtime>(app: &AppHandle<R>, asked: bool) {
         let Some(turn) = gate.enter(asked) else {
             return;
         };
+        let looks = app.state::<Looks>();
+        looks.looked(SystemTime::now());
         let found = find(&app).await;
         match &found {
             Ok(Some(_)) => {}
@@ -45,8 +63,13 @@ pub fn check<R: Runtime>(app: &AppHandle<R>, asked: bool) {
             Err(e) => eprintln!("cannot check for updates: {e}"),
         }
         let current = app.package_info().version.to_string();
-        match next(found, turn.answer(), &current) {
-            Some(Next::Offer(update)) => update_if_wanted(&app, update).await,
+        let asked = turn.answer();
+        match next(found, asked, &current) {
+            Some(Next::Offer(update)) if looks.offers(&update.version, asked) => {
+                update_if_wanted(&app, update).await;
+            }
+            // Put off with "Later", and nobody asked.
+            Some(Next::Offer(_)) => {}
             Some(Next::Say(message)) => {
                 show(&app, message, MessageButtons::Ok).await;
             }
@@ -67,6 +90,7 @@ async fn update_if_wanted<R: Runtime>(app: &AppHandle<R>, mut update: Update) {
     let question = offer(&version, update.body.as_deref());
     let chosen = show(app, question, buttons).await;
     if chosen != MessageDialogResult::Custom(UPDATE.into()) {
+        app.state::<Looks>().later(&version);
         return;
     }
     // The plugin does not carry the check's limit over to the download.
