@@ -13,9 +13,9 @@ const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 /** Headless Chromium ignores the emulation of hover and pointer; these settings are read. */
 const MOUSE = "primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
-const TOUCH = "primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2";
+export const TOUCH = "primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2";
 
-function chromium() {
+export function chromium() {
   const named = process.env.ZK_CHROMIUM;
   const path = named ?? [...(process.env.PATH ?? "").split(delimiter).flatMap((d) => NAMES.map((n) => join(d, n))), ...MAC].find((f) => existsSync(f));
   if (!path || !existsSync(path))
@@ -23,7 +23,7 @@ function chromium() {
   return path;
 }
 
-async function playwright() {
+export async function playwright() {
   if (!existsSync(join(import.meta.dirname, "node_modules/playwright-core"))) {
     say("installing playwright-core...");
     run("npm", ["ci"], import.meta.dirname);
