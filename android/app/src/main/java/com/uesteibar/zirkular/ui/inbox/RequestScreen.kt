@@ -89,8 +89,6 @@ import com.uesteibar.zirkular.ui.files.PictureViewer
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
-import com.uesteibar.zirkular.ui.editor.EditorState
-import com.uesteibar.zirkular.ui.editor.TableBar
 import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
 import com.uesteibar.zirkular.ui.markdown.codeCopier
 import com.uesteibar.zirkular.ui.pickers.asToaster
@@ -323,7 +321,7 @@ private fun SingleRequestPage(
     // A decision field being written in owns the space above the keyboard: the action bar steps aside, and
     // comes back when the keyboard closes (which also ends the writing) or the focus leaves.
     var writing by remember(request.id) { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<EditorState?>(null) }
+    var editing by remember { mutableStateOf<AnswerWriting?>(null) }
     val focusManager = LocalFocusManager.current
     OnKeyboardClosed(request.id) { if (writing) focusManager.clearFocus() }
 
@@ -495,7 +493,7 @@ private fun SingleRequestPage(
 
                 Spacer(Modifier.height(maxOf(110.dp, with(LocalDensity.current) { barHeight.toDp() })))
             }
-            TableBar(editing, toasts.asToaster())
+            AnswerBar(editing, r, canWrite, toasts.asToaster())
         }
 
         // Floating action bar at bottom when pending for me
@@ -587,7 +585,7 @@ private fun BundleRequestPage(
         )
     }
     var sendingId by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<EditorState?>(null) }
+    var editing by remember { mutableStateOf<AnswerWriting?>(null) }
     var openMedia by remember { mutableStateOf<OpenMedia?>(null) }
     var markdownPic by remember { mutableStateOf<IssueFile?>(null) }
 
@@ -885,7 +883,7 @@ private fun BundleRequestPage(
 
             Spacer(Modifier.height(48.dp))
         }
-        TableBar(editing, toasts.asToaster())
+        AnswerBar(editing, r, canWrite, toasts.asToaster())
     }
 
     openMedia?.let { om ->
@@ -931,7 +929,7 @@ private fun BundleLineRow(
     onSend: () -> Unit,
     onDecide: (approved: Boolean) -> Unit,
     onReopen: () -> Unit,
-    onWriting: (EditorState?) -> Unit,
+    onWriting: (AnswerWriting?) -> Unit,
     onOpenMedia: (key: String, swipe: Boolean) -> Unit,
 ) {
     val c = Zk.colors

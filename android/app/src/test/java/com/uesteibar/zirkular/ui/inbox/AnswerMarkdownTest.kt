@@ -13,6 +13,8 @@ import com.uesteibar.zirkular.ui.drafts.SentDrafts
 import com.uesteibar.zirkular.ui.editor.BlockInput
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.LEAD
+import com.uesteibar.zirkular.ui.editor.SlashCommand
+import com.uesteibar.zirkular.ui.editor.TriggerKind
 import com.uesteibar.zirkular.ui.editor.typed
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -25,6 +27,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 private fun request(blocks: String) = AgentRequest(
@@ -46,7 +49,7 @@ private fun answered(r: AgentRequest, values: String? = null, words: String? = n
     r.copy(answer = Answer(values = values?.let { Json.parseToJsonElement(it).jsonObject }, words = words, at = 2_000L, by = "ada"))
 
 /** An answer's editor with the caret in its one field, as a tap on the field leaves it. */
-private fun answerEditor(scope: TestScope): EditorState = tapped(EditorState("", scope))
+private fun answerEditor(scope: TestScope): EditorState = tapped(EditorState("", scope, mentions = false))
 
 private fun tapped(editor: EditorState): EditorState {
     val block = editor.doc.blocks.single()
@@ -113,6 +116,28 @@ class AnswerMarkdownTest {
         val editor = answerEditor(this)
         type(editor, "Use **Postgres** for *now*\n- one\ntwo\n\n`ok`")
         assertEquals("Use **Postgres** for *now*\n\n- one\n- two\n\n`ok`", writtenMarkdown(editor))
+    }
+
+    @Test
+    fun `what the formatting row and its menu make goes as Markdown, and an at sign is only a letter`() = runTest {
+        val made = mapOf(
+            SlashCommand.Heading to "## it", SlashCommand.Checklist to "- [ ] it", SlashCommand.CodeBlock to "```\nit\n```",
+            SlashCommand.Quote to "> it", SlashCommand.Divider to "---\n\nit",
+        )
+        SlashCommand.entries.forEach { command ->
+            val editor = answerEditor(this)
+            type(editor, "/")
+            assertEquals(TriggerKind.Slash, editor.trigger?.trigger?.kind)
+            editor.slash(command)
+            runCurrent()
+            settle(editor)
+            type(editor, "it")
+            assertEquals(made[command], writtenMarkdown(editor))
+        }
+        val editor = answerEditor(this)
+        type(editor, "ask @ad")
+        assertNull(editor.trigger)
+        assertEquals("ask @ad", writtenMarkdown(editor))
     }
 
     @Test

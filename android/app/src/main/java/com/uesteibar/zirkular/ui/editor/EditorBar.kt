@@ -167,7 +167,7 @@ private fun FormatRow(editor: EditorState, onPicture: (() -> Unit)?) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onPicture != null) Tool(ZkIcons.Image, "Add picture", onPicture)
-        TextTool("@", "Mention") { editor.typeAt() }
+        if (editor.mentions) TextTool("@", "Mention") { editor.typeAt() }
         Tool(ZkIcons.List, "Bulleted list") { editor.toggle(BlockKind.Bullet) }
         Tool(ZkIcons.ListChecks, "Checklist") { editor.toggle(BlockKind.Task) }
         Tool(ZkIcons.Code, "Code block") { editor.toggle(BlockKind.Code) }

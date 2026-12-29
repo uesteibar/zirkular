@@ -47,10 +47,11 @@ fun writtenMarkdown(editor: EditorState): String =
 
 /**
  * An answer, or an epic's description, written in the app's editor, inside the box of a field: Markdown in, Markdown
- * out, with no `@` list. It takes pictures only with [pictures], from a paperclip in its corner. [id] names the field: its editor, with its own undo, lives as long as it does. A [value] from
- * elsewhere (Undo, an answer that did not go) replaces what the editor shows. While it is not [enabled], the text
- * reads as it will be sent. [onWriting] gets the editor while it has the caret, for the page's table bar.
- * [focusOnOpen] puts the caret at the end of the text when the field appears.
+ * out, with no `@` list. It takes pictures only with [pictures], from a paperclip in its corner. [id] names the
+ * field: its editor, with its own undo, lives as long as it does. A [value] from elsewhere (Undo, an answer that did
+ * not go) replaces what the editor shows. While it is not [enabled], the text reads as it will be sent. [onWriting]
+ * gets the editor while it has the caret, for the page's bar above the keyboard. [focusOnOpen] puts the caret at the
+ * end of the text when the field appears.
  */
 @Composable
 internal fun AnswerEditorField(
@@ -107,7 +108,7 @@ internal fun AnswerEditorField(
 @Composable
 private fun rememberFieldEditor(id: String, value: String, onChange: (String) -> Unit): EditorState {
     val scope = rememberCoroutineScope()
-    val editor = remember(id) { EditorState(value, scope) }
+    val editor = remember(id) { EditorState(value, scope, mentions = false) }
     val shown = remember(id) { arrayOf(value) }
     SideEffect {
         editor.onChange = {

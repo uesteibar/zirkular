@@ -44,8 +44,9 @@ private class Paste(val before: Edit, val after: Edit, var undone: Boolean = fal
 /**
  * The text being edited: the blocks, the field of each, who has the caret and what is being typed.
  * [onChange] gets the Markdown whenever the writer changed it (never when it was only loaded).
+ * Without [mentions], an `@` is only a letter.
  */
-class EditorState(initial: String, private val scope: CoroutineScope) {
+class EditorState(initial: String, private val scope: CoroutineScope, val mentions: Boolean = true) {
     var doc by mutableStateOf(shown(EditorDoc.parse(initial)))
         private set
     var focusedId by mutableStateOf<Long?>(null)
@@ -182,7 +183,7 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         }
         val state = fields[id] ?: return
         trigger = if (focusedId == id && state.selection.collapsed) {
-            triggerIn(was.withText(text), caret)?.let { ActiveTrigger(id, it, caret) }
+            triggerIn(was.withText(text), caret)?.takeIf { mentions || it.kind != TriggerKind.Mention }?.let { ActiveTrigger(id, it, caret) }
         } else {
             null
         }

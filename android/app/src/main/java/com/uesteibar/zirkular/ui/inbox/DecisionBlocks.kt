@@ -340,7 +340,7 @@ private fun DemoBlockCard(
 }
 
 /**
- * Answer controls for a pending request (all 8 answer block types + own words / note). [onWriting] gets the editor
+ * Answer controls for a pending request (all 8 answer block types + own words / note). [onWriting] gets the field
  * that has the caret, or null once none has. While a picture is [uploading], a lone choice is picked and not sent.
  */
 @Composable
@@ -357,7 +357,7 @@ fun AnswerControlsColumn(
     onDraftChange: ((DecisionDraft) -> DecisionDraft) -> Unit,
     onDirectPickChoice: (blockId: String, optionId: String) -> Unit,
     onOpenOptionMedia: (OptionRef) -> Unit,
-    onWriting: (EditorState?) -> Unit,
+    onWriting: (AnswerWriting?) -> Unit,
     uploading: Boolean,
     pictures: (block: String?) -> FieldPictures,
     modifier: Modifier = Modifier,
@@ -372,6 +372,8 @@ fun AnswerControlsColumn(
     var wordsOpen by rememberSaveable(request.id) { mutableStateOf(draft.words.isNotEmpty()) }
 
     fun setBlockValue(id: String, value: BlockValue) = onDraftChange { it.copy(values = it.values + (id to value)) }
+
+    fun writingIn(field: FieldPictures) = { editor: EditorState? -> onWriting(editor?.let { AnswerWriting(it, field.pick) }) }
 
     Column(modifier.fillMaxWidth()) {
         ZkDivider()
@@ -452,7 +454,7 @@ fun AnswerControlsColumn(
                             id = "${request.id}/${block.id}",
                             value = (draft.values[block.id] as? BlockValue.FreeText)?.text.orEmpty(),
                             onChange = { t -> setBlockValue(block.id, BlockValue.FreeText(t)) },
-                            onWriting = onWriting,
+                            onWriting = writingIn(pictures(block.id)),
                             placeholder = block.placeholder ?: "Your answer…",
                             enabled = enabled,
                             minHeight = 96.dp,
@@ -503,7 +505,7 @@ fun AnswerControlsColumn(
                     replica = replica,
                     credentials = credentials,
                     onChange = { words -> onDraftChange { it.copy(words = words) } },
-                    onWriting = onWriting,
+                    onWriting = writingIn(pictures(null)),
                     pictures = pictures(null),
                 )
             }

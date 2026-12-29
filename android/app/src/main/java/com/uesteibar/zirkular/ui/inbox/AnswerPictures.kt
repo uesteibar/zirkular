@@ -13,21 +13,26 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.IssueFile
+import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.mediaKind
+import com.uesteibar.zirkular.ui.components.OnKeyboardClosed
 import com.uesteibar.zirkular.ui.drafts.AnswerDrafts
 import com.uesteibar.zirkular.ui.drafts.AttachingFile
 import com.uesteibar.zirkular.ui.drafts.attach
+import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.PickedFile
 import com.uesteibar.zirkular.ui.editor.UNKNOWN_FILE_TYPE
 import com.uesteibar.zirkular.ui.editor.readPicked
+import com.uesteibar.zirkular.ui.pickers.Toaster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
@@ -56,6 +61,20 @@ class FieldPictures(
     val open: (IssueFile) -> Unit,
     val shownIn: (EditorState) -> (() -> Unit),
 )
+
+/** The field of an answer that has the caret: its [editor], and [pick], its paperclip. */
+class AnswerWriting(val editor: EditorState, val pick: () -> Unit)
+
+/**
+ * The comment box's bar above the keyboard, for the field of an answer that has the caret. Its picture button is the
+ * field's paperclip. Closing the keyboard ends the writing, and the bar goes with it.
+ */
+@Composable
+internal fun AnswerBar(writing: AnswerWriting?, replica: Replica, canWrite: Boolean, toaster: Toaster) {
+    val focus = LocalFocusManager.current
+    OnKeyboardClosed(Unit) { if (writing != null) focus.clearFocus() }
+    EditorBar(writing?.editor.takeIf { canWrite }, replica, onPicture = writing?.pick, toaster = toaster)
+}
 
 /**
  * Puts pictures into the answers of [drafts]. They go up in [scope], which outlives the page, so one still on its way
