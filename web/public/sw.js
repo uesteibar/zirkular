@@ -20,30 +20,32 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+// The page itself: always try the network so a new build shows up, fall back to the cached shell, also when
+// what answers is the error page of a server that failed or of a proxy without it.
+const page = (req) =>
+  fetch(req)
+    .then((res) => {
+      if (res.status >= 500) return shellOr(res)
+      keepAsShell(res)
+      return res
+    })
+    .catch(() => shellOr(Response.error()))
+
+const shellOr = (other) => caches.match('/').then((shell) => shell ?? other)
+
+// Only the app's own page becomes the shell, not a page for agents that someone opened.
+function keepAsShell(res) {
+  if (!res.ok || !res.headers.get('content-type')?.startsWith('text/html')) return
+  const copy = res.clone()
+  void caches.open(CACHE).then((c) => c.put('/', copy))
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request
   const url = new URL(req.url)
   if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith(API_PREFIX)) return
 
-  if (req.mode === 'navigate') {
-    // The page itself: always try the network so a new build shows up, fall back to the cached shell, also when
-    // what answers is the error page of a server that failed or of a proxy without it.
-    const cachedShell = () => caches.match('/')
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.status >= 500) return cachedShell().then((r) => r ?? res)
-          // Only the app's own page becomes the shell, not a page for agents that someone opened.
-          if (res.ok && res.headers.get('content-type')?.startsWith('text/html')) {
-            const copy = res.clone()
-            void caches.open(CACHE).then((c) => c.put('/', copy))
-          }
-          return res
-        })
-        .catch(() => cachedShell().then((r) => r ?? Response.error())),
-    )
-    return
-  }
+  if (req.mode === 'navigate') return event.respondWith(page(req))
 
   // Built files have the hash of their content in the name, so a cached copy is never stale.
   const cacheFirst = url.pathname.startsWith(ASSETS_PREFIX) || SHELL.includes(url.pathname)
