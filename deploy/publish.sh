@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Publishes the server that CI built: the binaries, the Docker image and the channel files that say
-# where they are (docs/deploy.md, "Builds and releases"). Tests: test_publish.sh.
+# where they are; and the Android app's APK (docs/deploy.md, "Builds and releases"). Tests: test_publish.sh.
 #
 #   publish.sh check-tag <tag> <commit>   may this tag release this commit? prints version=1.2.3
 #   publish.sh main <dist>                publish a build of main
 #   publish.sh release <dist>             publish release VERSION
+#   publish.sh android <apk>              publish release VERSION of the Android app
 #
 # <dist> holds amd64/zirkular and arm64/zirkular. `main` and `release` read SHA (the full commit),
 # NUMBER (its commit count), BUILT_AT, GITHUB_REPOSITORY and GH_TOKEN, and want a docker that can
 # push both platforms and is signed in to ghcr.io. A release wants its entry in changelog.json.
+# `android` reads SHA, GITHUB_REPOSITORY and GH_TOKEN, and wants its entry in android/changelog.json.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The fixed release that holds main.json, release.json and the binaries of main.
+# The fixed release that holds main.json, release.json, android.json and the binaries of main.
 BUILDS_TAG=server-builds
 KEPT_MAIN_BUILDS=20
 PLATFORMS=linux/amd64,linux/arm64
@@ -151,15 +153,25 @@ newest_of() {
   awk -v prefix="${2:-}" 'index($0, prefix) == 1' <<<"$1" | sort -V | tail -n 1
 }
 
+# released_with <version> <tag prefix>: every released version with such a tag, and this one.
+released_with() {
+  local released
+  released=$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')
+  printf '%s\n%s\n' "$(sed -nE "s/^$2($VERSION_SHAPE)$/\1/p" <<<"$released")" "$1"
+}
+
+require_version() {
+  [[ $VERSION =~ ^$VERSION_SHAPE$ ]] || fail "VERSION must look like 1.2.3, got $VERSION"
+}
+
 publish_release() {
   local tag="server-v$VERSION" prefix="zirkular-$VERSION" minor=${VERSION%.*} released tags ref entry recent
-  [[ $VERSION =~ ^$VERSION_SHAPE$ ]] || fail "VERSION must look like 1.2.3, got $VERSION"
+  require_version
   # Before anything goes out: a release says what it brings.
   entry=$(tools/changelog.sh notes changelog.json "$VERSION")
   recent=$(tools/changelog.sh recent changelog.json "$VERSION")
   prepare "$prefix"
-  released=$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')
-  released=$(printf '%s\n%s\n' "$(sed -nE "s/^server-v($VERSION_SHAPE)$/\1/p" <<<"$released")" "$VERSION")
+  released=$(released_with "$VERSION" server-v)
   # An older version tagged later must not move `1.2`, `latest` or release.json back.
   tags=("$VERSION")
   [ "$(newest_of "$released" "$minor.")" != "$VERSION" ] || tags+=("$minor")
@@ -185,17 +197,52 @@ Docker image \`$ref\`. The binaries are static Linux builds. See docs/deploy.md.
   gh release upload "$BUILDS_TAG" "$work/release.json" --clobber
 }
 
-publish() { # publish <main|release> <dist>
-  : "${SHA:?}" "${NUMBER:?}" "${BUILT_AT:?}" "${GITHUB_REPOSITORY:?}"
-  image="ghcr.io/${GITHUB_REPOSITORY,,}"
-  dist=$2
+# The app reads android.json to learn of a newer version, and gets the APK from where it says.
+publish_android() { # publish_android <apk>
+  local tag="android-v$VERSION" name="zirkular-$VERSION.apk" released entry recent
+  require_version
+  [ -s "$1" ] || fail "no APK at $1"
+  entry=$(tools/changelog.sh notes android/changelog.json "$VERSION")
+  recent=$(tools/changelog.sh recent android/changelog.json "$VERSION")
+  cp "$1" "$work/$name"
+  if gh release view "$tag" >/dev/null 2>&1; then
+    gh release upload "$tag" "$work/$name" --clobber
+  else
+    # Never "Latest": the Mac app's updater reads releases/latest.
+    gh release create "$tag" "$work/$name" --verify-tag --latest=false --title "Zirkular for Android $VERSION" \
+      --notes "$entry
+
+Signed APK of Zirkular for Android $VERSION."
+  fi
+
+  # An older version tagged later must not move android.json back.
+  released=$(released_with "$VERSION" android-v)
+  [ "$(newest_of "$released")" = "$VERSION" ] || return 0
+  ensure_builds_release
+  # Compact: the app refuses a file over 64 kB (UpdateSource.kt).
+  jq -nc --arg version "$VERSION" --arg url "$(url_of "$tag" "$name")" --argjson releases "$recent" \
+    --arg sha256 "$(sha256sum "$work/$name" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$work/$name")" \
+    '{version: $version, url: $url, sha256: $sha256, size: $size, releases: $releases}' >"$work/android.json"
+  gh release upload "$BUILDS_TAG" "$work/android.json" --clobber
+}
+
+in_workdir() { # in_workdir <command>...: with a temporary folder in $work
+  : "${SHA:?}" "${GITHUB_REPOSITORY:?}"
   work=$(mktemp -d)
   trap 'rm -rf "${work:?}"' EXIT
+  "$@"
+}
+
+publish() { # publish <main|release> <dist>
+  : "${NUMBER:?}" "${BUILT_AT:?}"
+  image="ghcr.io/${GITHUB_REPOSITORY,,}"
+  dist=$2
   "publish_$1"
 }
 
 case "${1:-}" in
   check-tag) check_tag "$2" "$3" ;;
-  main | release) publish "$1" "$2" ;;
-  *) fail "usage: publish.sh check-tag <tag> <commit> | main <dist> | release <dist>" ;;
+  main | release) in_workdir publish "$1" "$2" ;;
+  android) in_workdir publish_android "$2" ;;
+  *) fail "usage: publish.sh check-tag <tag> <commit> | main <dist> | release <dist> | android <apk>" ;;
 esac

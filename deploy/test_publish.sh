@@ -19,12 +19,16 @@ fail() {
   exit 1
 }
 
-mkdir -p "$tmp/stubs" "$repo/deploy" "$repo/tools"
+mkdir -p "$tmp/stubs" "$repo/deploy" "$repo/tools" "$repo/android"
 cp "$root/deploy/publish.sh" "$root/deploy/ci-gate.sh" "$repo/deploy/"
 cp "$root/tools/changelog.sh" "$repo/tools/"
-# The copy's changelog: an entry for every version these tests release.
-jq -n '{releases: ["1.10.0", "1.2.3", "1.2.2", "1.1.9"] | map({version: ., date: "2026-05-01",
-  changes: [{title: "New in \(.)", text: "It does more."}], fixes: true})}' >"$repo/changelog.json"
+# The copy's changelogs: an entry for every version these tests release.
+entries() { # entries <word> <version>...
+  jq -n --arg word "$1" '{releases: $ARGS.positional | map({version: ., date: "2026-05-01",
+    changes: [{title: "\($word) in \(.)", text: "It does more."}], fixes: true})}' --args "${@:2}"
+}
+entries New 1.10.0 1.2.3 1.2.2 1.1.9 >"$repo/changelog.json"
+entries App 0.{15..3}.0 >"$repo/android/changelog.json"
 
 # A release is $ZK_T/releases/<tag>/, an asset is a file in it. $ZK_T/runs/<sha> is what CI says.
 cat >"$tmp/stubs/gh" <<'EOF'
@@ -246,6 +250,62 @@ release 1.10.0
 : >"$tmp/log"
 release 1.11.0
 [ "$status" != 0 ] && grep -q "changelog.json has no entry for 1.11.0" "$tmp/out" || fail "a release with no entry"
+[ ! -s "$tmp/log" ] || fail "and something went out"
+
+# ---- the Android app --------------------------------------------------------------------------
+android() { # android <version>
+  echo "apk of $1" >"$tmp/app.apk"
+  VERSION=$1 SHA=$(commit_of 7) publish android "$tmp/app.apk"
+}
+reset
+main_build 12
+release 1.2.3
+cp -r "$builds" "$tmp/before"
+: >"$tmp/log"
+android 0.14.0
+[ "$status" = 0 ] || fail "releasing the app 0.14.0"
+dir="$tmp/releases/android-v0.14.0" json="$builds/android.json"
+create=$(grep '^create android-v0.14.0 ' "$tmp/log") || fail "its GitHub Release"
+for flag in --latest=false --verify-tag "--title Zirkular for Android 0.14.0"; do
+  [[ $create == *"$flag"* ]] || fail "release flags lack $flag: $create"
+done
+[ "$(cat "$tmp/notes-android-v0.14.0")" = "- **App in 0.14.0**: It does more.
+
+And a bunch of bug fixes.
+
+Signed APK of Zirkular for Android 0.14.0." ] || fail "its notes: $(cat "$tmp/notes-android-v0.14.0")"
+[ "$(cat "$dir/zirkular-0.14.0.apk")" = "apk of 0.14.0" ] || fail "its APK"
+[ "$(field "$json" 'keys_unsorted | join(" ")')" = "version url sha256 size releases" ] || fail "android.json: $(cat "$json")"
+[ "$(field "$json" '"\(.version) \(.url)"')" = "0.14.0 $base/android-v0.14.0/zirkular-0.14.0.apk" ] || fail "where the APK is"
+[ "$(field "$json" .sha256)" = "$(sha256sum "$dir/zirkular-0.14.0.apk" | cut -d' ' -f1)" ] || fail "sha256 of the APK"
+[ "$(field "$json" .size)" = "$(stat -c %s "$dir/zirkular-0.14.0.apk")" ] || fail "size of the APK"
+[ "$(field "$json" '[.releases[].version] | join(" ")')" = "$(echo 0.{14..5}.0)" ] || fail "the newest ten, from this one on"
+[ "$(field "$json" '.releases[0].changes[0].title')" = "App in 0.14.0" ] || fail "with what the app's releases bring"
+[ "$(grep -c ' server-builds ' "$tmp/log")" = 1 ] || fail "it touches one file of the server's builds"
+rm "$json"
+diff -r "$tmp/before" "$builds" >/dev/null || fail "and leaves the server's as they were"
+
+# An older version tagged later is released, and the app is not told of it.
+android 0.15.0
+android 0.14.0
+android 0.9.0
+[ "$status" = 0 ] && [ -e "$tmp/releases/android-v0.9.0/zirkular-0.9.0.apk" ] || fail "releasing the older 0.9.0"
+[ "$(field "$json" .version)" = 0.15.0 ] || fail "android.json went back"
+# A second run of a release goes through, and says what is there now.
+rm "$json"
+android 0.15.0
+[ "$status" = 0 ] && [ "$(field "$json" .version)" = 0.15.0 ] || fail "releasing the app again"
+
+# The server's builds are pruned around it.
+for n in $(seq 201 221); do main_build "$n"; done
+[ "$status" = 0 ] && [ -e "$json" ] && [ ! -e "$builds/$(commit_of 12).json" ] || fail "pruning takes android.json"
+
+# A version without an entry, or an APK that is not there, publishes nothing.
+: >"$tmp/log"
+android 0.16.0
+[ "$status" != 0 ] && grep -q "android/changelog.json has no entry for 0.16.0" "$tmp/out" || fail "an app with no entry"
+VERSION=0.15.0 SHA=$(commit_of 7) publish android "$tmp/nowhere.apk"
+[ "$status" != 0 ] && grep -q "no APK at" "$tmp/out" || fail "no APK"
 [ ! -s "$tmp/log" ] || fail "and something went out"
 
 # ---- which tag may release --------------------------------------------------------------------
