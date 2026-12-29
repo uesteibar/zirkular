@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,7 +23,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -122,17 +122,17 @@ class AppUpdates(
 
     /** Gets the APK of the version on offer. It goes on when the sheet closes. */
     fun get() {
-        val before = downloading
-        if (before?.isActive == true) return
+        // By what is shown, not by the job: that one ends a moment after it said how it went.
+        if (_download.value is Download.Running) return
         _download.value = Download.Running(0f)
+        val before = downloading
         downloading = scope.launch {
             before?.join()
-            try {
-                val offered = offerIn(data.data.first())
-                _download.value = if (offered == null) Download.Idle else fetch(offered)
-            } finally {
-                if (!isActive) _download.value = Download.Idle
-            }
+            val offered = offerIn(data.data.first())
+            _download.value = if (offered == null) Download.Idle else fetch(offered)
+        }.apply {
+            // Also when it was stopped before it began.
+            invokeOnCompletion { if (it is CancellationException) _download.value = Download.Idle }
         }
     }
 

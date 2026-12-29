@@ -2,9 +2,15 @@ package com.uesteibar.zirkular.releases
 
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -43,10 +49,10 @@ class AppUpdatesTest {
     }
 
     /** The app as it starts, on version [running]. */
-    private fun app(running: String = "0.14.0"): AppUpdates {
+    private fun app(running: String = "0.14.0", on: CoroutineContext = EmptyCoroutineContext): AppUpdates {
         val base = server.url("/").toString()
         val source = UpdateSource(base + "android.json", running) { it.startsWith(base) }
-        return AppUpdates(source, prefs.data, OkHttpClient(), downloads, prefs.scope) { now }
+        return AppUpdates(source, prefs.data, OkHttpClient(), downloads, prefs.scope + on) { now }
     }
 
     private fun publish(version: String = "0.15.0", sha256: String = apk.toByteString().sha256().hex(), size: Int = apk.size) =
@@ -64,9 +70,9 @@ class AppUpdatesTest {
         withTimeout(SOON_MS) { download.first { it is T } } as T
 
     /** An app that was told of 0.15.0. */
-    private suspend fun told(sha256: String = apk.toByteString().sha256().hex(), size: Int = apk.size): AppUpdates {
-        publish(sha256 = sha256, size = size)
-        return app().apply {
+    private suspend fun told(on: CoroutineContext = EmptyCoroutineContext): AppUpdates {
+        publish()
+        return app(on = on).apply {
             askIfDue()
             offered()
         }
@@ -231,6 +237,37 @@ class AppUpdatesTest {
         assertEquals(UpdateProblem.Unreachable, app.reaches<Download.Failed>().problem)
         app.forgetFailure()
         assertEquals(Download.Idle, app.download.value)
+        serve(apk)
+        app.get()
+        app.reaches<Download.Ready>()
+        Unit
+    }
+
+    @Test
+    fun `another try counts from the moment a failure shows`() = runBlocking {
+        val app = told()
+        server.enqueue(MockResponse(code = 503))
+        serve(apk)
+        // Unconfined: it runs inside the change of state, before the download that failed has wound up.
+        val again = launch(Dispatchers.Unconfined) {
+            app.download.first { it is Download.Failed }
+            app.get()
+        }
+        app.get()
+        again.join()
+        app.reaches<Download.Ready>()
+        Unit
+    }
+
+    @Test
+    fun `it can be stopped before it has begun`() = runBlocking {
+        val oneThread = Dispatchers.Default.limitedParallelism(1)
+        val app = told(on = oneThread)
+        withContext(oneThread) {
+            app.get()
+            app.cancel()
+        }
+        app.reaches<Download.Idle>()
         serve(apk)
         app.get()
         app.reaches<Download.Ready>()
