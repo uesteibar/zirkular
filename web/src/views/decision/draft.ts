@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import type { AgentRequest, Answer, AnswerBlock, AnswerDraft, BlockValue, ChoiceOption } from '../../replica/types'
-import { useReplica } from '../../replica/store'
+import { settledRequest, useReplica } from '../../replica/store'
 import { plainLines } from '../../ui/plainText'
 import { answerBlocks, approvalOf } from './blocks'
 import { changeCount } from './diff'
@@ -68,9 +68,21 @@ export function forgetDrafts() {
 
 /** Keeps a draft past the screen that holds it: a line that folds, or a request that moves into a bundle. */
 export const rememberDraft = (id: string, d: Draft) => void remembered.set(id, d)
-export const forgetDraft = (id: string) => void remembered.delete(id)
 /** What was remembered for the request, else its starting draft. */
 export const recalledDraft = (r: AgentRequest): Draft => remembered.get(r.id) ?? initialDraft(r)
+
+/**
+ * A draft outlives its send, for the Undo. It goes once the server says its request no longer waits, however it was
+ * closed, and no write of this page on it is under way: an Undo on its way still finds it.
+ */
+export function forgetSettledDrafts() {
+  const s = useReplica.getState()
+  if (!s.caughtUp) return
+  for (const id of remembered.keys()) {
+    const r = settledRequest(s, id)
+    if (r && r.state !== 'pending') remembered.delete(id)
+  }
+}
 
 /**
  * The blocks still missing a value before Send can go. An approval or a draft is never listed:

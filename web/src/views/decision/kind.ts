@@ -36,7 +36,10 @@ export function kindOf(r: AgentRequest): Kind {
   }
 }
 
-/** Everything a request carries to look at. `key` is `v<block index>` or `o:<option id>`. */
+/** The key of an option's picture or demo. Its id alone is not enough: two questions of a request may both have a `1`. */
+export const optionKey = (block: string, option: string) => `o:${block}:${option}`
+
+/** Everything a request carries to look at. `key` is `v<block index>` or an `optionKey`. */
 export type Media =
   /** `src` is the address of a picture that is not a request's own attachment, such as a file on an issue. */
   | { key: string; kind: 'image'; label: string; attachment: string; src?: string }
@@ -56,7 +59,7 @@ export function mediaOf(r: AgentRequest): Media[] {
   for (const b of answerBlocks(r))
     if (b.type === 'variants')
       for (const o of ordered(b.options)) {
-        const key = `o:${o.id}`
+        const key = optionKey(b.id, o.id)
         if (o.demo) out.push({ key, kind: 'demo', label: o.label, attachment: o.demo, frame: o.frame ?? 'desktop', option: o.id })
         else if (o.image) out.push({ key, kind: 'image', label: o.label, attachment: o.image })
       }

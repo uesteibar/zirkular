@@ -4,7 +4,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.ReplicaState
+import com.uesteibar.zirkular.replica.ReplicaWrites
+import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.inbox.DecisionDraft
+import com.uesteibar.zirkular.ui.inbox.toApiAnswerDraft
 import kotlinx.serialization.json.Json
 
 /** The box of the answer to one request: `answer:<request id>`. */
@@ -14,8 +17,8 @@ internal fun isAnswerBox(box: String) = box.startsWith(ANSWER_BOX)
 
 /**
  * The answers [owner] is writing in one workspace, by request id. Each change is on disk as it is made, so
- * leaving the app in any way keeps them. One goes when the server has it, or when the request turns out to be
- * answered or withdrawn. Taken before a sign-out, it writes nothing after it.
+ * leaving the app in any way keeps them. One goes when the request turns out to be answered or withdrawn. Taken
+ * before a sign-out, it writes nothing after it.
  */
 class AnswerDrafts(store: DraftStore, private val owner: ReplicaKey) {
     private val slot = store.slots(owner)
@@ -36,14 +39,18 @@ class AnswerDrafts(store: DraftStore, private val owner: ReplicaKey) {
         slot(ANSWER_BOX + requestId).write(Json.encodeToString(DecisionDraft.serializer(), draft))
     }
 
-    fun remove(requestId: String) {
+    private fun remove(requestId: String) {
         shown.remove(requestId)
         slot(ANSWER_BOX + requestId).write(null)
     }
 
-    /** The server has [sent]: it is no longer a draft, unless a newer one took its place. */
-    fun answerTaken(requestId: String, sent: DecisionDraft) {
-        if (shown[requestId] == sent) remove(requestId)
+    /**
+     * Sends [draft] as the answer to [request], held for the Undo. It stays a draft until the log has the answer
+     * ([settle]): an Undo finds it as it was sent, and so does the page when it does not go.
+     */
+    suspend fun send(writes: ReplicaWrites, request: AgentRequest, draft: DecisionDraft, approved: Boolean? = null): WriteResult<AgentRequest> {
+        this[request.id] = draft
+        return writes.answerRequest(request.id, toApiAnswerDraft(request, draft, approved), hold = true)
     }
 
     /**

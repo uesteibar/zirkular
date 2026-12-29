@@ -5,6 +5,7 @@ import { Icon } from '../ui/icons'
 import { useUi } from '../ui/state'
 import { expiresIn } from '../ui/time'
 import { showToast } from '../ui/toast'
+import { useEscape } from '../ui/useEscape'
 import { useWorkspace } from './workspaces'
 
 type Invite = { link: string; expires_at: number }
@@ -43,11 +44,7 @@ function Invite() {
       .finally(() => open.current && setCreating(false))
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  useEscape(close)
 
   const copy = async () => {
     if (!invite) return

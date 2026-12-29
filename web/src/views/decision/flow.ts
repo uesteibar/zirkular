@@ -41,14 +41,17 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
     if (remember) rememberDraft(r.id, draft)
   }, [remember, r.id, draft])
   const [sent, setSent] = useState<Flow['sent']>(null)
-  // It did not go: the controls take input again, with the answer in them.
+  // It did not go, or it was taken back: the controls take input again, with the answer in them.
   const unsent = useUnsentAnswers((s) => !!s[r.id])
-  useEffect(() => {
-    if (!unsent) return
+  const pending = r.state === 'pending'
+  const takeUp = (again: boolean) => {
+    if (!again) return
     setSent(null)
     setDraft(recalledDraft(r))
-  }, [unsent]) // eslint-disable-line react-hooks/exhaustive-deps
-  /** `from` is the draft that goes: it is kept until the server has it. */
+  }
+  useEffect(() => takeUp(unsent), [unsent]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => takeUp(pending), [pending]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** `from` is the draft that goes: it is kept until the log has it. */
   const deliver = (req: AgentRequest, from: Draft, body: AnswerDraft, approved?: boolean) => {
     rememberDraft(req.id, from)
     setDraft(from)

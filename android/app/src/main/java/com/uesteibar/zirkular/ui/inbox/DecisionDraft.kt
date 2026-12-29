@@ -344,17 +344,30 @@ fun kindOf(r: AgentRequest): RequestKind {
     }
 }
 
+/** An option of a `variants` question. Its id alone is not enough: two questions of a request may both have a `1`. */
+data class OptionRef(val block: String, val option: String) {
+    /** The key of its picture or demo in [mediaOf]. */
+    val mediaKey: String get() = "o:$block:$option"
+}
+
+/** Whether this is the design picked in its question. */
+fun DecisionDraft.hasPicked(o: OptionRef): Boolean = (values[o.block] as? BlockValue.Variants)?.option == o.option
+
+/** Picks it in its question, and in no other. */
+fun DecisionDraft.picking(o: OptionRef): DecisionDraft = copy(values = values + (o.block to BlockValue.Variants(o.option)))
+
 /** Everything a request carries to look at in the full-screen viewer (`web/src/views/decision/kind.ts`). */
 sealed interface MediaItem {
     val key: String
     val label: String
-    val optionId: String?
+    /** The option it shows, when it is one of the designs to pick. */
+    val option: OptionRef?
 
     data class Image(
         override val key: String,
         override val label: String,
         val attachment: String,
-        override val optionId: String? = null,
+        override val option: OptionRef? = null,
     ) : MediaItem
 
     data class Compare(
@@ -364,7 +377,7 @@ sealed interface MediaItem {
         val b: Pane,
         val initialSwipe: Boolean = false,
     ) : MediaItem {
-        override val optionId: String? = null
+        override val option: OptionRef? = null
     }
 
     data class Demo(
@@ -372,7 +385,7 @@ sealed interface MediaItem {
         override val label: String,
         val attachment: String,
         val frame: DemoFrame,
-        override val optionId: String? = null,
+        override val option: OptionRef? = null,
     ) : MediaItem
 }
 
@@ -390,10 +403,10 @@ fun mediaOf(r: AgentRequest): List<MediaItem> {
     }
     for (b in blocks.filterIsInstance<DecisionBlock.Variants>()) {
         for (o in ordered(b.options)) {
-            val key = "o:${o.id}"
+            val option = OptionRef(b.id, o.id)
             when {
-                o.demo != null -> out += MediaItem.Demo(key, o.label, o.demo, o.frame ?: DemoFrame.Desktop, optionId = o.id)
-                o.image != null -> out += MediaItem.Image(key, o.label, o.image, optionId = o.id)
+                o.demo != null -> out += MediaItem.Demo(option.mediaKey, o.label, o.demo, o.frame ?: DemoFrame.Desktop, option)
+                o.image != null -> out += MediaItem.Image(option.mediaKey, o.label, o.image, option)
             }
         }
     }

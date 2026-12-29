@@ -270,15 +270,12 @@ private fun SingleRequestPage(
 
     fun deliver(activeDraft: DecisionDraft, approved: Boolean? = null, directOption: String? = null) {
         if (!canWrite || sending) return
-        val apiDraft = toApiAnswerDraft(request, activeDraft, approved)
         val summary = answerLine(request, activeDraft, approved)
         sending = true
         if (directOption != null) justSentOptionId = directOption
 
         val sentAt = System.currentTimeMillis()
-        // The answer stays a draft until the server has it.
-        uiState.drafts[request.id] = activeDraft
-        val deferred = writeScope.async { writes.answerRequest(request.id, apiDraft, hold = true) }
+        val deferred = writeScope.async { uiState.drafts.send(writes, request, activeDraft, approved) }
 
         scope.launch {
             if (directOption != null) delay(DIRECT_PICK_HOLD_MS)
@@ -296,13 +293,11 @@ private fun SingleRequestPage(
         }
 
         writeScope.launch {
-            when (val res = deferred.await()) {
-                is WriteResult.Ok -> uiState.drafts.answerTaken(request.id, activeDraft)
-                is WriteResult.Refused -> {
-                    sending = false
-                    justSentOptionId = null
-                    onAnswerFailed(request.id, res)
-                }
+            val res = deferred.await()
+            if (res is WriteResult.Refused) {
+                sending = false
+                justSentOptionId = null
+                onAnswerFailed(request.id, res)
             }
         }
     }
@@ -457,7 +452,7 @@ private fun SingleRequestPage(
                                 val next = draft.copy(values = draft.values + (blockId to BlockValue.Choice(optId)))
                                 deliver(next, directOption = optId)
                             },
-                            onOpenOptionMedia = { optId -> openMediaKey("o:$optId", swipe = false) },
+                            onOpenOptionMedia = { openMediaKey(it.mediaKey, swipe = false) },
                             onWriting = { editing = it },
                         )
                     }
@@ -514,21 +509,15 @@ private fun SingleRequestPage(
     }
 
     openMedia?.let { om ->
-        val variantBlock = remember(om.forRequest.blocks) {
-            answerBlocks(om.forRequest).filterIsInstance<DecisionBlock.Variants>().firstOrNull()
-        }
-        val chosen = variantBlock?.let { (draft.values[it.id] as? BlockValue.Variants)?.option }
         MediaViewerDialog(
             items = om.items,
             initialIndex = om.index,
             credentials = creds,
             api = api,
             ticketCache = ticketCache,
-            chosenOptionId = chosen,
-            onPickOption = if (variantBlock != null && request.state == AgentRequest.PENDING && canWrite) {
-                { optId ->
-                    updateDraft(draft.copy(values = draft.values + (variantBlock.id to BlockValue.Variants(optId))))
-                }
+            draft = draft,
+            onPickOption = if (request.state == AgentRequest.PENDING && canWrite) {
+                { updateDraft(draft.picking(it)) }
             } else {
                 null
             },
@@ -629,21 +618,17 @@ private fun BundleRequestPage(
     fun answerLineRequest(req: AgentRequest, draft: DecisionDraft, approved: Boolean? = null) {
         if (!canWrite || sendingId != null) return
         sendingId = req.id
-        val apiDraft = toApiAnswerDraft(req, draft, approved)
-        uiState.drafts[req.id] = draft
-        val deferred = writeScope.async { writes.answerRequest(req.id, apiDraft, hold = true) }
+        val deferred = writeScope.async { uiState.drafts.send(writes, req, draft, approved) }
         sessionSent[req.id] = deferred
         sessionSentAt[req.id] = System.currentTimeMillis()
         sendingId = null
         finishBundleIfDone(listOf(req.id), req.id)
 
         writeScope.launch {
-            when (val res = deferred.await()) {
-                is WriteResult.Ok -> uiState.drafts.answerTaken(req.id, draft)
-                is WriteResult.Refused -> {
-                    sessionSent.remove(req.id)
-                    onAnswerFailed(req.id, res)
-                }
+            val res = deferred.await()
+            if (res is WriteResult.Refused) {
+                sessionSent.remove(req.id)
+                onAnswerFailed(req.id, res)
             }
         }
     }
@@ -667,12 +652,10 @@ private fun BundleRequestPage(
         writeScope.launch {
             var failed: Pair<String, WriteResult.Refused>? = null
             batch.forEach { (reqId, d) ->
-                when (val res = d.await()) {
-                    is WriteResult.Ok -> uiState.drafts.remove(reqId)
-                    is WriteResult.Refused -> {
-                        sessionSent.remove(reqId)
-                        if (failed == null) failed = reqId to res
-                    }
+                val res = d.await()
+                if (res is WriteResult.Refused) {
+                    sessionSent.remove(reqId)
+                    if (failed == null) failed = reqId to res
                 }
             }
             failed?.let { (reqId, res) -> onAnswerFailed(reqId, res) }
@@ -893,22 +876,16 @@ private fun BundleRequestPage(
 
     openMedia?.let { om ->
         val req = om.forRequest
-        val variantBlock = remember(req.blocks) {
-            answerBlocks(req).filterIsInstance<DecisionBlock.Variants>().firstOrNull()
-        }
         val d = uiState.drafts[req.id] ?: initialDraft(req)
-        val chosen = variantBlock?.let { (d.values[it.id] as? BlockValue.Variants)?.option }
         MediaViewerDialog(
             items = om.items,
             initialIndex = om.index,
             credentials = creds,
             api = api,
             ticketCache = ticketCache,
-            chosenOptionId = chosen,
-            onPickOption = if (variantBlock != null && req.state == AgentRequest.PENDING && canWrite) {
-                { optId ->
-                    uiState.drafts[req.id] = d.copy(values = d.values + (variantBlock.id to BlockValue.Variants(optId)))
-                }
+            draft = d,
+            onPickOption = if (req.state == AgentRequest.PENDING && canWrite) {
+                { uiState.drafts[req.id] = d.picking(it) }
             } else {
                 null
             },
@@ -1081,7 +1058,7 @@ private fun BundleLineRow(
                         justSentOptionId = null,
                         onDraftChange = onDraftChange,
                         onDirectPickChoice = onDirectPickChoice,
-                        onOpenOptionMedia = { optId -> onOpenMedia("o:$optId", false) },
+                        onOpenOptionMedia = { onOpenMedia(it.mediaKey, false) },
                         onWriting = onWriting,
                     )
                     InlineRequestActionBar(

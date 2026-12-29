@@ -356,7 +356,7 @@ fun AnswerControlsColumn(
     justSentOptionId: String?,
     onDraftChange: (DecisionDraft) -> Unit,
     onDirectPickChoice: (blockId: String, optionId: String) -> Unit,
-    onOpenOptionMedia: (optionId: String) -> Unit,
+    onOpenOptionMedia: (OptionRef) -> Unit,
     onWriting: (EditorState?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -447,7 +447,7 @@ fun AnswerControlsColumn(
                             api = api,
                             ticketCache = ticketCache,
                             onSelect = { optId -> setBlockValue(block.id, BlockValue.Variants(optId)) },
-                            onOpenMedia = onOpenOptionMedia,
+                            onOpenMedia = { optId -> onOpenOptionMedia(OptionRef(block.id, optId)) },
                         )
                         is DecisionBlock.FreeText -> AnswerEditorField(
                             id = "${request.id}/${block.id}",

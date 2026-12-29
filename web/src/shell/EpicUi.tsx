@@ -10,6 +10,7 @@ import { Icon } from '../ui/icons'
 import { openMenu } from '../ui/menu'
 import { boundsFor, popoverLeft } from '../ui/place'
 import { isMobile } from '../ui/state'
+import { useEscape } from '../ui/useEscape'
 import { showToast, showUndo } from '../ui/toast'
 import { deleteEpic, renameEpic, setEpicArchived } from '../replica/actions'
 import { epicProgress } from '../replica/select'
@@ -192,11 +193,7 @@ function removeEpicNow(epic: Epic) {
 function ConfirmDeleteEpic({ epic }: { epic: Epic }) {
   const project = useReplica((s) => s.view.projects[epic.project_id])
   const count = epicIssueCount(epic.id)
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && closeDeleteEpic()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  useEscape(closeDeleteEpic)
   const go = () => removeEpicNow(epic)
   return (
     <>

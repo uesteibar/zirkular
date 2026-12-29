@@ -213,9 +213,11 @@ export function RangeCtl({ b, flow }: { b: B<'range'>; flow: Flow }) {
 }
 
 export type VariantLayout = 'grid' | 'list'
+/** Looks closer at an option of the question it is in. */
+export type OpenOption = (block: string, option: string) => void
 
 /** Design options as cards: a picture or a still of the demo, the label, and a way to look closer. */
-export function VariantsCtl({ b, flow, onOpen, layout = 'grid', keys = true }: { b: B<'variants'>; flow: Flow; onOpen?: (optionId: string) => void; layout?: VariantLayout; keys?: boolean }) {
+export function VariantsCtl({ b, flow, onOpen, layout = 'grid', keys = true }: { b: B<'variants'>; flow: Flow; onOpen?: OpenOption; layout?: VariantLayout; keys?: boolean }) {
   const v = flow.draft.values[b.id]
   const sel = v?.type === 'variants' ? v.option : undefined
   return (
@@ -238,7 +240,7 @@ export function VariantsCtl({ b, flow, onOpen, layout = 'grid', keys = true }: {
             </span>
           </button>
           {onOpen && (o.image || o.demo) && (
-            <button className="rq-variant-open" onClick={() => onOpen(o.id)} aria-label={`Open ${o.label}`} title={o.demo ? 'Try it' : 'View larger'}>
+            <button className="rq-variant-open" onClick={() => onOpen(b.id, o.id)} aria-label={`Open ${o.label}`} title={o.demo ? 'Try it' : 'View larger'}>
               <Icon name={o.demo ? 'play' : 'maximize-2'} size="sm" />
               {o.demo ? 'Try' : ''}
             </button>
@@ -426,7 +428,7 @@ export function Primary({ flow, compact }: { flow: Flow; compact?: boolean }) {
  * Every answer block in order, with its label. A plain approval has no control: its buttons are the answer.
  * Only the block the keys write into paints its 1–9; the others are a plain list, and touching one moves them.
  */
-export function Controls({ flow, onOpenOption, variantLayout, keys = true }: { flow: Flow; onOpenOption?: (id: string) => void; variantLayout?: VariantLayout; keys?: boolean }) {
+export function Controls({ flow, onOpenOption, variantLayout, keys = true }: { flow: Flow; onOpenOption?: OpenOption; variantLayout?: VariantLayout; keys?: boolean }) {
   const words = !!flow.draft.words.trim()
   return (
     <div className={'rq-controls' + (words && !approvalOf(flow.r) ? ' dim' : '')}>

@@ -18,13 +18,14 @@ import { useSession } from '../session'
 import type { Complexity, Status } from '../replica/types'
 import { Chevron, Icon, StatusIcon } from '../ui/icons'
 import { pickFiles } from '../ui/pickFiles'
-import { openMenu, useMenu, type MenuConfig } from '../ui/menu'
+import { openMenu, type MenuConfig } from '../ui/menu'
 import { Av } from '../ui/people'
 import { openDayPicker } from '../ui/DueDatePicker'
 import { openRepeat } from '../ui/RepeatPicker'
 import { dueWrite, isoDay } from '../ui/dueDate'
 import { useNow } from '../ui/time'
 import { dayTitle } from '../views/daily/days'
+import { useEscape } from '../ui/useEscape'
 import { useUi } from '../ui/state'
 import { recurrenceToast, showToast } from '../ui/toast'
 import { GoneFiles } from '../views/GoneFiles'
@@ -276,12 +277,10 @@ function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /
   const createRef = useRef(create)
   createRef.current = create
 
+  useEscape(close)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !useMenu.getState().menu) {
-        e.preventDefault()
-        close()
-      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented) {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented) {
         // Taken already: the Enter that answered the Waiting prompt.
         e.preventDefault()
         void createRef.current()

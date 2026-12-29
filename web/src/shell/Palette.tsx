@@ -7,6 +7,7 @@ import { Icon, StatusIcon } from '../ui/icons'
 import { AvById, Av } from '../ui/people'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { useUi } from '../ui/state'
+import { onEscapeWhenTop, useEscapeLayer } from '../ui/useEscape'
 import { paletteResults, paletteSections, selectedAt, type Command, type PaletteSection, type WaitingRow } from './paletteItems'
 import { roleLine } from './roles'
 import { issueAt, path, projectAt } from './routes'
@@ -42,6 +43,7 @@ export function Palette() {
   const openIssue = issueAt(here)
   const projectId = projectAt(here) ?? (openIssue ? useReplica.getState().view.issues[openIssue]?.project_id : null) ?? null
   const close = () => useUi.getState().setPalette(false)
+  const isTop = useEscapeLayer()
   const view = useReplica((s) => s.view)
   const workspace = useWorkspace()
   const [query, setQuery] = useState('')
@@ -160,10 +162,15 @@ export function Palette() {
     listRef.current?.querySelector('.pal-item.on')?.scrollIntoView({ block: 'nearest' })
   }, [at, query])
 
+  const onEscape = onEscapeWhenTop(isTop, (e: React.KeyboardEvent) => {
+    e.preventDefault()
+    // The palette is gone by the time the key reaches the document: the dialog under it must not get it.
+    e.stopPropagation()
+    close()
+  })
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
-      e.preventDefault()
-      close()
+      onEscape(e)
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const step = e.key === 'ArrowDown' ? 1 : -1

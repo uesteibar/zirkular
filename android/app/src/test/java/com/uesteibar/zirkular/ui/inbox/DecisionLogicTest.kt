@@ -66,10 +66,33 @@ class DecisionLogicTest {
         val media = mediaOf(req)
         // image + compare + demo + 2 variants = 5 media items (recommended variant first)
         assertEquals(5, media.size)
-        assertEquals("o:vb", media[3].key)
+        assertEquals("o:v1:vb", media[3].key)
         assertTrue(media[3] is MediaItem.Demo)
-        assertEquals("o:va", media[4].key)
+        assertEquals("o:v1:va", media[4].key)
         assertTrue(media[4] is MediaItem.Image)
+    }
+
+    /** The server numbers the options of each block when the agent names none, so both questions have a 1 and a 2. */
+    @Test
+    fun theOptionsOfTwoQuestionsWithTheSameIdsAreToldApart() {
+        val req = makeRequest(
+            """
+            [
+              {"type":"variants","id":"page","options":[{"id":"1","label":"Page 1","image":"page-1"},{"id":"2","label":"Page 2","image":"page-2"}]},
+              {"type":"variants","id":"logo","options":[{"id":"1","label":"Logo 1","image":"logo-1"},{"id":"2","label":"Logo 2","image":"logo-2"}]}
+            ]
+            """.trimIndent(),
+        )
+        val media = mediaOf(req)
+        assertEquals(listOf("Page 1", "Page 2", "Logo 1", "Logo 2"), media.map { it.label })
+
+        // As the page opens it, by its key, and as "Pick" in the viewer answers it.
+        val opened = media.first { it.key == OptionRef("logo", "2").mediaKey }
+        assertEquals("Logo 2", opened.label)
+        val picked = initialDraft(req).picking(opened.option!!)
+        assertEquals(mapOf("logo" to BlockValue.Variants("2")), picked.values)
+        assertEquals(listOf("Logo 2"), media.filter { picked.hasPicked(it.option!!) }.map { it.label })
+        assertEquals(listOf("Page 1", "Logo 2"), media.filter { picked.picking(OptionRef("page", "1")).hasPicked(it.option!!) }.map { it.label })
     }
 
     @Test

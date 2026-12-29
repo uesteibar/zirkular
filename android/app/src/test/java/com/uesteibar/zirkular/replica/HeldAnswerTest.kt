@@ -7,6 +7,11 @@ import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.session.StoredSession
+import com.uesteibar.zirkular.ui.drafts.AnswerDrafts
+import com.uesteibar.zirkular.ui.drafts.DraftStore
+import com.uesteibar.zirkular.ui.drafts.MapDisk
+import com.uesteibar.zirkular.ui.inbox.BlockValue
+import com.uesteibar.zirkular.ui.inbox.DecisionDraft
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -14,6 +19,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -277,6 +284,68 @@ class HeldAnswerTest {
         for (id in listOf("r_1", "r_2", "r_3")) {
             assertEquals(AgentRequest.PENDING, store.state.value.view.requests[id]?.state)
         }
+    }
+
+    /** What the pages do with a draft: it is on disk, and follows the replica. */
+    private fun TestScope.draftsOf(store: ReplicaStore, disk: MapDisk) =
+        AnswerDrafts(DraftStore(disk), store.state.value.key!!).also { backgroundScope.launch { store.state.collect(it::settle) } }
+
+    @Test
+    fun anUndoneAnswerIsADraftAgainAsItWasSentAndOneThatStandsLeavesNone() = runTest {
+        val store = makeStore(backgroundScope)
+        store.start(session)
+        advanceTimeBy(SETTLE_MS + 1)
+        runCurrent()
+        assertTrue(store.state.value.caughtUp)
+        val writes = ReplicaWrites(store, api, askHeldAfterMs = NOT_ASKED)
+        val disk = MapDisk()
+        val drafts = draftsOf(store, disk)
+        fun afterTheAppIsGone() = AnswerDrafts(DraftStore(disk), store.state.value.key!!)["r_1"]
+        val typed = DecisionDraft(mapOf("why" to BlockValue.FreeText("Because")), "in my words")
+
+        reply("$pendingJson,\"held_until\":16000}")
+        assertTrue(drafts.send(writes, asked, typed) is WriteResult.Ok)
+        runCurrent()
+        reply(pendingJson + "}")
+        assertTrue(writes.reopenRequest("r_1") is WriteResult.Ok)
+        runCurrent()
+        assertEquals(typed, drafts["r_1"])
+        assertEquals(typed, afterTheAppIsGone())
+
+        // Sent again, and this time the log brings it. An Undo that comes too late is refused, and brings nothing back.
+        reply("$pendingJson,\"held_until\":16000}")
+        assertTrue(drafts.send(writes, asked, typed) is WriteResult.Ok)
+        events.send(StreamItem.Events(listOf(answeredInLog())))
+        runCurrent()
+        server.enqueue(MockResponse.Builder().code(409).body("{}").build())
+        assertTrue(writes.reopenRequest("r_1") is WriteResult.Refused)
+        runCurrent()
+        assertEquals(null, drafts["r_1"])
+        assertEquals(emptyMap<String, String>(), disk.entries)
+    }
+
+    @Test
+    fun aDraftWaitsForAnUndoThatTheLogOvertakes() = runTest {
+        val store = makeStore(backgroundScope)
+        store.start(session)
+        advanceTimeBy(SETTLE_MS + 1)
+        runCurrent()
+        val writes = ReplicaWrites(store, api, askHeldAfterMs = NOT_ASKED)
+        val drafts = draftsOf(store, MapDisk())
+        val typed = DecisionDraft(words = "in my words")
+        reply("$pendingJson,\"held_until\":16000}")
+        drafts.send(writes, asked, typed)
+
+        // The Undo is on its way when the log brings the answer it takes back.
+        val undone = backgroundScope.async { writes.reopenRequest("r_1") }
+        runCurrent()
+        events.send(StreamItem.Events(listOf(answeredInLog())))
+        runCurrent()
+        reply(pendingJson.replace("\"events\":[]", "\"events\":[{\"seq\":12,\"at\":16001,\"actor\":\"m_ada\",\"kind\":\"request.reopened\",\"issue_key\":\"ZIR-1\",\"payload\":{\"id\":\"r_1\"}}]") + "}")
+        assertTrue(undone.await() is WriteResult.Ok)
+        runCurrent()
+        assertEquals(AgentRequest.PENDING, store.state.value.view.requests["r_1"]?.state)
+        assertEquals(typed, drafts["r_1"])
     }
 
     private fun answeredInLog() = LogEvent(

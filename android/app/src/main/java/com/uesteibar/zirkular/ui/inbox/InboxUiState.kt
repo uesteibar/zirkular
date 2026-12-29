@@ -24,7 +24,7 @@ class InboxUiState(
     private val onPersistScope: (ScopePage, Set<String>) -> Unit,
     /**
      * The answers being written, per request ID, on disk: they survive folding a line, leaving the page or the
-     * app, and a switch of workspace. A draft stays until the server has its answer.
+     * app, and a switch of workspace. A draft stays until the log has its answer.
      */
     val drafts: AnswerDrafts,
 ) {

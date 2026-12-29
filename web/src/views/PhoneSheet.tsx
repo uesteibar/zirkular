@@ -5,6 +5,7 @@ import { useCountdown } from '../ui/countdown'
 import { Icon } from '../ui/icons'
 import { Qr } from '../ui/Qr'
 import { showToast } from '../ui/toast'
+import { useEscape } from '../ui/useEscape'
 
 /** How often the open sheet asks for the device list, to see the phone arrive. */
 const POLL_MS = 3000
@@ -56,11 +57,7 @@ export function PhoneSheet({ devices, onPoll, onClose }: { devices: Device[] | n
     return () => clearInterval(t)
   }, [joined, onPoll])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
 
   let body
   if (joined) {

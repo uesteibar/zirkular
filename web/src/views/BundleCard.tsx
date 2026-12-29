@@ -22,6 +22,9 @@ export const LINE_ATTR = 'data-line'
 /** Askers whose avatars are drawn; the rest are counted. */
 const AVATARS_SHOWN = 2
 
+/** A line to bring into view once it opens: a jump from a link (`jump`) or a person's own press. */
+type Reveal = { id: string; jump: boolean }
+
 const recommendedLabel = (r: AgentRequest) => keyedBlock(r)?.options.find((o) => o.recommended)?.label
 
 /**
@@ -34,11 +37,11 @@ export function BundleCard({ ids, me }: { ids: string[]; me: string }) {
   const mine = rs[0]?.to === me
   const [open, setOpen] = useState<string | null>(() => (mine ? (unsentOf(rs) ?? rs.find((r) => r.state === 'pending')?.id ?? null) : null))
   const root = useRef<HTMLDivElement>(null)
-  // Set when a person (or a link) opens a line, so that arriving on the page never scrolls it.
-  const reveal = useRef<{ id: string; centre: boolean } | null>(null)
+  // Set on every opening, so that a press on a line that is open already scrolls again. Arriving on the page sets nothing.
+  const [reveal, setReveal] = useState<Reveal | null>(null)
 
-  const show = (id: string | null, centre = false) => {
-    reveal.current = id ? { id, centre } : null
+  const show = (id: string | null, jump = false) => {
+    setReveal(id ? { id, jump } : null)
     setOpen(id)
   }
   useBackToUnsent(ids, show)
@@ -49,14 +52,13 @@ export function BundleCard({ ids, me }: { ids: string[]; me: string }) {
     el.addEventListener(OPEN_LINE, on)
     return () => el.removeEventListener(OPEN_LINE, on)
   }, [])
-  // The line that was opened stays in view, however long the bundle.
+  // The line that was opened stays in view, however long the bundle. A jump shows its top, so a card taller than the screen shows its title.
   useEffect(() => {
-    const want = reveal.current
-    if (!want || want.id !== open) return
-    const el = root.current?.querySelector<HTMLElement>(`[${LINE_ATTR}="${want.id}"]`)
-    const t = setTimeout(() => el?.scrollIntoView({ block: want.centre ? 'center' : 'nearest', behavior: 'smooth' }), REVEAL_MS)
+    if (!reveal) return
+    const el = root.current?.querySelector<HTMLElement>(`[${LINE_ATTR}="${reveal.id}"]`)
+    const t = setTimeout(() => el?.scrollIntoView({ block: reveal.jump ? 'start' : 'nearest', behavior: 'smooth' }), REVEAL_MS)
     return () => clearTimeout(t)
-  }, [open])
+  }, [reveal])
 
   if (!rs.length) return null
   const first = rs[0]!

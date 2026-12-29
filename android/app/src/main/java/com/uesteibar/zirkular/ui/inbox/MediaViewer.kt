@@ -100,13 +100,15 @@ fun MediaViewerDialog(
     credentials: Credentials?,
     api: ZirkularApi,
     ticketCache: DemoTicketCache,
-    chosenOptionId: String?,
-    onPickOption: ((String) -> Unit)?,
+    /** Its picks carry the check. */
+    draft: DecisionDraft,
+    onPickOption: ((OptionRef) -> Unit)?,
     onClose: () -> Unit,
 ) {
     if (items.isEmpty()) return
     var index by remember(items, initialIndex) { mutableIntStateOf(initialIndex.coerceIn(0, items.lastIndex)) }
     val item = items[index]
+    val isChosen = item.option?.let(draft::hasPicked) == true
     var compareSwipe by remember(item.key) {
         mutableStateOf(item is MediaItem.Compare && item.initialSwipe)
     }
@@ -137,7 +139,7 @@ fun MediaViewerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (item.optionId != null && item.optionId == chosenOptionId) {
+                    if (isChosen) {
                         ZkIcon(ZkIcons.Check, tint = VIEWER_FG, size = 16.dp)
                     }
                     ZkText(
@@ -210,9 +212,8 @@ fun MediaViewerDialog(
             }
 
             // Bottom dock or hint
-            val optId = item.optionId
-            if (optId != null && onPickOption != null) {
-                val isChosen = optId == chosenOptionId
+            val option = item.option
+            if (option != null && onPickOption != null) {
                 OwnLineWhenTight(
                     own = 0,
                     Modifier
@@ -235,7 +236,7 @@ fun MediaViewerDialog(
                             .clip(RoundedCornerShape(22.dp))
                             .background(if (isChosen) Color(0xFF2C2C30) else VIEWER_FG)
                             .clickable(role = Role.Button) {
-                                onPickOption(optId)
+                                onPickOption(option)
                                 onClose()
                             }
                             .padding(horizontal = 18.dp, vertical = 4.dp),

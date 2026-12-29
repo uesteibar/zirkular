@@ -5,11 +5,11 @@ import { Icon } from '../../ui/icons'
 import { useMember } from '../../ui/people'
 import { AnsweredView } from './answered'
 import { approvalOf, keyedBlock, sendsOnPick, viewBlocks, type Keyed } from './blocks'
-import { Controls, liveSummary, OwnWords, Primary } from './controls'
+import { Controls, liveSummary, OwnWords, Primary, type OpenOption } from './controls'
 import { summarize } from './draft'
 import { takesApproveKeys, useFlow, useFlowKeys, type Flow } from './flow'
 import { IssueLine } from './issueLine'
-import { kindOf, mediaOf, type Media } from './kind'
+import { kindOf, mediaOf, optionKey, type Media } from './kind'
 import { CompareView, DemoFrame, SANDBOX_TIP, Shot, TextBlock, Viewer } from './media'
 import { AgentAv, Byline, KindTag, When } from './parts'
 import { sendAnswer } from './send'
@@ -159,7 +159,7 @@ export function keyHints(r: AgentRequest, hasMedia: boolean, current?: Keyed): R
 }
 
 /** The answer, carried into the viewer: the decision next to the thing it is about. */
-function Dock({ flow, onOpenOption }: { flow: Flow; onOpenOption?: (id: string) => void }) {
+function Dock({ flow, onOpenOption }: { flow: Flow; onOpenOption?: OpenOption }) {
   const s = liveSummary(flow)
   return (
     <div className="rq-dock inline">
@@ -180,13 +180,8 @@ function Dock({ flow, onOpenOption }: { flow: Flow; onOpenOption?: (id: string) 
   )
 }
 
-/** The option a media item stands for, when it is one of the designs to pick. */
-const optionOf = (m: Media | undefined) => (m?.key.startsWith('o:') ? m.key.slice(2) : undefined)
-
-function chosenOption(flow: Flow): string | undefined {
-  for (const v of Object.values(flow.draft.values)) if (v?.type === 'variants') return v.option
-  return undefined
-}
+/** Whether a media item is the design picked in its own question. */
+const isChosen = (flow: Flow, m: Media) => Object.entries(flow.draft.values).some(([block, v]) => v?.type === 'variants' && optionKey(block, v.option) === m.key)
 
 type BodyProps = {
   r: AgentRequest
@@ -218,10 +213,10 @@ export function DecisionBody({ r, deliver, onSent, phone, keys = true, done, rea
   const media = mediaOf(r)
   const [view, setView] = useState<number | null>(null)
   const open = (key: string) => setView(Math.max(0, media.findIndex((m) => m.key === key)))
+  const openOption: OpenOption = (block, option) => open(optionKey(block, option))
   const pending = r.state === 'pending' && !readOnly
   useFlowKeys(flow, { enabled: pending && keys, onView: media.length ? () => setView((v) => v ?? 0) : undefined })
   const s = liveSummary(flow)
-  const chosen = chosenOption(flow)
   const words = !!flow.draft.words.trim()
   const decision = approvalOf(r)
   // A one-tap choice is its own action: the options send, so there is no button row to show.
@@ -239,7 +234,7 @@ export function DecisionBody({ r, deliver, onSent, phone, keys = true, done, rea
         done
       ) : (
         <>
-          <Controls flow={flow} onOpenOption={(id) => open('o:' + id)} variantLayout="grid" keys={showKeys} />
+          <Controls flow={flow} onOpenOption={openOption} variantLayout="grid" keys={showKeys} />
           <OwnWords flow={flow} keys={showKeys} />
           {actions && (
             <div className={'rq-d-actions' + (decision ? ' decide' : '')}>
@@ -271,8 +266,8 @@ export function DecisionBody({ r, deliver, onSent, phone, keys = true, done, rea
           index={view}
           onIndex={setView}
           onClose={() => setView(null)}
-          chosen={(m) => !!chosen && optionOf(m) === chosen}
-          dock={pending ? <Dock flow={flow} onOpenOption={(id) => open('o:' + id)} /> : undefined}
+          chosen={(m) => isChosen(flow, m)}
+          dock={pending ? <Dock flow={flow} onOpenOption={openOption} /> : undefined}
         />
       )}
     </>

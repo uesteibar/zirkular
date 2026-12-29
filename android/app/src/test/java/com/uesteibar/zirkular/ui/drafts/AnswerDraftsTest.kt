@@ -69,19 +69,6 @@ class AnswerDraftsTest {
     }
 
     @Test
-    fun `it leaves the disk once the server has it, unless a newer one took its place`() {
-        val sending = answers()
-        sending["r1"] = HALF_WRITTEN
-        sending.answerTaken("r1", HALF_WRITTEN)
-        assertNull(answers()["r1"])
-
-        sending["r2"] = HALF_WRITTEN
-        sending["r2"] = HALF_WRITTEN.copy(words = "typed since")
-        sending.answerTaken("r2", HALF_WRITTEN)
-        assertEquals("typed since", answers()["r2"]?.words)
-    }
-
-    @Test
     fun `a sign-out empties the disk, and a send that ends later writes nothing back`() {
         val store = DraftStore(disk)
         val before = answers(store = store)
@@ -89,7 +76,6 @@ class AnswerDraftsTest {
         store.clear()
 
         before["r1"] = HALF_WRITTEN.copy(words = "too late")
-        before.answerTaken("r1", HALF_WRITTEN)
         assertEquals(emptyMap<String, String>(), disk.entries)
     }
 

@@ -50,8 +50,8 @@ describe('mediaOf', () => {
     expect(mediaOf(r)).toEqual([
       { key: 'v1', kind: 'image', label: 'Today', attachment: 'img' },
       { key: 'v2', kind: 'demo', label: 'Checkout', attachment: 'demo', frame: 'phone' },
-      { key: 'o:a', kind: 'image', label: 'Calm', attachment: 'pa' },
-      { key: 'o:b', kind: 'demo', label: 'Bold', attachment: 'db', frame: 'desktop', option: 'b' },
+      { key: 'o:v:a', kind: 'image', label: 'Calm', attachment: 'pa' },
+      { key: 'o:v:b', kind: 'demo', label: 'Bold', attachment: 'db', frame: 'desktop', option: 'b' },
     ])
   })
 

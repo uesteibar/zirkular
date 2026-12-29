@@ -5,6 +5,7 @@ import type { DemoFrame as Frame, Pane } from '../../replica/types'
 import { Icon } from '../../ui/icons'
 import { Rich } from '../../ui/rich'
 import { isMobile } from '../../ui/state'
+import { useEscapeLayer, whenTopLayer } from '../../ui/useEscape'
 import { useDemoUrl } from './demoUrl'
 import { typing } from './flow'
 import type { Media } from './kind'
@@ -247,8 +248,9 @@ export function Viewer({ items, index, onIndex, onClose, dock, chosen }: { items
   const ref = useRef({ index, onIndex, onClose, n: items.length })
   ref.current = { index, onIndex, onClose, n: items.length }
   useEffect(() => setTouch('try'), [index])
+  const isTop = useEscapeLayer()
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = whenTopLayer(isTop, (e: KeyboardEvent) => {
       if (typing(e.target)) return
       const { index: i, onIndex: go, onClose: close, n } = ref.current
       if (e.key === 'Escape') {
@@ -256,7 +258,7 @@ export function Viewer({ items, index, onIndex, onClose, dock, chosen }: { items
         close()
       } else if (e.key === 'ArrowRight' && i < n - 1) go(i + 1)
       else if (e.key === 'ArrowLeft' && i > 0) go(i - 1)
-    }
+    })
     window.addEventListener('keydown', onKey, true)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -264,7 +266,7 @@ export function Viewer({ items, index, onIndex, onClose, dock, chosen }: { items
       window.removeEventListener('keydown', onKey, true)
       document.body.style.overflow = prev
     }
-  }, [])
+  }, [isTop])
   if (!m) return null
   return createPortal(
     <div className={'rq-viewer' + (dock ? ' has-dock' : '') + (dockOpen ? ' dock-open' : '')} role="dialog" aria-modal="true" aria-label={m.label}>

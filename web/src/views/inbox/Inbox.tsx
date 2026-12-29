@@ -195,7 +195,8 @@ function InboxPage({ selKey }: { selKey?: string }) {
       else if (k === 'k' || k === 'arrowup') step(-1)
       else if (k === 'u' && sel) toggleRead(sel)
       else if ((e.key === 'Backspace' || e.key === 'Delete' || k === 'e') && sel) archive(sel)
-      else if (e.key === 'Escape' && selKey) go()
+      // A layer over the page (a dialog, the palette) takes Escape first and marks it handled.
+      else if (e.key === 'Escape' && selKey && !e.defaultPrevented) go()
       else return
       e.preventDefault()
     }

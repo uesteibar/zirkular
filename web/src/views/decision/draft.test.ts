@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest, Block } from '../../replica/types'
-import { blockers, forgetDraft, formatValue, initialDraft, isPrefixUnit, mayReopen, verdictOf, payloadOf, recalledDraft, REOPEN_WINDOW_MS, rememberDraft, summarize, type Draft } from './draft'
+import { blockers, forgetDrafts, formatValue, initialDraft, isPrefixUnit, mayReopen, verdictOf, payloadOf, recalledDraft, REOPEN_WINDOW_MS, rememberDraft, summarize, type Draft } from './draft'
 
 const ask = (blocks: Block[]): AgentRequest => ({
   id: 'r',
@@ -197,7 +197,7 @@ describe('remembered drafts', () => {
     expect(recalledDraft(pick)).toEqual(initialDraft(pick))
     rememberDraft(pick.id, typed)
     expect(recalledDraft(pick)).toEqual(typed)
-    forgetDraft(pick.id)
+    forgetDrafts()
     expect(recalledDraft(pick)).toEqual(initialDraft(pick))
   })
 })

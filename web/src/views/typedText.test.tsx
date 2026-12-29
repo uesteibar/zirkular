@@ -462,15 +462,6 @@ describe('a decision answer that fails to send', () => {
     await answer()
     expect(watching.size).toBe(0)
   })
-
-  it('is forgotten once the server has taken it', async () => {
-    vi.spyOn(api, 'answer').mockResolvedValue({ events: [] })
-    await mount(<Asking />)
-    await answer()
-    await unmount()
-    await mount(<Asking />)
-    expect(flow.draft.values.why).toBeUndefined()
-  })
 })
 
 describe('an answer that fails while a dialog is open', () => {

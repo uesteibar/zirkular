@@ -411,18 +411,24 @@ function CommentCard({ ev }: { ev: LogEvent }) {
   )
 }
 
-/** Scrolls to a request and flashes its card. A request inside a bundle is opened there by the bundle. */
-function jumpToRequest(id: string) {
+/**
+ * Opens a request and brings it into view, its title as far up as the page scrolls. A request inside a bundle is opened
+ * and scrolled to by the bundle. A request that is not on the page yet (its history still loads) opens on its own page.
+ */
+export function jumpToRequest(id: string, navigate: (to: string) => void) {
   const el = document.getElementById(`req-${id}`)
-  if (!el) return
-  const inBundle = el.hasAttribute(LINE_ATTR)
-  const block = inBundle ? el.closest('.block') : el
-  if (inBundle) el.dispatchEvent(new CustomEvent(OPEN_LINE, { bubbles: true, detail: { id } }))
-  else el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  flashCard(block)
+  if (!el) return void navigate(path.decisions(id))
+  if (el.hasAttribute(LINE_ATTR)) {
+    el.dispatchEvent(new CustomEvent(OPEN_LINE, { bubbles: true, detail: { id } }))
+    flashCard(el.closest('.block'))
+    return
+  }
+  el.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  flashCard(el)
 }
 
 function Banners({ issue, me }: { issue: IssueT; me: string }) {
+  const navigate = useNavigate()
   const issueRequests = useReplica(useShallow((s) => Object.values(s.view.requests).filter((r) => r.issue_key === issue.key)))
   const waiting = waitingBanners(issueRequests, me)
   const pausedBy = useMember(issue.paused_by)
@@ -458,7 +464,7 @@ function Banners({ issue, me }: { issue: IssueT; me: string }) {
               {NBSP}
               <span data-tip={abs(first.created_at)}>· {relLong(first.created_at)}</span>
             </span>
-            <button className="btn" onClick={() => jumpToRequest(b.answer)}>
+            <button className="btn" onClick={() => jumpToRequest(b.answer, navigate)}>
               Answer
             </button>
           </div>

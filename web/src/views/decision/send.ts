@@ -8,9 +8,11 @@ import { layerOpen } from '../../ui/layers'
 import { showToast, showUndo, showWayBack } from '../../ui/toast'
 import { keyGuard } from '../keyGuard'
 import { notSent, sentBy, watchTyping } from '../unsent'
-import { answerSending, answerUnsent, forgetDraft, summarize } from './draft'
+import { answerSending, answerUnsent, forgetSettledDrafts, recalledDraft, rememberDraft, summarize } from './draft'
 
 const TOAST_SUMMARY_MAX = 48
+
+useReplica.subscribe(forgetSettledDrafts)
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
@@ -20,9 +22,18 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
  */
 export function sendAnswer(r: AgentRequest, body: AnswerDraft, agent: string, opts?: { quiet?: boolean; undone?: () => void }): Undoable | null {
   const after = whenSettled(r)
+  const kept = recalledDraft(r)
   answerSending(r.id)
-  const sent = answerRequest(r.id, body, after)
-  if (!sent || opts?.quiet) return sent
+  const answer = answerRequest(r.id, body, after)
+  if (!answer) return null
+  // The toast stays while it is hovered: the log can have the answer by then, and the draft is gone. Reopened
+  // elsewhere meanwhile, the request may hold something newer.
+  const undoSend = () => {
+    if (useReplica.getState().view.requests[r.id]?.state === 'answered') rememberDraft(r.id, kept)
+    return answer.undo()
+  }
+  const sent = { ...answer, undo: undoSend }
+  if (opts?.quiet) return sent
   const undo = () => {
     void sent.undo()
     opts?.undone?.()
@@ -42,10 +53,6 @@ function whenSettled(r: AgentRequest): AnswerHooks {
   const at = location.pathname
   const back = at.startsWith(path.decisions()) ? path.decisions(r.id) : at
   const typing = watchTyping()
-  const taken = () => {
-    typing()
-    forgetDraft(r.id)
-  }
   const failed = (error: unknown) => {
     const typed = typing()
     if (!stillMine()) return
@@ -66,5 +73,5 @@ function whenSettled(r: AgentRequest): AnswerHooks {
     showToast(message, 'x')
     go()
   }
-  return { taken, failed }
+  return { taken: typing, failed }
 }
