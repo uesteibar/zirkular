@@ -1,5 +1,9 @@
 package com.uesteibar.zirkular.ui.workspaces
 
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -29,6 +33,14 @@ class WorkspaceSlugTest {
     @Test
     fun `an address the server would refuse is told before it is sent`() {
         listOf("home", "my-home", "r2", "a".repeat(32)).forEach { assertNull(it, slugProblem(it)) }
-        listOf("a", "-home", "home-", "a".repeat(33), "api", "login").forEach { assertNotNull(it, slugProblem(it)) }
+        listOf("a", "-home", "home-", "a".repeat(33)).forEach { assertNotNull(it, slugProblem(it)) }
+    }
+
+    @Test
+    fun `the addresses Zirkular uses itself are the ones the server keeps`() {
+        val reserved = Json.parseToJsonElement(File("../parity/reserved-slugs.json").readText()).jsonArray
+            .map { it.jsonPrimitive.content }
+
+        reserved.forEach { assertEquals("“$it” is an address Zirkular uses itself", slugProblem(it)) }
     }
 }

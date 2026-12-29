@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { cleanSlug, slugProblem, suggestSlug } from './workspaceSlug'
 
@@ -22,6 +23,9 @@ describe('a slug as it is typed', () => {
   })
 })
 
+/** The addresses the app keeps for itself, the same list the server and Android are held to. */
+const RESERVED = JSON.parse(readFileSync(new URL('../../../android/parity/reserved-slugs.json', import.meta.url), 'utf8')) as string[]
+
 describe('what is wrong with a slug', () => {
   it.each(['acme', 'my-home', 'b2', 'inbox', 'x'.repeat(32)])('nothing: %s', (slug) => {
     expect(slugProblem(slug)).toBeNull()
@@ -31,7 +35,8 @@ describe('what is wrong with a slug', () => {
     expect(slugProblem(slug)).toMatch(/2 to 32/)
   })
 
-  it.each(['api', 'invite', 'signup', 'login', 'mcp', 'assets', 'icons', 'demo', 'connect'])('an address of the app itself: %s', (slug) => {
-    expect(slugProblem(slug)).toContain(slug)
+
+  it.each(RESERVED)('an address of the app itself: %s', (slug) => {
+    expect(slugProblem(slug)).toBe(`“${slug}” is an address Zirkular uses itself`)
   })
 })

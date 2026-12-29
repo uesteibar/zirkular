@@ -2,7 +2,7 @@ package com.uesteibar.zirkular.ui.workspaces
 
 import java.text.Normalizer
 
-/* The rules for a workspace's address, told before it is sent: the server's (src/workspace.rs), and the web's own pages. */
+/* The rules for a workspace's address, told before it is sent: the server's (src/workspace.rs). */
 
 private const val SLUG_MIN = 2
 private const val SLUG_MAX = 32
@@ -10,7 +10,8 @@ private const val HYPHEN = '-'
 private val SLUG = Regex("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
 private val NOT_IN_A_SLUG = Regex("[^a-z0-9]+")
 private val ACCENTS = Regex("\\p{Mn}+")
-private val RESERVED = setOf("api", "mcp", "demo", "assets", "icons", "invite", "signup", "login")
+// Held to android/parity/reserved-slugs.json, as the server's list and the web's are.
+private val RESERVED = setOf("api", "assets", "connect", "demo", "icons", "invite", "login", "mcp", "signup", "start")
 
 /** What an address can hold of [text], as it is typed: a hyphen at the end may still be an inner one. */
 fun cleanSlug(text: String): String =

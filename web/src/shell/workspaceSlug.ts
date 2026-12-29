@@ -5,9 +5,9 @@ const SHAPE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 
 /**
  * First segments of an address that are not a workspace: the server's own paths, and the pages outside every workspace.
- * The server refuses the same ones: `RESERVED_SLUGS` in `src/workspace.rs`.
+ * The server refuses the same ones: each list is held to `android/parity/reserved-slugs.json`.
  */
-const RESERVED: readonly string[] = ['api', 'assets', 'connect', 'demo', 'icons', 'invite', 'login', 'mcp', 'signup']
+const RESERVED: readonly string[] = ['api', 'assets', 'connect', 'demo', 'icons', 'invite', 'login', 'mcp', 'signup', 'start']
 
 const ACCENTS = /\p{M}/gu
 
