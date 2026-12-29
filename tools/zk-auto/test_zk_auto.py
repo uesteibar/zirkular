@@ -330,6 +330,10 @@ class FakeBoard:
                          if slug in (None, p.get("workspace", FIRST))]
         if path == "/api/members":
             return 200, self.members
+        for issue in self.issues.values():  # as the server: past its end a claim is stale
+            claim = issue["claim"]
+            if claim and claim.get("expires_at", float("inf")) <= time.time() * 1000:
+                claim["stale"] = True
         if path == "/api/issues" and method == "GET":
             if "project" in q and slug is None and several:
                 return self.which_workspace()
@@ -337,7 +341,7 @@ class FakeBoard:
                      if slug in (None, i["workspace"])
                      and (q.get("status") in (None, i["status"]))
                      and (q.get("project") in (None, i["key"].rsplit("-", 1)[0]))
-                     and (q.get("claimed") is None or (q["claimed"] == "true") == bool(i["claim"]))]
+                     and (q.get("claimed") is None or (q["claimed"] == "true") == bool(i["claim"] and not i["claim"]["stale"]))]
             return 200, found
         if path == "/api/me/events":
             after = int(q.get("after", 0))
@@ -352,7 +356,7 @@ class FakeBoard:
             issue = self.issues[key]
             if path.endswith("/claim") and method == "POST":
                 held = issue["claim"]
-                if key in self.claim_conflicts or (held and held["session"] != body["session"]):
+                if key in self.claim_conflicts or (held and not held["stale"] and held["session"] != body["session"]):
                     return 409, {"error": "claimed"}
                 # Like the server: a renewal without a url keeps the held one.
                 url = body.get("url") or (held or {}).get("url")
@@ -510,8 +514,10 @@ class ZkAutoCase(unittest.TestCase):
         """The claims that start a run; the renewal that carries the session link has a url."""
         return [c for c in self.board.calls("POST", "/claim") if "url" not in c["body"]]
 
-    def claim(self, key, label="zk-auto", prefix=""):
-        return {"member": ME, "session": f"hermes:{prefix}{key}", "label": label, "stale": False}
+    def claim(self, key, label="zk-auto", prefix="", hours_left=24):
+        """A claim as the server lists it; with no `hours_left` it has lapsed."""
+        return {"member": ME, "session": f"hermes:{prefix}{key}", "label": label, "stale": hours_left <= 0,
+                "expires_at": int((time.time() + hours_left * 3600) * 1000)}
 
     def live_run(self, key):
         """A process that looks like zk-auto's detached `_run` for ``key``: a turn is live."""
@@ -1133,6 +1139,93 @@ class WakeTests(ZkAutoCase):
         self.assertEqual(self.chats(), [])
 
 
+class ClaimRenewalTests(ZkAutoCase):
+    """A session that waits on a person keeps its claim, however long they take to answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.once()  # the first pass only records the end of the feed
+
+    def waiting_on_a_person(self, key="ZIR-2", status="in_review", hours_left=0, **claim):
+        self.seed_session(f"sess-{key}", key, cwd=self.folder)
+        self.board.add_issue(key, status=status, claim={**self.claim(key, hours_left=hours_left), **claim})
+
+    def renewals(self):
+        """The paths of the claim POSTs that are not the one that adds the session link."""
+        return [c["path"].split("/")[3] for c in self.first_claims()]
+
+    def test_a_comment_after_the_claim_lapsed_still_wakes_the_session(self):
+        for n, status in enumerate(("in_progress", "waiting", "in_review"), 1):
+            self.waiting_on_a_person(f"ZIR-{n}", status)
+            self.board.add_event(f"ZIR-{n}", "comment.created", body=f"Answer {n}")
+        self.once("--max-running", "3")
+        chats = self.wait_chats(3)
+        self.assertEqual(sorted(c["title"] for c in chats), ["ZIR-1", "ZIR-2", "ZIR-3"])
+        self.assertEqual(sorted(self.renewals()), ["ZIR-1", "ZIR-2", "ZIR-3"])
+        self.assertEqual([i["claim"]["stale"] for i in self.board.issues.values()], [False] * 3)
+
+    def test_a_claim_is_renewed_at_half_its_ttl_and_a_renewal_alone_starts_no_turn(self):
+        self.waiting_on_a_person(hours_left=13)
+        self.once()
+        self.assertEqual(self.renewals(), [])
+        self.board.issues["ZIR-2"]["claim"]["expires_at"] = int((time.time() + 11 * 3600) * 1000)
+        self.assertEqual(self.once().pids, [])
+        self.assertEqual(self.once().pids, [])
+        self.assertEqual([c["body"] for c in self.board.calls("POST", "/claim")],
+                         [{"session": "hermes:ZIR-2", "label": "zk-auto", "ttl_secs": 24 * 3600}])
+        self.assertEqual(self.chats(), [])
+
+    def test_a_paused_issue_keeps_its_claim(self):
+        self.waiting_on_a_person()
+        self.board.issues["ZIR-2"]["paused_at"] = 1
+        self.once()
+        self.assertEqual(self.renewals(), ["ZIR-2"])
+
+    def test_a_lapsed_claim_in_todo_starts_the_issue_once_and_does_not_wake_it_too(self):
+        self.waiting_on_a_person(status="todo")
+        self.board.add_event("ZIR-2", "comment.created", body="Go on")
+        self.assertEqual(len(self.once().pids), 1)
+        self.wait_chats(1)
+        self.assertEqual(self.renewals(), ["ZIR-2"])  # the claim of the start
+        self.assertFalse((self.state_dir / "ZIR-2" / "pending.json").exists())
+
+    def test_claims_that_are_not_renewed(self):
+        self.waiting_on_a_person("ZIR-1", "backlog", hours_left=1)
+        self.waiting_on_a_person("ZIR-2", "todo", hours_left=1)
+        self.waiting_on_a_person("ZIR-3", member=OTHER)
+        self.waiting_on_a_person("ZIR-4", session="chat:somewhere")
+        self.waiting_on_a_person("ZIR-5", label="by-hand")
+        self.waiting_on_a_person("ZIR-6", "backlog")
+        for n in (3, 4, 5, 6):
+            self.board.add_event(f"ZIR-{n}", "comment.created", body="not a wake")
+        self.assertEqual(self.once().pids, [])
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+
+    def test_status_shows_the_wake_of_a_lapsed_claim_and_posts_nothing(self):
+        self.waiting_on_a_person()
+        self.board.add_event("ZIR-2", "comment.created", body="Ship it")
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("would wake zirkular/ZIR-2:", run.stdout)
+        self.assertIn("Ship it", run.stdout)
+        self.assertEqual([r for r in self.board.requests if r["method"] != "GET"], [])
+
+    def test_a_refused_renewal_is_logged_and_the_pass_goes_on_without_that_wake(self):
+        self.waiting_on_a_person("ZIR-1")
+        self.waiting_on_a_person("ZIR-2")
+        for key in ("ZIR-1", "ZIR-2"):
+            self.board.add_event(key, "comment.created", body=f"For {key}")
+        self.board.claim_conflicts.add("ZIR-1")
+        run = self.once()
+        self.assertIn("zirkular/ZIR-1: could not renew the claim: ", run.stdout)
+        self.assertEqual([c["title"] for c in self.wait_chats(1)], ["ZIR-2"])
+        self.assertEqual(len(run.pids), 1)  # a session without its claim is not told it has one
+        self.board.claim_conflicts.clear()
+        self.once()
+        self.assertIn("For ZIR-1", self.wait_chats(2)[1]["prompt"])  # nothing was lost
+
+
 class MentionTests(ZkAutoCase):
     """A comment that mentions the agent, or replies to one of its comments, on an issue the agent
     does not hold: zk-auto starts or resumes the issue's session so it can answer."""
@@ -1612,6 +1705,19 @@ class UsageLimitTests(ZkAutoCase):
         self.assertIn("comment c_2", again["prompt"])
         self.assertEqual(self.board.calls("POST", "/claim"), [])
         self.assertEqual(len(self.comments("ZIR-4")), 1)
+
+    def test_the_claim_of_a_waiting_session_is_renewed_during_a_usage_limit_wait(self):
+        self.hit()
+        self.board.add_issue("ZIR-3", status="waiting", claim=self.claim("ZIR-3", hours_left=0))
+        self.assertEqual(self.once().pids, [])
+        self.assertEqual(len(self.renewals("ZIR-3")), 1)
+
+    def test_a_saved_turn_outlives_a_claim_that_lapsed_while_zk_auto_was_off(self):
+        self.hit()
+        self.board.issues["ZIR-1"]["status"] = "in_progress"  # as the session left it
+        self.board.issues["ZIR-1"]["claim"]["expires_at"] = int((time.time() - 3600) * 1000)
+        self.once()
+        self.assertTrue(self.retry_file().exists())
 
     def test_a_saved_turn_is_dropped_when_the_issue_leaves_the_work_or_the_claim_is_gone(self):
         keys = ["ZIR-1", "ZIR-2", "ZIR-3", "ZIR-4"]

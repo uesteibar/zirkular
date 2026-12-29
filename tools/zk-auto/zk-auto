@@ -22,7 +22,10 @@ project or a folder is the adapter's business. Nothing here assumes code: a proj
 admin or a building's administration.
 
 Wake-ups: when a turn has ended but the issue still carries the zk-auto claim
-(the session waits on a person), each pass reads the agent's event feed. A
+(the session waits on a person), each pass reads the agent's event feed. The claim lasts as long as
+the wait: on an issue that is in no start status and not Done, Canceled or in Backlog (paused ones
+too), a pass renews it once half of its 24 h is left, and takes it back if it lapsed (a host that
+was off for a day). One that cannot be taken back is logged, and its events wait. A
 comment, an answered request, a pause, a status change or a settled text edit
 on that issue resumes the session with a digest of what happened. Events that
 arrive while zk-auto follows a turn of that session wait until it ends.
@@ -51,7 +54,7 @@ route.json in the issue folder says which routed model a session runs on.
 On the default model, the issue keeps its claim, zk-auto comments once, saves the prompt of the turn,
 and the whole profile waits: no start, wake or mention answer until the limit resets (the time the harness gives plus a minute,
 else 15, 30, 60, then every 120 minutes). Events still pile up in each issue's pending.json, claims are
-renewed once they are half way to expiring, and Done sessions are still archived. Then the turn runs
+renewed as above (that of a saved turn also in Todo), and Done sessions are still archived. Then the turn runs
 again, first, with the events that came in.
 A mention turn waits the same way, without a claim. An issue that is Done, Canceled or in Backlog, or no
 longer holds this session's claim, drops its retry; a paused one keeps it until it is resumed. State:
@@ -309,9 +312,9 @@ class Board:
         return sorted((i for i in found if not i.get("paused_at")),
                       key=lambda i: (statuses.index(i["status"]), i.get("rank") or "", i["number"]))
 
-    def running(self, project, label):
-        """Open issues assigned to me whose live claim carries ``label`` (a zk-auto session)."""
-        return [i for i in self.issues({"assignee": "me", "claimed": "true"}, project)
+    def labelled(self, project, label):
+        """Issues assigned to me whose claim, live or lapsed, carries ``label`` (a zk-auto session)."""
+        return [i for i in self.issues({"assignee": "me"}, project)
                 if (i.get("claim") or {}).get("label") == label]
 
     def projects(self):
@@ -1337,6 +1340,36 @@ def retry_state(args, board, issue, retry):
     return ("paused" if found.get("paused_at") else "ready"), None, claim
 
 
+def keeps_claim(args, info):
+    """True when the issue ``info`` keeps its session's claim however long a person takes: it is in no
+    start status (there it starts again) and the work is neither over nor put off."""
+    return info.get("status") not in (*args.status, *RETRY_DROP_STATUSES)
+
+
+def claimed_issues(args, board, me_id, dry, now):
+    """The issues a zk-auto session of this agent works on or waits on, and the refs among them whose
+    lapsed claim could not be taken back. A claim that lasts (``keeps_claim``) is renewed once it is
+    half way to its end, and taken back when it has passed it. Right after the list is read: a claim
+    that a session releases later in the pass must stay released. Posts nothing when ``dry``."""
+    found, lapsed = [], set()
+    for i in board.labelled(args.project, args.label):
+        claim = i.get("claim") or {}
+        name = own_claim(args, i["key"], claim, me_id)
+        if not name or (claim.get("stale") and not keeps_claim(args, i)):
+            continue
+        found.append(i)
+        if dry or not keeps_claim(args, i) or not claim_needs_renewal(claim, now):
+            continue
+        issue = Issue(i["workspace"], i["key"], name, claim["session"])
+        try:
+            post_claim(args, board, issue, issue.session)
+        except ApiError as e:
+            log(f"{issue.ref}: could not renew the claim: {e}")
+            if claim.get("stale"):
+                lapsed.add(issue.ref)
+    return found, lapsed
+
+
 def claim_needs_renewal(claim, now):
     """True when the claim expires within half its TTL (``expires_at`` is epoch ms), or says nothing."""
     expires_at = claim.get("expires_at")
@@ -1657,8 +1690,7 @@ def one_pass(args, board, harness, dry=False):
     now = time.time()
     me_id = board.me(again=True)["id"]  # read each pass: the agent may join or leave a workspace
     first = first_workspace(args, board, save=not dry)
-    running = [i for i in board.running(args.project, args.label)
-               if own_claim(args, i["key"], i.get("claim") or {}, me_id)]
+    running, lapsed = claimed_issues(args, board, me_id, dry, now)
     waiting = board.waiting(args.project, args.status)
     # a zk-auto run follows a turn of this session; a bare key is a run started before workspaces
     live = {ref if split_ref(ref)[0] else issue_ref(first, ref) for ref in live_runs(args)}
@@ -1724,7 +1756,8 @@ def one_pass(args, board, harness, dry=False):
             queued_again.append(ref)
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
-    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries]
+    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries
+               and k not in lapsed]  # it would be told it holds the claim: its events wait
     woken, queued_wakes = [], []
     for ref in to_wake:
         if hold:
