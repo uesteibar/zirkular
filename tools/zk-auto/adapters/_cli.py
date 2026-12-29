@@ -366,6 +366,7 @@ class Adapter:
         self.cli()
         return {"name": self.label, "claim_prefix": self.claim_prefix, "parallel_safe": config["parallel"],
                 "can_archive": self.can_archive, "projects": sorted(config["projects"]),
+                "folders": sorted(set(config["projects"].values())),
                 "background_wakes": self.background_wakes}
 
     def sessions(self, call):

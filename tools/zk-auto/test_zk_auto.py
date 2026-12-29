@@ -3665,6 +3665,127 @@ class AdapterInstallTests(AdapterCase):
                       self.install("--harness-cmd", str(self.cmd)).stdout)
 
 
+class ProtectedFolderTests(AdapterCase):
+    """macOS lets a service write in some folders and not read there, so `install` makes none for them."""
+
+    platform = "darwin"
+
+    def setUp(self):
+        super().setUp()
+        self.user = self.fake_user_home
+        self.agents = self.user / "Library" / "LaunchAgents"
+        self.plist = self.agents / f"com.uesteibar.zk-auto.{PROFILE}.plist"
+
+    def install(self, *folders, env=None, tool=ZK_AUTO):
+        """`install` with an adapter whose sessions work in ``folders``; with none it does not say."""
+        said = f"'folders': {[str(f) for f in folders]!r}" if folders else ""
+        self.adapter(f"""
+_describe = describe
+
+
+def describe(call):
+    return {{**_describe(call), {said}}}
+""")
+        run = subprocess.run([sys.executable, "-c", ON_PLATFORM, self.platform, str(tool), "install", "--profile", PROFILE,
+                              "--harness-cmd", str(self.cmd)], capture_output=True, text=True, timeout=60,
+                             env={**self.env, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout
+
+    def loaded(self):
+        store = self.root / "launchd.json"
+        return "loaded" in json.loads(store.read_text()).values() if store.exists() else False
+
+    def refused(self, *folders, **more):
+        said = self.install(*folders, **more)
+        self.assertIn("No service installed", said)
+        self.assertFalse(self.plist.exists(), said)
+        self.assertFalse(self.loaded())
+        return said
+
+    def test_a_project_in_each_protected_place_gets_the_foreground_command(self):
+        for folder, place in ((self.user / "Documents" / "acme", "Documents"), (self.user / "Desktop", "Desktop"),
+                              (self.user / "Downloads" / "a" / "b", "Downloads"),
+                              (self.user / "Library/Mobile Documents/com~apple~CloudDocs/acme", "iCloud Drive"),
+                              ("/Volumes/Big Disk/acme", "another disk"),
+                              (self.user / "documents" / "acme", "Documents"), ("/volumes/usb/acme", "another disk")):
+            with self.subTest(folder=folder):
+                said = self.refused(self.user / "code" / "fine", folder)
+                self.assertIn(f"{folder}", said)
+                self.assertIn(place, said)
+                self.assertNotIn("fine", said)
+                self.assertIn(f"  {ZK_AUTO} watch --profile {PROFILE} --harness-cmd {self.cmd}\n", said)
+
+    def test_a_link_counts_by_where_it_leads(self):
+        real = self.user / "Documents" / "acme"
+        real.mkdir(parents=True)
+        (self.user / "acme").symlink_to(real)
+        said = self.refused(self.user / "acme")
+        self.assertIn(str(self.user / "acme"), said)
+        self.assertIn(str(real), said)
+        (self.user / "code").mkdir()
+        (self.user / "Documents" / "code").symlink_to(self.user / "code")
+        self.install(self.user / "Documents" / "code")
+        self.assertTrue(self.plist.exists())
+
+    def test_folders_next_to_one_and_the_home_itself_are_fine(self):
+        for folder in (self.user / "Documents-old", self.user / "code" / "Documents", self.user / "Library" / "acme",
+                       self.user, "/VolumesOld/acme"):
+            with self.subTest(folder=folder):
+                self.install(folder)
+                self.assertTrue(self.loaded())
+
+    def test_an_adapter_that_does_not_say_its_folders_gets_a_service(self):
+        self.install()
+        self.assertTrue(self.loaded())
+
+    def test_the_folders_must_be_full_paths(self):
+        for answer in ("['code/acme']", "'/acme'", "[1]"):
+            with self.subTest(answer=answer):
+                self.adapter(f"_describe = describe\n\n\ndef describe(call):\n    return {{**_describe(call), 'folders': {answer}}}\n")
+                run = self.zk("install", "--profile", PROFILE, "--harness-cmd", str(self.cmd))
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("folders must be", run.stderr)
+
+    def test_the_projects_of_harness_json_count(self):
+        folder = self.user / "Documents" / "acme"
+        folder.mkdir(parents=True)
+        self.home.mkdir(parents=True)
+        (self.home / "harness.json").write_text(json.dumps({"projects": {"ZIR": str(folder)}}))
+        (self.bin / "pi").write_text(FAKE_PI.replace("__PYTHON__", sys.executable))
+        (self.bin / "pi").chmod(0o755)
+        run = self.zk("install", "--profile", PROFILE, "--harness", "pi")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(str(folder), run.stdout)
+        self.assertFalse(self.plist.exists())
+
+    def test_zk_auto_itself_in_one_counts_and_the_command_can_be_pasted(self):
+        tool = self.user / "Library" / "Mobile Documents" / "zk-auto"
+        shutil.copytree(ZK_AUTO.parent, tool, ignore=shutil.ignore_patterns("__pycache__"))
+        said = self.refused(tool=tool / "zk-auto")
+        self.assertIn(str(tool), said)
+        self.assertIn(f"  '{tool / 'zk-auto'}' watch --profile {PROFILE}", said)
+
+    def test_the_service_of_an_earlier_install_is_removed(self):
+        self.install(self.user / "code")
+        self.assertTrue(self.loaded())
+        said = self.refused(self.user / "Documents" / "acme")
+        self.assertIn("stopped com.uesteibar.zk-auto", said)
+        self.assertIn(f"removed {self.plist}", said)
+        self.assertNotIn("removed", self.refused(self.user / "Documents" / "acme"))
+
+    def test_an_earlier_one_goes_also_when_nobody_is_logged_in_on_the_screen(self):
+        self.install(self.user / "code")
+        (self.root / "launchd.json").unlink()
+        self.refused(self.user / "Documents" / "acme", env={"FAKE_LAUNCHD_NO_SESSION": "1"})
+
+    def test_on_linux_none_of_this_changes_anything(self):
+        self.platform = "linux"
+        plain = self.install()
+        self.assertEqual(self.install(self.user / "Documents" / "acme", "/Volumes/Big Disk/acme"), plain)
+        self.assertIn(f"enabled and started zk-auto@{PROFILE}.service", plain)
+
+
 class NamedHarnessTests(ZkAutoCase):
     """`--harness NAME`: one of the bundled adapters, here Pi with a fake `pi`."""
 

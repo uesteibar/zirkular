@@ -667,6 +667,10 @@ class Harness:
                     "projects must be a list of Zirkular project keys, or left out")
         # None: every project. A list: issues of other projects are never claimed, started or answered.
         self.projects = None if projects is None else set(projects)
+        folders = answer.get("folders", [])
+        self._check("describe", isinstance(folders, list) and all(isinstance(f, str) and os.path.isabs(f) for f in folders),
+                    "folders must be a list of full paths, or left out")
+        self.folders = folders  # where the sessions work, as far as the adapter knows
         self.name, self.claim_prefix = answer["name"], answer["claim_prefix"]
         self.parallel_safe, self.can_archive = answer["parallel_safe"], answer["can_archive"]
         self.background_wakes = background_wakes
@@ -2187,24 +2191,71 @@ def install_agent(args):
     return 0
 
 
-def uninstall_agent(args):
+def protected_place(path):
+    """The name of the place around ``path`` that macOS keeps a service from reading, or None. It refuses
+    without asking the person, and may still let the service write there. Links are followed, and a Mac ignores the case of the letters."""
+    path = Path(str(Path(path).resolve()).casefold())
+    home = Path.home().resolve()
+    for name, place in (("Documents", home / "Documents"), ("Desktop", home / "Desktop"),
+                        ("Downloads", home / "Downloads"),
+                        ("iCloud Drive", home / "Library" / "Mobile Documents"), ("another disk", Path("/Volumes"))):
+        place = Path(str(place).casefold())
+        if path == place or place in path.parents:
+            return name
+    return None
+
+
+def unreadable_by_a_service(folders):
+    """One line for each of the ``folders``, and for zk-auto's own file, that a service could not read."""
+    lines = []
+    for what, path in (("zk-auto itself", os.path.abspath(__file__)), *(("a project", f) for f in folders)):
+        place = protected_place(path)
+        if place:
+            real = str(Path(path).resolve())
+            leads = "" if real == str(Path(path)) else f" (it leads to {real})"
+            lines.append(f"  {what} is in {place}: {path}{leads}")
+    return lines
+
+
+def refuse_agent(args, unreadable):
+    """Say why there is no service and what to do, and remove the one of an earlier install."""
+    print("No service installed: macOS does not let a service read files in these places.")
+    print("\n".join(unreadable))
+    remove_agent(args)  # else it runs beside the watcher in the foreground
+    print("Move it to another folder, for example in ~/code, give your harness the new path, and run `install` again.")
+    print("Or run the watcher in the foreground, from an app you use, such as Terminal. macOS may ask you once to "
+          "allow it. It stops when you close that window and when the Mac restarts:")
+    print(f"  {foreground_hint(args)}")
+    return 0
+
+
+def remove_agent(args):
+    """Stop the service of this profile and remove its file. Returns whether there was one."""
     path, service = agent_path(args.profile), f"{launchd_domain()}/{agent_label(args.profile)}"
     runs = launchd_has(service)
     if not runs and not path.exists():
-        print(f"nothing is installed for profile {args.profile}. Stop a foreground watcher yourself.")
-        return 0
+        return False
     if runs:
         stop_agent(service)
         print(f"stopped {agent_label(args.profile)}; sessions it started keep running")
     path.unlink(missing_ok=True)
     print(f"removed {path}")
+    return True
+
+
+def uninstall_agent(args):
+    if not remove_agent(args):
+        print(f"nothing is installed for profile {args.profile}. Stop a foreground watcher yourself.")
     return 0
 
 
 def foreground_hint(args):
     extra = "".join(f" {flag} {shlex.quote(command)}" for flag, command in (
         ("--harness", args.harness), ("--harness-cmd", args.harness_cmd), ("--router", args.router)) if command)
-    return f"{os.path.abspath(__file__)} watch --profile {args.profile}{extra}"
+    script = os.path.abspath(__file__)
+    if on_a_mac():  # the folder of iCloud Drive has a space in its name
+        script = shlex.quote(script)
+    return f"{script} watch --profile {args.profile}{extra}"
 
 
 def dropin_path(profile, name):
@@ -2254,7 +2305,8 @@ def installed_command(flag, command):
 
 
 def check_profile(args):
-    """Refuse a profile that a service could not run, before anything is written. Says what it found."""
+    """Refuse a profile that a service could not run, before anything is written. Says what it found, and
+    returns its harness."""
     for flag, value in (("--url", args.url), ("--state-dir", args.state_dir),
                         ("--title-prefix", args.title_prefix), ("--project", args.project),
                         ("--token-var", None if args.token_var == TOKEN_VAR else args.token_var)):
@@ -2277,10 +2329,14 @@ def check_profile(args):
         raise HarnessError(f"could not check the token against {url}: {e}") from None
     print(f"profile {args.profile}: {harness.name}, {harness.home}")
     print(f"board {url}: token accepted as {me.get('name') or me.get('id') or 'this agent'}")
+    return harness
 
 
 def install(args):
-    check_profile(args)
+    harness = check_profile(args)
+    unreadable = unreadable_by_a_service(harness.folders) if on_a_mac() else []
+    if unreadable:
+        return refuse_agent(args, unreadable)
     if on_a_mac() and launchd_has(launchd_domain()):
         return install_agent(args)
     if systemd_user_available():

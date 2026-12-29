@@ -197,7 +197,7 @@ class CliAdapterTests:
     def test_describe(self):
         self.assertEqual(self.answer("describe"), {
             "name": self.LABEL, "claim_prefix": self.CLAIM_PREFIX, "parallel_safe": False, "can_archive": True,
-            "projects": ["ACME"], "background_wakes": self.BACKGROUND_WAKES})
+            "projects": ["ACME"], "folders": [str(self.folder)], "background_wakes": self.BACKGROUND_WAKES})
 
     def test_parallel_turns_are_the_owners_choice(self):
         self.config(parallel=True)
@@ -744,7 +744,7 @@ class T3CodeTests(AdapterCase):
     def test_describe(self):
         self.assertEqual(self.answer("describe"), {
             "name": "T3 Code", "claim_prefix": "t3", "parallel_safe": False, "can_archive": True,
-            "projects": ["ACME"], "background_wakes": True})
+            "projects": ["ACME"], "folders": [str(self.folder)], "background_wakes": True})
 
     def test_a_release_that_cannot_settle_cannot_archive(self):
         self.release("0.1.9")

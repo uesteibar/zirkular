@@ -149,10 +149,14 @@ Project know-how comes from the project's own folder (an `AGENTS.md`) and the ag
 - Nothing starts while the Mac sleeps. When it wakes, zk-auto goes on by itself: the next pass comes within 2 minutes (`--interval`) and picks up what happened meanwhile. `caffeinate -s` keeps a Mac awake while it is on power.
 - The service runs on `/usr/bin/python3` when Apple's command line tools are installed, else on the Python that ran `install`. `install` never opens Apple's window to install the tools. Without them, `/usr/bin/python3` itself opens it: install Python another way first (python.org or Homebrew), and start zk-auto with that one.
 
-> **Draft, not tested on a real Mac yet.** macOS protects `Documents`, `Desktop` and `Downloads`. A service may be refused there, also when the same command works in your terminal. The log then says `Operation not permitted`.
->
-> - Simplest: keep zk-auto and the folders of your projects somewhere else, for example in `~/code`.
-> - Or allow it: System Settings > Privacy & Security > Full Disk Access, and add the program on the first line of `ProgramArguments` in the plist file. Then run `install` again. This gives that program, and all that it starts, access to all your files.
+### Folders that macOS protects
+
+macOS protects `Documents`, `Desktop`, `Downloads`, iCloud Drive and other disks (`/Volumes`). On a real Mac (macOS 26.5), a session of the service could write a new file in `Documents`, but not list or read what was there: `Operation not permitted`. macOS did not ask. The same session worked when zk-auto was started by hand, from an app the person uses.
+
+- So `install` makes no service when zk-auto itself or a project folder is in one of those places, also through a link. It names the folder, removes the service of an earlier `install`, and prints the command to run in the foreground.
+- Best: move the folder out, for example to `~/code`, correct its path in `harness.json`, and run `install` again.
+- Or run that command from an app you use, such as Terminal. macOS may ask you once to allow it. It stops when you close the window and when the Mac restarts.
+- With Hermes, `install` checks only zk-auto itself: the adapter does not say where the projects are. Keep them out of those places.
 
 ## Which sessions run
 
@@ -259,6 +263,7 @@ What the harness is. Called once when zk-auto starts, and by `install`: fail her
 - `can_archive`: `false` when sessions cannot be archived. Then `archive` is never called, and the sessions of Done issues stay.
 - `background_wakes` (optional): `false` when background work does not open a new turn after the turn ends. The start prompt then tells the session to finish long work inside the turn. Without it, `true`.
 - `projects` (optional): the Zirkular project keys the harness can run. zk-auto never claims, starts or answers an issue of another project, and logs that once. Without it, every project.
+- `folders` (optional): the full paths of the folders the sessions work in. On a Mac, `install` makes no service when macOS would not let it read one of them (see [Folders that macOS protects](#folders-that-macos-protects)). Leave it out when you cannot know them.
 
 ### `sessions`
 
