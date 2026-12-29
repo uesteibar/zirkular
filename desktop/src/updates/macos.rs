@@ -64,7 +64,8 @@ async fn find<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Update>, Error> {
 async fn update_if_wanted<R: Runtime>(app: &AppHandle<R>, mut update: Update) {
     let version = update.version.clone();
     let buttons = MessageButtons::OkCancelCustom(UPDATE.into(), LATER.into());
-    let chosen = show(app, offer(&version), buttons).await;
+    let question = offer(&version, update.body.as_deref());
+    let chosen = show(app, question, buttons).await;
     if chosen != MessageDialogResult::Custom(UPDATE.into()) {
         return;
     }

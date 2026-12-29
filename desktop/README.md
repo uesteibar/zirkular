@@ -22,7 +22,7 @@ The page comes from the server you choose. The web app is the only interface.
 
 ## Update
 
-- Mac app from a release: it looks for a newer release when it starts.
+- Mac app from a release: it looks for a newer release when it starts, and says what is new in it.
   - **Update and restart** installs it. **Later** asks again at the next start.
   - **Zirkular → Check for updates…** looks now.
   - It can only update a copy it can write to, so run it from Applications, not from the dmg.

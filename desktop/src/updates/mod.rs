@@ -9,6 +9,7 @@ pub use macos::{check, start};
 
 /// The way out when the app cannot update itself.
 const RELEASES: &str = "https://github.com/uesteibar/zirkular/releases";
+const RESTART: &str = "Zirkular restarts to finish the update.";
 
 /// What a dialog says.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,11 +25,13 @@ fn message(title: impl Into<String>, text: impl Into<String>) -> Message {
     }
 }
 
-pub fn offer(version: &str) -> Message {
-    message(
-        format!("Zirkular {version} is available"),
-        "Zirkular restarts to finish the update.",
-    )
+/// `notes`: what is new in it, as latest.json has it.
+pub fn offer(version: &str, notes: Option<&str>) -> Message {
+    let text = match notes.map(str::trim) {
+        Some(notes) if !notes.is_empty() => format!("{notes}\n\n{RESTART}"),
+        _ => RESTART.into(),
+    };
+    message(format!("Zirkular {version} is available"), text)
 }
 
 pub fn download_failed(version: &str) -> Message {
@@ -161,7 +164,23 @@ mod tests {
             let found = next::<_, ()>(Ok(Some("update")), asked, "1.0.0");
             assert_eq!(found, Some(Next::Offer("update")));
         }
-        assert_eq!(offer("1.2.3").title, "Zirkular 1.2.3 is available");
+        assert_eq!(offer("1.2.3", None).title, "Zirkular 1.2.3 is available");
+    }
+
+    #[test]
+    fn the_offer_says_what_is_new_above_the_restart() {
+        let cases = [
+            (
+                Some("• Reminders: clearer.\n\nAnd a bunch of bug fixes.\n"),
+                "• Reminders: clearer.\n\nAnd a bunch of bug fixes.\n\nZirkular restarts to finish the update.",
+            ),
+            (Some("  \n"), "Zirkular restarts to finish the update."),
+            // A latest.json from before it carried notes.
+            (None, "Zirkular restarts to finish the update."),
+        ];
+        for (notes, text) in cases {
+            assert_eq!(offer("1.2.3", notes).text, text, "{notes:?}");
+        }
     }
 
     #[test]

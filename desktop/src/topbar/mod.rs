@@ -9,6 +9,7 @@ mod macos;
 
 use std::{sync::Mutex, time::Duration};
 
+use serde_json::{json, Value};
 use tauri::{webview::PageLoadEvent, AppHandle, Manager, Runtime, Url, Webview, WebviewWindow};
 
 #[cfg(target_os = "linux")]
@@ -30,6 +31,8 @@ pub const PERMISSIONS: [&str; 4] = [
 const FULLSCREEN_EVENT: &str = "zirkular:fullscreen";
 /// Matches the offer that appWindow.ts and ui/app.js read.
 const OFFER: &str = "window.__ZIRKULAR_APP__";
+/// The app's own releases, newest first: the page lists them beside the server's.
+const CHANGELOG: &str = include_str!("../../changelog.json");
 #[cfg(target_os = "macos")]
 const OS: &str = "mac";
 #[cfg(not(target_os = "macos"))]
@@ -97,8 +100,16 @@ fn state<R: Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, State> {
 }
 
 /// What every page of the window starts with, before any script of its own.
-pub fn offer_script() -> String {
-    format!("{OFFER} = {{ topBar: 1, os: '{OS}', fullscreen: false }};")
+pub fn offer_script(version: &str) -> String {
+    let changelog: Value = serde_json::from_str(CHANGELOG).expect("changelog.json is JSON");
+    let offer = json!({
+        "topBar": 1,
+        "os": OS,
+        "fullscreen": false,
+        "version": version,
+        "releases": changelog["releases"],
+    });
+    format!("{OFFER} = {offer};")
 }
 
 /// The offer's `fullscreen` as it is now, for a page that is there.
@@ -239,6 +250,23 @@ mod tests {
     fn loaded(claim: &mut Claim) -> u64 {
         claim.begin();
         claim.load()
+    }
+
+    #[test]
+    fn the_page_is_given_the_apps_version_and_its_changelog() {
+        let script = offer_script("1.2.3");
+        let offer = script
+            .strip_prefix("window.__ZIRKULAR_APP__ = ")
+            .and_then(|script| script.strip_suffix(';'))
+            .expect("one assignment to the offer");
+        let offer: serde_json::Value = serde_json::from_str(offer).expect("a plain object");
+        let listed: serde_json::Value =
+            serde_json::from_str(include_str!("../../changelog.json")).unwrap();
+        assert_eq!(offer["version"], "1.2.3");
+        assert_eq!(offer["releases"], listed["releases"]);
+        assert_eq!(offer["topBar"], 1);
+        assert_eq!(offer["os"], OS);
+        assert_eq!(offer["fullscreen"], false);
     }
 
     #[test]
