@@ -1682,6 +1682,21 @@ def link_claim(args, board, issue, sid, url):
         log(f"{issue.ref}: could not link the claim to session {sid}: {e}")
 
 
+def share_slots(refs, free, needs_none):
+    """Which of ``refs`` run now, in their order, with ``free`` slots: (those that run, those queued
+    for a slot, the slots left). One for which ``needs_none`` is true runs without taking one."""
+    run, queued = [], []
+    for ref in refs:
+        if needs_none(ref):
+            run.append(ref)
+        elif free > 0:
+            run.append(ref)
+            free -= 1
+        else:
+            queued.append(ref)
+    return run, queued, free
+
+
 def one_pass(args, board, harness, dry=False):
     """Run again the turns that hit a usage limit, wake idle sessions that got events, then start new
     issues, within --max-running live sessions. Wake-ups go first: a person is waiting on those.
@@ -1743,32 +1758,14 @@ def one_pass(args, board, harness, dry=False):
     waiting.sort(key=asking)  # one that cannot start leaves its slot to the next
     free = 0 if hold else max(0, args.max_running - len(busy))
     # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
-    again, queued_again = [], []
-    for ref in sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k)):
-        if hold:
-            continue
-        if not retries[ref][0].get("claimed") or ref in busy:
-            again.append(ref)
-        elif free > 0:
-            again.append(ref)
-            free -= 1
-        else:
-            queued_again.append(ref)
+    ready = sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k))
+    again, queued_again, free = share_slots([] if hold else ready, free,
+                                            lambda ref: not retries[ref][0].get("claimed") or ref in busy)
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
     to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries
                and k not in lapsed]  # it would be told it holds the claim: its events wait
-    woken, queued_wakes = [], []
-    for ref in to_wake:
-        if hold:
-            queued_wakes.append(ref)
-        elif ref in busy:
-            woken.append(ref)
-        elif free > 0:
-            woken.append(ref)
-            free -= 1
-        else:
-            queued_wakes.append(ref)
+    woken, queued_wakes, free = share_slots([] if hold else to_wake, free, lambda ref: ref in busy)
     # A mention is answered outside the slot limit, but never beside a live turn of that issue, and
     # never on an issue that starts now (its pending mention then goes out as a wake).
     starting = {ref for ref in waiting[:free] if ref not in live}
