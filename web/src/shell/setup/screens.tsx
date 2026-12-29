@@ -147,18 +147,12 @@ const Line = ({ line, copied, onCopy }: { line: string; copied: boolean; onCopy:
 )
 
 /** The line with its address in one piece: a code that breaks at its hyphen reads as two. */
-export function Unbroken({ line }: { line: string }) {
-  const [before, address = '', after] = line.split(/(https?:\/\/\S+)/)
-  const code = address.lastIndexOf('/') + 1
+function Unbroken({ line }: { line: string }) {
+  const [before, address, after] = line.split(/(https?:\/\/\S+)/)
   return (
     <>
       {before}
-      <b>
-        {address.slice(0, code)}
-        {/* Where the address has to break, the code goes down whole. */}
-        <wbr />
-        {address.slice(code)}
-      </b>
+      <b>{address}</b>
       {after}
     </>
   )

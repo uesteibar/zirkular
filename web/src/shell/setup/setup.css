@@ -177,7 +177,7 @@ body:has(.su-page) .wn-place{display:none}
 .su-page .su-wide{display:flex;width:100%}
 .su-page p.su-fine + .btn{margin-top:12px}
 .su-send > span{display:block;padding:12px 13px;border-radius:11px;background:var(--hover);font:13px/1.55 var(--mono);overflow-wrap:anywhere}
-.su-send > span b{display:inline-block;max-width:100%;font-weight:400}
+.su-send > span b{display:inline-block;font-weight:400}
 .su-send > div{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:10px}
 .su-send > div > :only-child{grid-column:1/-1}
 .su-send + .btn{margin-top:14px}
