@@ -143,7 +143,7 @@ pub enum Block {
         label: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placeholder: Option<String>,
-        /// The human may leave it empty: it then has no value in the answer. Say "(optional)" in the label so they know.
+        /// The human may leave it empty: it then has no value in the answer. Say "(optional)" in the label so they know, and set this flag with it: a "(optional)" label without it is refused.
         #[serde(default, skip_serializing_if = "is_false")]
         optional: bool,
     },
