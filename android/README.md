@@ -69,10 +69,26 @@ calls about the account itself (`Credentials.account`): the server answers 404 t
 
 ## Get started
 
-The web's card (`web/src/shell/getStarted.ts`) on the phone: the same three steps and rules (`ui/shell/GetStartedRules.kt`,
-tested with the web's cases), as a group at the top of the pill's menu. While it shows, the menu button has a dot.
-*Hide these steps* and the finished state are kept on the phone, per server, member and workspace. The connect sheet
-offers the next step once the agent is in, and every list that sets an assignee ends with *Connect an agent…*.
+Two versions, and `isSetUp` (`ui/setup/SetUpRules.kt`) says who sees which.
+
+**The first steps** (`ui/setup/`), for a person who sets up a new workspace: a page of its own, from "Who sets up your
+workspace?" to "You are set up".
+
+- **The rules** are the web's (`web/src/shell/setup/rules.ts`), tested with the same cases (`android/parity/set-up.json`).
+  Everything comes from the board, so the phone and the web show the same step.
+- **Kept on the phone** (`KeptSteps`), per server, workspace and person: the way they chose, a valid code with the time it
+  was shared, and that the steps are over. Signing out forgets the code.
+- **The line** (`LineCode`) renews itself when its code runs out before an agent joined, also after the background.
+- **Moves** (`SetUpMoves`): the project opens after the first answer, and the end of the steps opens over it. Never
+  while the person reads something, and never on a first look.
+- **The menu** has one row for them until the four steps are done. The dot is there only when it is the person's turn.
+- **Notifications** (`ui/push/PushCardTurn.kt`): the card waits until they shared or copied the line, or left the page.
+
+**The three steps**, for everybody else: the web's card (`web/src/shell/getStarted.ts`) with the same rules
+(`ui/shell/GetStartedRules.kt`, tested with the web's cases), as a group at the top of the pill's menu. While it shows,
+the menu button has a dot. *Hide these steps* and the finished state are kept on the phone, per server, member and
+workspace. The connect sheet offers the next step once the agent is in, and every list that sets an assignee ends with
+*Connect an agent…*.
 
 ## Pulse
 
