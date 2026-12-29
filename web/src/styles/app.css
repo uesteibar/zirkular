@@ -630,6 +630,9 @@ mark.due-words{color:inherit;animation:due-in .2s var(--ease)}
 .pal-item{display:flex;align-items:center;gap:10px;height:38px;padding:0 10px;border-radius:8px;cursor:pointer}
 .pal-item.on{background:var(--hover)}
 .pal-item .r-title{flex:1}
+/* Waiting for you (ZIR-382): the label in semibold and the Inbox's dot. Monochrome: no colour, no box. */
+.pal-item.waiting{font-weight:600}
+.pal-item.waiting .ib-dot{flex:none;margin:0 4px}
 .pal-foot{display:flex;gap:14px;padding:9px 14px;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--t3)}
 .pal-foot span{display:inline-flex;align-items:center;gap:5px}
 
