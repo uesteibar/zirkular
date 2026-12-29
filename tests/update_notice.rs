@@ -51,19 +51,34 @@ impl Fake {
         *self.answer.lock().unwrap() = (status, body.to_string());
     }
 
+    /// A channel file as one from before it listed the releases.
     fn publish(&self, version: &str, build: u64) {
-        self.says(
-            200,
-            json!({
-                "channel": "release", "version": version, "build": build,
-                "sha": "a".repeat(40), "notes": NOTES, "binaries": {},
-            }),
-        );
+        self.says(200, channel_file(version, build));
+    }
+
+    fn publish_listing(&self, version: &str, build: u64, releases: Value) {
+        let mut file = channel_file(version, build);
+        file["releases"] = releases;
+        self.says(200, file);
     }
 
     fn asked(&self) -> usize {
         self.asked.load(Ordering::SeqCst)
     }
+}
+
+fn channel_file(version: &str, build: u64) -> Value {
+    json!({
+        "channel": "release", "version": version, "build": build,
+        "sha": "a".repeat(40), "notes": NOTES, "binaries": {},
+    })
+}
+
+fn entry(version: &str) -> Value {
+    json!({
+        "version": version, "date": "2026-05-01", "fixes": true,
+        "changes": [{"title": format!("New in {version}"), "text": "It does more."}],
+    })
 }
 
 fn release_build() -> Build {
@@ -147,7 +162,8 @@ struct Answer {
 }
 
 fn the_news(command: &str) -> Value {
-    json!({"current": "0.2.0", "newest": "0.3.0", "notes": NOTES, "command": command})
+    json!({"current": "0.2.0", "newest": "0.3.0", "notes": NOTES, "command": command,
+        "releases": []})
 }
 
 #[tokio::test]
@@ -301,4 +317,16 @@ async fn a_build_that_is_no_release_or_a_server_told_not_to_never_asks() {
         assert_eq!(fake.asked(), asks, "setting {setting:?}");
         assert_eq!(server.update(&ada).await != Value::Null, asks > 0);
     }
+}
+
+#[tokio::test]
+async fn the_notice_lists_the_releases_newer_than_the_running_one() {
+    let fake = Fake::start().await;
+    let [ten, three, running, older] = ["0.10.0", "0.3.0", "0.2.0", "0.1.0"].map(entry);
+    fake.publish_listing("0.10.0", 9, json!([ten, three, running, older]));
+    let server = Server::new(&fake, release_build(), None);
+    let ada = server.human("zirkular", "Ada").await;
+    server.state.check_for_updates().await;
+
+    assert_eq!(server.update(&ada).await["releases"], json!([ten, three]));
 }

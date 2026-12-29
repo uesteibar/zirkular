@@ -8,7 +8,7 @@
 #
 # <dist> holds amd64/zirkular and arm64/zirkular. `main` and `release` read SHA (the full commit),
 # NUMBER (its commit count), BUILT_AT, GITHUB_REPOSITORY and GH_TOKEN, and want a docker that can
-# push both platforms and is signed in to ghcr.io.
+# push both platforms and is signed in to ghcr.io. A release wants its entry in changelog.json.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,6 +35,8 @@ check_tag() { # check_tag <tag> <commit>
   . deploy/ci-gate.sh
   refuse() { fail "$1"; }
   require_green_ci "$sha" >&2
+  # The workflow checks the tag out, so this is the changelog that the release would carry.
+  tools/changelog.sh notes changelog.json "$version" >/dev/null
   echo "version=$version"
 }
 
@@ -64,9 +66,9 @@ build_image() {
   echo "$image@$(jq -r '."containerimage.digest"' "$work/image.json")"
 }
 
-# channel_json <channel> <version> <image> <release tag> <name prefix> <notes, or empty>
+# channel_json <channel> <version> <image> <release tag> <name prefix> <notes, or empty> [releases]
 channel_json() {
-  local channel=$1 version=$2 ref=$3 tag=$4 prefix=$5 notes=$6 arch name binaries='{}'
+  local channel=$1 version=$2 ref=$3 tag=$4 prefix=$5 notes=$6 releases=${7:-null} arch name binaries='{}'
   for arch in "${!ASSET_ARCH[@]}"; do
     name="$prefix-linux-${ASSET_ARCH[$arch]}.gz"
     binaries=$(jq --arg key "linux-${ASSET_ARCH[$arch]}" --arg url "$(url_of "$tag" "$name")" \
@@ -74,10 +76,12 @@ channel_json() {
       --arg unpacked "$(sha256sum "$dist/$arch/zirkular" | cut -d' ' -f1)" \
       '.[$key] = {url: $url, sha256: $sha256, size: $size, unpacked_sha256: $unpacked}' <<<"$binaries")
   done
-  jq -n --arg channel "$channel" --arg version "$version" --argjson build "$NUMBER" --arg sha "${SHA:0:8}" \
-    --arg commit "$SHA" --arg built_at "$BUILT_AT" --arg image "$ref" --arg notes "$notes" --argjson binaries "$binaries" \
+  # Compact: a server refuses a channel file over 64 kB (src/releases.rs).
+  jq -nc --arg channel "$channel" --arg version "$version" --argjson build "$NUMBER" --arg sha "${SHA:0:8}" \
+    --arg commit "$SHA" --arg built_at "$BUILT_AT" --arg image "$ref" --arg notes "$notes" --argjson releases "$releases" --argjson binaries "$binaries" \
     '{channel: $channel, version: $version, build: $build, sha: $sha, commit: $commit, built_at: $built_at,
-      image: $image} + (if $notes == "" then {} else {notes: $notes} end) + {binaries: $binaries}'
+      image: $image} + (if $notes == "" then {} else {notes: $notes} end)
+      + (if $releases == null then {} else {releases: $releases} end) + {binaries: $binaries}'
 }
 
 ensure_builds_release() {
@@ -148,8 +152,11 @@ newest_of() {
 }
 
 publish_release() {
-  local tag="server-v$VERSION" prefix="zirkular-$VERSION" minor=${VERSION%.*} released tags ref
+  local tag="server-v$VERSION" prefix="zirkular-$VERSION" minor=${VERSION%.*} released tags ref entry recent
   [[ $VERSION =~ ^$VERSION_SHAPE$ ]] || fail "VERSION must look like 1.2.3, got $VERSION"
+  # Before anything goes out: a release says what it brings.
+  entry=$(tools/changelog.sh notes changelog.json "$VERSION")
+  recent=$(tools/changelog.sh recent changelog.json "$VERSION")
   prepare "$prefix"
   released=$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')
   released=$(printf '%s\n%s\n' "$(sed -nE "s/^server-v($VERSION_SHAPE)$/\1/p" <<<"$released")" "$VERSION")
@@ -166,13 +173,15 @@ publish_release() {
     # Never "Latest": the Mac app's updater reads releases/latest.
     gh release create "$tag" "$work/$prefix"-linux-*.gz "$work/SHA256SUMS" --verify-tag --latest=false \
       --title "Zirkular server $VERSION" \
-      --notes "Docker image \`$ref\`. The binaries are static Linux builds. See docs/deploy.md."
+      --notes "$entry
+
+Docker image \`$ref\`. The binaries are static Linux builds. See docs/deploy.md."
   fi
 
   [ "$(newest_of "$released")" = "$VERSION" ] || return 0
   ensure_builds_release
   channel_json release "$VERSION" "$ref" "$tag" "$prefix" \
-    "https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >"$work/release.json"
+    "https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" "$recent" >"$work/release.json"
   gh release upload "$BUILDS_TAG" "$work/release.json" --clobber
 }
 

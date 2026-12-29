@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Isolated test for deploy/publish.sh: a copy of it and of ci-gate.sh in a temp git repository, a fake
+# Isolated test for deploy/publish.sh: a copy of it and of what it runs in a temp git repository, a fake
 # `gh` that keeps each release as a folder of assets, and a fake `docker`. Nothing leaves the machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,8 +19,12 @@ fail() {
   exit 1
 }
 
-mkdir -p "$tmp/stubs" "$repo/deploy"
+mkdir -p "$tmp/stubs" "$repo/deploy" "$repo/tools"
 cp "$root/deploy/publish.sh" "$root/deploy/ci-gate.sh" "$repo/deploy/"
+cp "$root/tools/changelog.sh" "$repo/tools/"
+# The copy's changelog: an entry for every version these tests release.
+jq -n '{releases: ["1.10.0", "1.2.3", "1.2.2", "1.1.9"] | map({version: ., date: "2026-05-01",
+  changes: [{title: "New in \(.)", text: "It does more."}], fixes: true})}' >"$repo/changelog.json"
 
 # A release is $ZK_T/releases/<tag>/, an asset is a file in it. $ZK_T/runs/<sha> is what CI says.
 cat >"$tmp/stubs/gh" <<'EOF'
@@ -48,7 +52,8 @@ case "$verb" in
     flags=()
     while [ $# -gt 0 ]; do
       case "$1" in
-        --title | --notes | --target) flags+=("$1 $2"); shift 2 ;;
+        --title | --target) flags+=("$1 $2"); shift 2 ;;
+        --notes) printf '%s\n' "$2" >"$ZK_T/notes-$tag"; shift 2 ;;
         --*) flags+=("$1"); shift ;;
         *) cp "$1" "$dir/"; shift ;;
       esac
@@ -131,7 +136,7 @@ json="$builds/main.json"
 [ "$(field "$json" '[.channel, .version, .build, .sha, .commit, .built_at] | join(" ")')" \
   = "main main-$short 12 $short $sha 2026-05-01T10:00:00Z" ] || fail "main.json: $(cat "$json")"
 [ "$(field "$json" .image)" = "ghcr.io/acme/zirkular@$(digest "main-$short")" ] || fail "the image, by digest"
-[ "$(field "$json" 'has("notes")')" = false ] || fail "a main build has no notes"
+[ "$(field "$json" 'has("notes") or has("releases")')" = false ] || fail "a main build has no notes and lists nothing"
 for platform in x86_64:amd64 aarch64:arm64; do
   name="zirkular-main-12-$sha-linux-${platform%:*}.gz" key=".binaries[\"linux-${platform%:*}\"]"
   [ "$(field "$json" "$key.url")" = "$base/server-builds/$name" ] || fail "url of ${platform%:*}"
@@ -206,6 +211,15 @@ done
 json="$builds/release.json"
 [ "$(field "$json" '[.channel, .version, .build] | join(" ")')" = "release 1.2.3 7" ] || fail "release.json: $(cat "$json")"
 [ "$(field "$json" .notes)" = https://github.com/Acme/zirkular/releases/tag/server-v1.2.3 ] || fail "notes"
+[ "$(field "$json" '[.releases[].version] | join(" ")')" = "1.2.3 1.2.2 1.1.9" ] \
+  || fail "release.json lists this release and those before it"
+[ "$(field "$json" '.releases[0].changes[0].title')" = "New in 1.2.3" ] || fail "with what they bring"
+[ "$(cat "$tmp/notes-server-v1.2.3")" = "- **New in 1.2.3**: It does more.
+
+And a bunch of bug fixes.
+
+Docker image \`ghcr.io/acme/zirkular@$(digest 1.2.3)\`. The binaries are static Linux builds. See docs/deploy.md." ] \
+  || fail "the release notes: $(cat "$tmp/notes-server-v1.2.3")"
 [ "$(field "$json" '.binaries["linux-aarch64"].url')" = "$base/server-v1.2.3/zirkular-1.2.3-linux-aarch64.gz" ] \
   || fail "the release's own binaries"
 tags() { grep 'docker buildx build' "$tmp/log" | grep -o 'ghcr.io/acme/zirkular:[^ ]*' | sed 's/.*://' | tr '\n' ' '; }
@@ -228,6 +242,11 @@ release 1.10.0
 # A second run of a release goes through.
 release 1.10.0
 [ "$status" = 0 ] || fail "releasing again"
+# A version the changelog says nothing of goes nowhere.
+: >"$tmp/log"
+release 1.11.0
+[ "$status" != 0 ] && grep -q "changelog.json has no entry for 1.11.0" "$tmp/out" || fail "a release with no entry"
+[ ! -s "$tmp/log" ] || fail "and something went out"
 
 # ---- which tag may release --------------------------------------------------------------------
 git init -q -b main "$repo"
@@ -254,6 +273,9 @@ publish check-tag server-v1.2.3 "$green"
 [ "$status" = 0 ] && grep -qx version=1.2.3 "$tmp/out" || fail "a tag on a green commit of main"
 publish check-tag server-v1.2.3 "$android"
 [ "$status" = 0 ] || fail "an Android-only commit gets no run: the commit before it decides"
+publish check-tag server-v1.2.4 "$green"
+[ "$status" != 0 ] && grep -q "changelog.json has no entry for 1.2.4" "$tmp/out" || fail "a tag with no entry"
+! grep -q "^version=" "$tmp/out" || fail "and it names a version to build"
 for tag in server-1.2.3 server-v1.2 server-v1.2.3-rc1 server-v01.2.3 v1.2.3; do
   publish check-tag "$tag" "$green"
   [ "$status" != 0 ] && grep -q "must look like server-v1.2.3" "$tmp/out" || fail "$tag is refused with a message"

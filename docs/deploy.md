@@ -59,12 +59,22 @@ A channel file is at `https://github.com/uesteibar/zirkular/releases/download/se
     "linux-aarch64": { "url": "...", "sha256": "...", "size": 123, "unpacked_sha256": "..." } } }
 ```
 
-- `url` is the gzipped binary; `sha256` and `size` are of that file, `unpacked_sha256` of the binary inside. A release also has `notes`, the address of its GitHub Release. `build` is the number of commits, so a higher one is newer; `GET /api/version` of a running server answers the same `version`, `channel`, `sha` and `build`.
+- `url` is the gzipped binary; `sha256` and `size` are of that file, `unpacked_sha256` of the binary inside. A release also has `notes`, the address of its GitHub Release, and `releases`, the newest entries of `changelog.json` up to it (at most ten, and 32 kB; a server refuses a channel file over 64 kB). `build` is the number of commits, so a higher one is newer; `GET /api/version` of a running server answers the same `version`, `channel`, `sha` and `build`.
 - `server-builds` is one prerelease that stays. It holds both channel files and, for the newest 20 builds of `main`, `zirkular-main-<build>-<commit>-linux-<x86_64|aarch64>.gz` and `<commit>.json`, the channel file of exactly that commit.
 - A channel never goes back: a run that finishes after a newer one publishes its commit and leaves `main.json` and the image tag `main` where they are. So does an older version tagged later, with `release.json` and `latest`.
 - A channel file is replaced by removing and uploading it, so for a moment it can answer 404: a reader tries again.
 
-To release, tag a commit of `main` that CI passed, and push the tag: `git tag server-v1.2.3 <commit> && git push origin server-v1.2.3`. The workflow (`server-release.yml`) refuses a tag of another shape, a commit that is not on `main` and one without a green CI run (a commit that only changes what CI skips is judged by the one before it). It makes the GitHub Release `server-v1.2.3` with both binaries and `SHA256SUMS`. No release of the server is "Latest": that belongs to the Mac app, whose updater reads `releases/latest`.
+Write the release's entry first. `changelog.json` at the root is what the server's releases bring, newest first; the apps have `android/changelog.json` and `desktop/changelog.json`. Only the changes worth telling get a line, and `"fixes": true` stands for the rest:
+
+```json
+{ "releases": [
+  { "version": "0.3.0", "date": "2026-12-28", "fixes": true,
+    "changes": [{ "title": "Repeats in words", "text": "Write “every Friday” and the issue repeats." }] } ] }
+```
+
+The server has its list built in (`GET /api/changelog`, MCP `get_changelog`), and the entry of a release is the notes of its GitHub Release. `tools/changelog.sh check <file>` says what is wrong with a file; `tools/changelog.sh notes <file> <version>` shows the notes.
+
+To release, tag a commit of `main` that CI passed, and push the tag: `git tag server-v1.2.3 <commit> && git push origin server-v1.2.3`. The workflow (`server-release.yml`) refuses a tag of another shape, a version with no entry in `changelog.json`, a commit that is not on `main` and one without a green CI run (a commit that only changes what CI skips is judged by the one before it). It makes the GitHub Release `server-v1.2.3` with both binaries and `SHA256SUMS`. No release of the server is "Latest": that belongs to the Mac app, whose updater reads `releases/latest`.
 
 ### A server from the binary
 
@@ -116,7 +126,7 @@ Nothing updates itself. `zirkular update` is run by hand, by the user who owns t
 - A system unit needs `sudo zirkular update`, with the binary's full path when `sudo` does not find it.
 - In the container image it changes nothing: use `docker compose pull && docker compose up -d`.
 
-**The line in the web app.** A server from the `release` channel says when a newer release is out: "Update to 0.3.0" above the account row (on a phone, in the More menu), with the command to run.
+**The line in the web app.** A server from the `release` channel says when a newer release is out: "Update to 0.3.0" above the account row (on a phone, in the More menu), with the command to run. `GET /api/update` also carries `releases`, what each release after the running one brings, when `release.json` lists them.
 
 - What it asks: one plain GET of `release.json` from GitHub, shortly after the start and then once a day, with `Zirkular/<its version>` as the user agent. Nothing else is sent, and a failed check is only logged at debug level.
 - Who sees it: the owners of the server's first (oldest) workspace. "Hide this version" hides it on that device until the next release.
