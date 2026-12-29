@@ -47,6 +47,9 @@ function pieceScore(word: string, length: number, first: boolean, skipped: numbe
   return length * length * 4 - 10 - (first ? far * 0.5 : far) + (length === word.length ? 3 : 0)
 }
 
+/** A piece apart from the one before needs two letters, and after a single letter there is none. The first may be anywhere. */
+const shortestPiece = (next: boolean, tight: boolean) => (next ? 1 : tight ? Infinity : 2)
+
 /** The best score of the term as a chain of word starts, or -Infinity when it is none. */
 function chainScore(term: string, words: Word[]): number {
   const known = new Map<number, number>()
@@ -59,8 +62,8 @@ function chainScore(term: string, words: Word[]): number {
     let best = -Infinity
     for (let k = from; k < words.length; k++) {
       const word = words[k]!.text
-      for (let length = sharedStart(word, term, i); length >= 1; length--) {
-        if (i > 0 && k !== from && (tight || length === 1)) continue
+      const least = shortestPiece(i === 0 || k === from, tight)
+      for (let length = sharedStart(word, term, i); length >= least; length--) {
         best = Math.max(best, rest(i + length, k + 1, length === 1) + pieceScore(word, length, i === 0, k - from))
       }
     }

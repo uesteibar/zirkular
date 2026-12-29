@@ -55,6 +55,13 @@ private fun pieceScore(word: String, length: Int, first: Boolean, skipped: Int):
 
 private const val NONE = Double.NEGATIVE_INFINITY
 
+/** A piece apart from the one before needs two letters, and after a single letter there is none. The first may be anywhere. */
+private fun shortestPiece(next: Boolean, tight: Boolean): Int = when {
+    next -> 1
+    tight -> Int.MAX_VALUE
+    else -> 2
+}
+
 /** The best scores of one term as a chain of word starts over [words]. */
 private class Chain(private val term: String, private val words: List<Word>) {
     private val known = HashMap<Int, Double>()
@@ -67,8 +74,8 @@ private class Chain(private val term: String, private val words: List<Word>) {
         var best = NONE
         for (k in from until words.size) {
             val word = words[k].text
-            for (length in sharedStart(word, term, i) downTo 1) {
-                if (i > 0 && k != from && (tight || length == 1)) continue
+            val least = shortestPiece(i == 0 || k == from, tight)
+            for (length in sharedStart(word, term, i) downTo least) {
                 best = maxOf(best, rest(i + length, k + 1, length == 1) + pieceScore(word, length, i == 0, k - from))
             }
         }
