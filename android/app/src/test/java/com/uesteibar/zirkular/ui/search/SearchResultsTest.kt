@@ -287,4 +287,20 @@ class SearchResultsTest {
         assertEquals(listOf("v2", "v1"), res.views.map { it.view.id })
         assertFalse(res.isEmpty)
     }
+
+    @Test
+    fun theCurrentProjectIsTheOneBeingReadOrElseThatOfTheOpenIssue() {
+        val projects = listOf(project("p1", "ACM", "Acme"), project("p2", "BET", "Beta"))
+        val replica = Replica(
+            projects = projects.associateBy { it.id },
+            issues = mapOf("BET-1" to issue(1, "Other", 1, projectId = "p2")),
+        )
+        fun current(context: SearchContext) =
+            searchResults(replica, "u1", "epics", context).goTo.map { it.projectId }
+
+        assertEquals(listOf("p1"), current(SearchContext(projectId = "p1", openIssueKey = "BET-1")))
+        assertEquals(listOf("p2"), current(SearchContext(projectId = "gone", openIssueKey = "BET-1")))
+        assertEquals(emptyList<String>(), current(SearchContext(projectId = "gone", openIssueKey = "BET-9")))
+        assertEquals(emptyList<String>(), current(SearchContext()))
+    }
 }
