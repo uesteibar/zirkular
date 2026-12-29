@@ -22,13 +22,14 @@ project or a folder is the adapter's business. Nothing here assumes code: a proj
 admin or a building's administration.
 
 Wake-ups: when a turn has ended but the issue still carries the zk-auto claim
-(the session waits on a person), each pass reads the agent's event feed. The claim lasts as long as
-the wait: on an issue that is in no start status and not Done, Canceled or in Backlog (paused ones
-too), a pass renews it once half of its 24 h is left, and takes it back if it lapsed (a host that
-was off for a day). One that cannot be taken back is logged, and its events wait. A
+(the session waits on a person), each pass reads the agent's event feed. A
 comment, an answered request, a pause, a status change or a settled text edit
 on that issue resumes the session with a digest of what happened. Events that
 arrive while zk-auto follows a turn of that session wait until it ends.
+The claim lasts as long as the wait: on an issue that is in no start status and
+not Done, Canceled or in Backlog (paused ones too), a pass renews it once half
+of its 24 h is left, and takes it back if it lapsed (a host that was off for a
+day). A renewal that fails is logged; if the claim had lapsed, the events wait.
 
 Mentions: a comment by someone else that mentions this agent or replies to one of its
 comments, on an issue it holds no zk-auto claim on, starts the issue's session (or
