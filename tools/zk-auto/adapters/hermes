@@ -7,6 +7,9 @@ Hermes gateway running, `hermes chat` hands the turn to it: the gateway owns the
 background processes, so a notifying background process still opens a new turn after this one-shot
 client has exited.
 
+Background: a session has it while it owns such a process or a running background subagent, and while the
+gateway runs a turn there that zk-auto did not start.
+
 Asking: a turn that needs a person (an OK for a protected file) makes the one-shot client exit 3 while
 the turn goes on in the gateway. Such a session is `asking` while state.db holds an open one-shot turn
 of it.
@@ -171,9 +174,13 @@ class Hermes:
     def sessions(self, call):
         titles = call.get("titles")
         shape = re.compile(re.escape(call.get("prefix") or "") + f"(?:{call.get('key_re') or ''})")
-        owners, waiting = self._background_owners(), self._open_turns()
+        owners, watching = self._process_owners()
+        owners |= self._own_turns() | self._subagent_parents()
+        waiting = self._open_turns()
         return {"sessions": [
-            {"id": sid, "title": title, "started": started or 0, "cwd": cwd, "background": sid in owners, "asking": sid in waiting}
+            {"id": sid, "title": title, "started": started or 0, "cwd": cwd, "asking": sid in waiting,
+             # Left out where it cannot tell: that process wakes the session some day, or never.
+             **({} if sid in watching - owners else {"background": sid in owners})}
             for sid, title, started, cwd in self._rows("COALESCE(archived, 0) = 0 AND title IS NOT NULL")
             if (title in titles if titles is not None else shape.fullmatch(title))]}
 
@@ -285,6 +292,21 @@ class Hermes:
             "SELECT target_session_id FROM session_admissions WHERE status IN ('queued', 'started') "
             "AND json_extract(payload_json, '$.finite') = 1")}
 
+    def _own_turns(self):
+        """Ids of the sessions with an open turn that is not a one-shot: the gateway started it, when
+        background work ended, or a person who writes in the session. Same table, same warning."""
+        return {sid for sid, in self._query(
+            "SELECT target_session_id FROM session_admissions WHERE status IN ('queued', 'started') "
+            "AND json_extract(payload_json, '$.finite') IS NOT 1")}
+
+    def _subagent_parents(self):
+        """Ids of the sessions with a subagent in the background: its result opens a turn there. One whose
+        process is gone never answers."""
+        rows = self._query("SELECT parent_session_id, owner_pid FROM async_delegations "
+                           "WHERE state IN ('running', 'stalling') AND owner_pid > 0")
+        alive = running({pid for _, pid in rows}) if rows else set()
+        return {sid for sid, pid in rows if pid in alive}
+
     def _query(self, sql, *values):
         """The rows ``sql`` reads from state.db; none while it cannot be read."""
         try:
@@ -296,16 +318,18 @@ class Hermes:
         except sqlite3.Error:
             return []
 
-    def _background_owners(self):
-        """Ids of sessions that own a live background process that will notify them (a worker, a
-        wait): the gateway opens a turn there when it ends. Read from processes.json."""
+    def _process_owners(self):
+        """Ids of the sessions that own a live background process, from processes.json: those that it will
+        notify (a worker, a wait), where the gateway opens a turn when it ends, and those where one opens
+        only if it prints something or as a heartbeat (a server)."""
         try:
             procs = json.loads((self.home() / "processes.json").read_text())
         except (OSError, ValueError):
-            return set()
-        owners = {}
+            return set(), set()
+        notified, watching, owned = set(), set(), {}
         for p in procs if isinstance(procs, list) else []:
-            if str(p.get("notify_on_complete")).lower() != "true":
+            notifies = str(p.get("notify_on_complete")).lower() == "true"
+            if not (notifies or p.get("watch_patterns") or p.get("heartbeat_seconds")):
                 continue
             try:
                 pid = int(p.get("pid"))
@@ -313,8 +337,12 @@ class Hermes:
                 continue
             if pid <= 0:  # to `kill` those are groups of processes
                 continue
-            owners.setdefault(pid, set()).update({p.get("parent_session_id"), p.get("owner_task_id")})
-        return set().union(*(owners[pid] for pid in running(owners))) if owners else set()
+            owned.setdefault(pid, []).append(
+                (notified if notifies else watching, {p.get("parent_session_id"), p.get("owner_task_id")}))
+        for pid in running(owned) if owned else ():
+            for found, owners in owned[pid]:
+                found |= owners
+        return notified, watching
 
     def _announce(self, sid):
         """The first record of a turn, with the Hermes Desktop route to the session."""
