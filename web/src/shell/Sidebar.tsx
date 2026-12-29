@@ -25,6 +25,8 @@ import { PersonalProjectRow } from './personalProject'
 import { CHANGE_SERVER_LABEL, changeServer, offersChangeServer, useAppWindow } from './appWindow'
 import { SidebarHandle } from './SidebarHandle'
 import { MoreTab } from './MoreTab'
+import { leavePage } from './setup/actions'
+import { usePageOpen } from './setup/useSetUp'
 import { railTip } from './railTip'
 import { pickWhatsNew, whatsNewItems } from './WhatsNew'
 import { WorkspaceButton } from './WorkspaceSwitcher'
@@ -296,9 +298,10 @@ export function Tabbar() {
   const origin = useRef<Tab>(DEFAULT_TAB)
   const here = tabAt(pathname)
   if (here) origin.current = here
-  const current = here ?? origin.current
+  // Over every page, the page of the first steps is nobody's tab: it came from More.
+  const current = usePageOpen() ? 'more' : (here ?? origin.current)
   const tab = (id: Tab, to: string, icon: string, label: string, extra?: React.ReactNode, name?: string) => (
-    <Link className={'tab' + (current === id ? ' on' : '')} to={to} aria-label={name}>
+    <Link className={'tab' + (current === id ? ' on' : '')} to={to} aria-label={name} onClick={leavePage}>
       <Icon name={icon} />
       {extra}
       <span>{label}</span>

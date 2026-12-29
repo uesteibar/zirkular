@@ -13,6 +13,8 @@ export type Kept = {
   copiedAt?: number
   /** The panel is folded into the card. */
   folded?: boolean
+  /** A phone's page is closed. Not said, it goes by `folded`. */
+  shut?: boolean
   /** They closed the steps after the last one. */
   over?: boolean
 }

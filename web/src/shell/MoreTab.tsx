@@ -4,6 +4,9 @@ import { openMenu, type MenuItem } from '../ui/menu'
 import { CHANGE_SERVER_LABEL, changeServer, offersChangeServer, useAppWindow } from './appWindow'
 import { GET_STARTED } from './getStarted'
 import { pickStepItem, stepItems } from './GetStarted'
+import { leavePage, showPage } from './setup/actions'
+import { PAGE_ROW, isTheirTurn, pageRow } from './setup/row'
+import { isOnPhone, setUpNow, useSetUp } from './setup/useSetUp'
 import { goTo } from './navigator'
 import { path } from './routes'
 import { getStartedNow, useGetStarted } from './useGetStarted'
@@ -21,10 +24,18 @@ const UPDATE = 'update'
 const PROFILE = 'profile'
 const CHANGE_SERVER = 'change-server'
 
+/** What is left to get started: the row of the page, for who has one, or today's three steps. */
+function firstRows(): MenuItem[] {
+  const setUp = setUpNow()
+  if (isOnPhone(setUp)) return [pageRow(setUp!)]
+  const steps = getStartedNow()
+  return steps ? stepItems(steps) : []
+}
+
 function items(): MenuItem[] {
   const rows = workspaceRows()
   const here = workspaceNow()
-  const steps = getStartedNow()
+  const first = firstRows()
   const places = [
     ...(rows.length > 1 ? rows : []),
     ...(here ? [settingsItem(`${here.name} settings`)] : []),
@@ -32,11 +43,11 @@ function items(): MenuItem[] {
   ]
   const release = updateNow()
   const update: MenuItem[] = release
-    ? [{ id: UPDATE, label: updateLabel(release), lead: <Icon name="circle-arrow-up" size="sm" />, divided: !!steps }]
+    ? [{ id: UPDATE, label: updateLabel(release), lead: <Icon name="circle-arrow-up" size="sm" />, divided: !!first.length }]
     : []
-  if (steps || release) places[0] = { ...places[0], divided: true }
+  if (first.length || release) places[0] = { ...places[0], divided: true }
   return [
-    ...(steps ? stepItems(steps) : []),
+    ...first,
     ...update,
     ...places,
     { ...membersItem(), divided: true },
@@ -59,6 +70,8 @@ export function openMore(anchor: Element) {
     selected: () => [useWorkspaces.getState().open ?? ''],
     startOnSelected: true,
     onPick: (id) => {
+      if (id === PAGE_ROW) return showPage()
+      leavePage()
       if (pickStepItem(id) || pickWhatsNew(id)) return
       if (id === UPDATE) openUpdate(anchor)
       else if (id === PROFILE) goTo(path.member(useSession.getState().member!.id))
@@ -74,7 +87,9 @@ export function openMore(anchor: Element) {
  */
 export function MoreTab({ on }: { on: boolean }) {
   const news = useElsewhere().length > 0
-  const starting = !!useGetStarted()
+  const setUp = useSetUp()
+  const steps = useGetStarted()
+  const starting = isOnPhone(setUp) ? isTheirTurn(setUp!) : !!steps
   const release = !!useShownUpdate()
   const name = [TITLE, ...(starting ? [GET_STARTED] : []), ...(release ? [RELEASE] : []), ...(news ? [NEWS] : [])].join(', ')
   return (

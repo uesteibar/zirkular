@@ -9,12 +9,20 @@ import { suggestKey, validKey } from '../projectKey'
 import { path } from '../routes'
 import { endSteps, keep } from './device'
 import { startPage, type Opens, type SetUp, type Way } from './rules'
-import type { SetUpNow } from './useSetUp'
+import { setUpNow, type SetUpNow } from './useSetUp'
 import { finishSteps } from '../useGetStarted'
 
 const FALLBACK_KEYS = ['WORK', 'FIRST', 'MAIN']
 
 export const openBoard = (s: SetUp) => goTo(s.project ? path.project(s.project.id) : path.projects)
+
+/** Skip and Close, on a phone: as the Hide of a computer, so a window made wide has the card. */
+export const dismissPage = () => keep({ shut: true, folded: true })
+export const showPage = () => keep({ shut: false })
+/** On the way to something else, the page of a phone is behind them. A person without one gets no record. */
+export function leavePage() {
+  if (setUpNow()?.place === 'page') keep({ shut: true })
+}
 
 /** What a click on a row of the steps does. */
 export function openRow({ s }: SetUpNow, opens: Opens) {

@@ -8,7 +8,7 @@
  */
 import { MENU_OPEN_ATTR } from './menu'
 
-const LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"]'
+export const LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"]'
 /** A menu typed into from an editor leaves the caret where it is, open or closed. */
 export const KEEPS_CARET_ATTR = 'data-keeps-caret'
 /** Set on a control given the focus back after a pointer: it takes no ring and no tooltip. */

@@ -95,10 +95,11 @@ function useMoves(now: SetUpNow | null) {
   useLayoutEffect(() => {
     if (!now) return
     const isFirst = isFirstLook()
-    const does = step(now.s, { last: isFirst ? null : last.current, folded: now.place === 'card' || now.place === 'hidden' })
+    const does = step(now.s, { last: isFirst ? null : last.current, folded: now.place !== 'picture' && now.place !== 'panel' })
     last.current = does.seen
     if (does.fold) foldAfter(isFirst)
-    const turn = does.board || toBoard.current ? turnFor(pathname, now.s.last?.id, me) : 'never'
+    // Never while they read the page of a phone.
+    const turn = now.place !== 'page' && (does.board || toBoard.current) ? turnFor(pathname, now.s.last?.id, me) : 'never'
     toBoard.current = turn === 'later'
     if (turn === 'now') openBoard(now.s)
   })

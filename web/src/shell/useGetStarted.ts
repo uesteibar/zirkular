@@ -11,7 +11,7 @@ import { useWorkspace, workspaceNow } from './workspaces'
 /** The marks written while the app runs, so that the card goes at once; the device keeps them. */
 const useMarks = create<{ marks: Record<string, string> }>(() => ({ marks: {} }))
 
-const markKey = (workspace: string, me: string) => `zk-get-started:${workspace}:${me}`
+export const markKey = (workspace: string, me: string) => `zk-get-started:${workspace}:${me}`
 
 function setMark(key: string, mark: string) {
   remember(key, mark)

@@ -34,31 +34,34 @@ const TITLES: Partial<Record<At, (agent: string) => string>> = {
   write: () => 'What needs doing?',
 }
 
-const Wait = ({ late, children }: { late?: boolean; children: ReactNode }) => (
+export const Wait = ({ late, children }: { late?: boolean; children: ReactNode }) => (
   <div className={'su-wait' + (late ? ' late' : '')}>
     <span className="pulse" />
     <span>{children}</span>
   </div>
 )
 
-type WayCard = { way: Way; icon: string; title: string; text: string }
-const WAYS: WayCard[] = [
-  { way: WAY.agent, icon: 'sparkles', title: 'Let your agent do it', text: 'You paste one line. It proposes issues from what you are working on, and you pick.' },
-  { way: WAY.self, icon: 'user-round', title: 'Set it up yourself', text: 'You name a project, connect your agent and write the first issues.' },
-]
+export type WayCard = { way: Way; icon: ReactNode; title: string; text: string }
+export type ForkWords = { lead: string; ways: WayCard[] }
+
+const DESKTOP_WORDS: ForkWords = {
+  lead: 'Either way you paste one line in your agent’s chat, and nothing starts until you say yes.',
+  ways: [
+    { way: WAY.agent, icon: <Icon name="sparkles" />, title: 'Let your agent do it', text: 'You paste one line. It proposes issues from what you are working on, and you pick.' },
+    { way: WAY.self, icon: <Icon name="user-round" />, title: 'Set it up yourself', text: 'You name a project, connect your agent and write the first issues.' },
+  ],
+}
 
 /** The question at the start. */
-export function Fork() {
+export function Fork({ words = DESKTOP_WORDS }: { words?: ForkWords }) {
   const name = useSession((s) => s.member?.short)
   return (
     <div className="su-fork">
       <h2 tabIndex={-1}>Welcome{name ? `, ${name}` : ''}. Who sets up your workspace?</h2>
-      <p>Either way you paste one line in your agent’s chat, and nothing starts until you say yes.</p>
-      {WAYS.map(({ way, icon, title, text }) => (
+      <p>{words.lead}</p>
+      {words.ways.map(({ way, icon, title, text }) => (
         <button key={way} className={`su-way ${way}`} onClick={() => keep({ way })}>
-          <span className="su-tile">
-            <Icon name={icon} />
-          </span>
+          <span className="su-tile">{icon}</span>
           <span className="su-way-text">
             <b>{title}</b>
             <small>{text}</small>
@@ -70,13 +73,14 @@ export function Fork() {
   )
 }
 
-const Back = () => (
+export const Back = () => (
   <button className="su-link su-back" onClick={() => keep({ way: undefined })}>
     Back
   </button>
 )
 
-function Name() {
+/** The form that names the first project. */
+export function useName() {
   const [name, setName] = useState('')
   const [state, setState] = useState<'' | 'sending' | 'refused'>('')
   const submit = async (e: FormEvent) => {
@@ -86,17 +90,24 @@ function Name() {
     // Taken, the next step is here and this one is gone.
     if (!(await nameProject(name.trim()))) setState('refused')
   }
+  return { name, setName, submit, refused: state === 'refused', isOff: !name.trim() || state === 'sending' }
+}
+
+export const Refused = () => (
+  <p className="su-fine" role="alert">
+    Zirkular did not take this name. Try another one.
+  </p>
+)
+
+function Name() {
+  const { name, setName, submit, refused, isOff } = useName()
   return (
     <>
       <p>It becomes your first project: a place for the issues that belong together.</p>
       <form onSubmit={submit}>
         <input className="su-name" aria-label="Project name" placeholder="Ortega Bikes" autoComplete="off" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
-        {state === 'refused' && (
-          <p className="su-fine" role="alert">
-            Zirkular did not take this name. Try another one.
-          </p>
-        )}
-        <button className="btn primary su-do" disabled={!name.trim() || state === 'sending'}>
+        {refused && <Refused />}
+        <button className="btn primary su-do" disabled={isOff}>
           Continue
         </button>
       </form>
@@ -136,7 +147,7 @@ const Line = ({ line, copied, onCopy }: { line: string; copied: boolean; onCopy:
 )
 
 /** The line with its address in one piece: a code that breaks at its hyphen reads as two. */
-function Unbroken({ line }: { line: string }) {
+export function Unbroken({ line }: { line: string }) {
   const [before, address, after] = line.split(/(https?:\/\/\S+)/)
   return (
     <>
@@ -147,7 +158,7 @@ function Unbroken({ line }: { line: string }) {
   )
 }
 
-const NoCode = ({ retry }: { retry: () => void }) => (
+export const NoCode = ({ retry }: { retry: () => void }) => (
   <div className="su-paste failed" role="alert">
     <span>Zirkular could not make your line. Check your connection.</span>
     <button className="btn" onClick={retry}>
@@ -156,7 +167,7 @@ const NoCode = ({ retry }: { retry: () => void }) => (
   </div>
 )
 
-function WaitForAgent({ since }: { since: number }) {
+export function WaitForAgent({ since }: { since: number }) {
   const late = useClock((s) => s.now - since > LATE_MS)
   return <Wait late={late}>{late ? 'Look at its chat: it may be waiting for you to allow something' : 'Waiting for your agent'}</Wait>
 }
@@ -181,10 +192,10 @@ const Propose = () => (
   </>
 )
 
-function Write({ s }: { s: SetUp }) {
+/** The field for one issue after the other, and the button that gives them to the agent. */
+export function useWrite(s: SetUp) {
   const [text, setText] = useState('')
   const [giving, setGiving] = useState(false)
-  const agent = nameOf(s)
   const add = async (e: FormEvent) => {
     e.preventDefault()
     const title = text.trim()
@@ -198,6 +209,12 @@ function Write({ s }: { s: SetUp }) {
     await giveIssues(s)
     setGiving(false)
   }
+  return { text, setText, add, give, isOff: !s.written.length || giving }
+}
+
+function Write({ s }: { s: SetUp }) {
+  const { text, setText, add, give, isOff } = useWrite(s)
+  const agent = nameOf(s)
   return (
     <>
       <p>
@@ -208,7 +225,7 @@ function Write({ s }: { s: SetUp }) {
         <input aria-label="New issue" placeholder="Write it and press Enter" autoComplete="off" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
       </form>
       {s.written.length > 0 && <p>When you have a few, give them to {agent}. It asks you one thing before it starts any.</p>}
-      <button className="btn primary su-do" disabled={!s.written.length || giving} onClick={() => void give()}>
+      <button className="btn primary su-do" disabled={isOff} onClick={() => void give()}>
         Give them to {agent}
       </button>
     </>

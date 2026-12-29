@@ -1,0 +1,36 @@
+import { showToast } from '../../ui/toast'
+import { useCopied } from './CopyLine'
+import { Unbroken } from './screens'
+
+/** Shares by the phone's own sheet, text only. Closing the sheet sends nothing. */
+async function share(text: string): Promise<boolean> {
+  try {
+    await navigator.share({ text })
+    return true
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') showToast('Share failed', 'x')
+    return false
+  }
+}
+
+/** A line for the agent with its two buttons: Share first, where the browser has it. */
+export function SendLine({ line, onSent }: { line: string; onSent?: () => void }) {
+  const { copied, copy } = useCopied()
+  const shares = typeof navigator.share === 'function'
+  const sent = (ok: boolean) => ok && onSent?.()
+  return (
+    <div className="su-send" aria-busy={!line}>
+      <span>{line ? <Unbroken line={line} /> : 'Making your line…'}</span>
+      <div>
+        {shares && (
+          <button className="btn primary" disabled={!line} onClick={() => void share(line).then(sent)}>
+            Share
+          </button>
+        )}
+        <button className={'btn' + (shares ? '' : ' primary')} disabled={!line} onClick={() => void copy(line).then(sent)}>
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+    </div>
+  )
+}
