@@ -22,8 +22,8 @@ function stylesheets(dir: string): string[] {
   });
 }
 
-/** Fields with no class of their own: the app's future fields look like this to the stylesheets. */
-const BARE_FIELDS = [
+/** Fields with no class of their own are what the app's future fields look like; the last three have one. */
+const FIELDS = [
   '<input type="text">',
   '<input type="search">',
   '<input type="email">',
@@ -41,11 +41,16 @@ const BARE_FIELDS = [
   "<select><option>Day</option></select>",
   '<div contenteditable="true"></div>',
   '<div class="ProseMirror" contenteditable="true"><p></p></div>',
+  '<input class="key-in">',
+  '<input class="rename-in">',
+  '<input class="vform-name">',
 ];
 
-/** Fields whose design is already larger than 16px keep it. */
+/** Fields the app designs larger than 16px keep their size. */
 const LARGER_FIELDS: Array<[markup: string, px: number]> = [
   ['<div class="modal"><input class="title-in"></div>', 18],
+  ['<div class="rq-num-field"><input type="number"></div>', 18],
+  ['<div class="issue"><h1 class="issue-title"><textarea></textarea></h1></div>', 21],
 ];
 
 let browser: Browser;
@@ -56,7 +61,7 @@ before(async () => {
   browser = await driver.launch({ executablePath: chromium(), args: ["--no-sandbox", `--blink-settings=${TOUCH}`] });
   const context = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true });
   page = await context.newPage();
-  await page.setContent(`<!doctype html><html><head><style>${stylesheets(WEB).join("\n")}</style></head><body></body></html>`);
+  await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1" /><style>${stylesheets(WEB).join("\n")}</style></head><body></body></html>`);
   // The rule under test is scoped to touch: a page that is not touch proves nothing.
   assert.equal(await page.evaluate(() => matchMedia("(pointer:coarse)").matches), true);
 });
@@ -77,13 +82,13 @@ async function fontSizes(markups: string[]): Promise<number[]> {
   );
 }
 
-test("a field with no class of its own is at least 16px on a touch screen", async () => {
-  const sizes = await fontSizes(BARE_FIELDS);
-  const short = BARE_FIELDS.map((markup, i) => (sizes[i]! < MIN_TOUCH_PX ? `${markup} is ${sizes[i]}px` : null)).filter(Boolean);
+test("every field that raises a keyboard is at least 16px on a touch screen", async () => {
+  const sizes = await fontSizes(FIELDS);
+  const short = FIELDS.map((markup, i) => (sizes[i]! < MIN_TOUCH_PX ? `${markup} is ${sizes[i]}px` : null)).filter(Boolean);
   assert.deepEqual(short, []);
 });
 
-test("a field the app already sets larger keeps its size", async () => {
+test("a field the app designs larger than 16px keeps its size", async () => {
   const sizes = await fontSizes(LARGER_FIELDS.map(([markup]) => markup));
   LARGER_FIELDS.forEach(([markup, px], i) => assert.equal(sizes[i], px, markup));
 });
