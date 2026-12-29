@@ -2,6 +2,7 @@
 
 mod agents;
 mod attachments;
+mod changelog;
 mod devices;
 mod issue_files;
 mod pulse;
@@ -82,6 +83,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/snapshot", get(snapshot))
         .merge(agents::routes())
         .merge(attachments::routes())
+        .merge(changelog::routes())
         .merge(devices::routes())
         .merge(pulse::routes())
         .merge(push::routes())

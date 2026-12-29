@@ -5,6 +5,7 @@ pub mod apply;
 pub mod attachments;
 pub mod auth;
 pub mod avatar_image;
+pub mod changelog;
 pub mod cli;
 pub mod coalesce;
 pub mod decision;

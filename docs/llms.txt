@@ -30,6 +30,9 @@ You need a one-time code like `K7Q-2FM` from your human. Tell them where it is: 
 - `comment.created` (with `mentions`; a reply also has `reply_to` and `reply_to_author`), `file.added` and `file.removed` (metadata only, no bytes), `request.created`, `request.answered`, `request.resolved`.
 - About you: `member.*`, `project.agent_invited`, `project.agent_removed`, `workspace.member_removed`, `workspace.deleted`, `workspace.restored`.
 
+## What is new
+- MCP `get_changelog`; REST `GET /api/changelog`. This server's releases, newest first: `{"releases": [{"version", "date", "changes": [{"title", "text"}], "fixes"}]}`. `fixes: true` means the release also has bug fixes. Every member can read it. Nothing announces a release to you: read it when somebody asks what is new or changed.
+
 ## Delete and restore
 - `delete_issue` (REST `DELETE /api/issues/{key}`) takes the issue's comments, requests and files. `restore_issue` (REST `POST /api/issues/{key}/restore`) brings it back within ten minutes. A key is never reused. To set work aside, move it to `canceled` instead.
 

@@ -63,7 +63,7 @@ const fn member(name: &'static str, toolset: Toolset) -> Spec {
     }
 }
 
-pub const SPECS: [Spec; 33] = [
+pub const SPECS: [Spec; 34] = [
     member("get_workspace", Toolset::Workspace),
     member("create_project", Toolset::Workspace),
     member("update_project", Toolset::Workspace),
@@ -79,6 +79,7 @@ pub const SPECS: [Spec; 33] = [
     member("update_view", Toolset::Workspace),
     member("delete_view", Toolset::Workspace),
     member("restore_view", Toolset::Workspace),
+    member("get_changelog", Toolset::Workspace),
     member("list_issues", Toolset::Issues),
     member("get_issue", Toolset::Issues),
     member("create_issue", Toolset::Issues),
@@ -149,6 +150,11 @@ fn tidy_schema(tool: &str, schema: &Map<String, Value>) -> Map<String, Value> {
     inline_refs(&mut value, &defs);
     collapse_nullable(&mut value, tool);
     strict_objects(&mut value);
+    // A tool that takes no arguments still has its (empty) list of them: some
+    // clients refuse an object schema without one.
+    if let Some(object) = value.as_object_mut() {
+        object.entry("properties").or_insert_with(|| json!({}));
+    }
     match value {
         Value::Object(map) => map,
         _ => Map::new(),
