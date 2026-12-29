@@ -75,7 +75,7 @@ describe('the More tab of a phone', () => {
   })
 })
 
-const release = { current: '0.2.0', newest: '0.3.0', notes: null, command: 'zirkular update' }
+const release = { current: '0.2.0', newest: '0.3.0', notes: null, command: 'zirkular update', releases: [] }
 
 describe('a newer release on a phone', () => {
   const tab = () => {
