@@ -32,8 +32,9 @@ The page comes from the server you choose. The web app is the only interface.
 
 ## Cut a Mac release
 
+- First add the version's entry to [`changelog.json`](changelog.json) here ([shape](../docs/deploy.md#builds-and-releases)), and have it on `main`. A tag without one is refused. The entry is the notes of the GitHub release and of the app's update dialog.
 - Tag a commit on `main` and push the tag: `git tag desktop-v1.2.3 && git push origin desktop-v1.2.3`.
-- The version comes from the tag. No commit is needed.
+- The version comes from the tag.
 - The [Desktop workflow](https://github.com/uesteibar/zirkular/actions/workflows/desktop.yml) builds, signs, notarizes and publishes **Zirkular for Mac 1.2.3**.
 - This is the only time CI uses a Mac. When GitHub has none free, the job is cancelled before it starts: rerun it (`gh run rerun <run> --failed`).
 - Go up: installed apps only take a higher version, and the last release published is "Latest".
