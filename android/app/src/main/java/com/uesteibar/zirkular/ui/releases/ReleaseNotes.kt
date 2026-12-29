@@ -19,14 +19,16 @@ import java.time.LocalDate
 
 private const val FIXES = "And a bunch of bug fixes."
 
-/** What some releases brought, each under its version and date. With [named] false the page says which version it is. */
+/** What the Android app's releases are called: every one says which app it is from. */
+internal const val APP_NAME = "Android app"
+
+internal fun releaseTitle(release: Release, today: LocalDate): String = "$APP_NAME ${release.version} · ${dueLabel(release.date, today)}"
+
+/** What some releases brought, each under its app, version and date. */
 @Composable
-internal fun ReleaseNotes(releases: List<Release>, named: Boolean = true) {
+internal fun ReleaseNotes(releases: List<Release>) {
     val today = remember { LocalDate.now() }
-    releases.forEach { release ->
-        val date = dueLabel(release.date, today)
-        Notes(if (named) "Version ${release.version} · $date" else date, release)
-    }
+    releases.forEach { release -> Notes(releaseTitle(release, today), release) }
 }
 
 @Composable

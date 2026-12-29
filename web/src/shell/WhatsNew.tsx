@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Icon } from '../ui/icons'
 import type { MenuItem } from '../ui/menu'
 import { Panel } from '../ui/popover'
-import type { Item, News, Source } from './news'
-import { ReleaseNotes, releaseTitle } from './ReleaseNotes'
+import type { Item, News } from './news'
+import { ReleaseNotes, releaseTitle, SOURCE_NAMES } from './ReleaseNotes'
 import { closeWhatsNew, hasReleases, markAllSeen, openWhatsNew, useAskForReleases, useCard, useWhatsNew } from './useWhatsNew'
 
 const WHATS_NEW = 'What’s new'
@@ -19,10 +19,8 @@ export function pickWhatsNew(row: string): boolean {
   return true
 }
 
-const NAMES: Record<Source, string> = { server: 'Version', mac: 'Mac app' }
-
 const Notes = ({ items }: { items: Item[] }) =>
-  items.map(({ source, release }) => <ReleaseNotes key={source + release.version} title={releaseTitle(NAMES[source], release)} release={release} />)
+  items.map(({ source, release }) => <ReleaseNotes key={source + release.version} title={releaseTitle(SOURCE_NAMES[source], release)} release={release} />)
 
 function List({ list, earlier }: Pick<News, 'list' | 'earlier'>) {
   const [all, setAll] = useState(false)
@@ -36,8 +34,8 @@ function List({ list, earlier }: Pick<News, 'list' | 'earlier'>) {
     <>
       {/* A phone's sheet has its own heading. */}
       <h2 className="wn-title">{WHATS_NEW}</h2>
-      {/* Takes the focus, so that the keyboard scrolls it. */}
-      <div ref={box} className="wn-list" tabIndex={0}>
+      {/* Takes the focus so that the keyboard can scroll it; quiet, so that a click shows no ring. */}
+      <div ref={box} className="wn-list" tabIndex={0} data-quiet-focus>
         <Notes items={list} />
         {all && <Notes items={earlier} />}
         {!all && earlier.length > 0 && (
@@ -55,8 +53,7 @@ function Card({ card: { item, title, text } }: { card: NonNullable<News['card']>
     <section className="wn-card" aria-label={WHATS_NEW}>
       <button className="wn-open" aria-haspopup="dialog" onClick={openWhatsNew}>
         <span>
-          {WHATS_NEW} in {item.source === 'mac' && `${NAMES.mac} `}
-          {item.release.version}
+          {WHATS_NEW} in {SOURCE_NAMES[item.source]} {item.release.version}
         </span>
         <b>{title}</b>
         <span className="wn-more">{text}</span>

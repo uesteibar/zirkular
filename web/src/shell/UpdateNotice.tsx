@@ -6,7 +6,7 @@ import { Panel } from '../ui/popover'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { railTip } from './railTip'
-import { releaseDate, ReleaseNotes, releaseTitle } from './ReleaseNotes'
+import { releaseDate, ReleaseNotes, releaseTitle, SOURCE_NAMES } from './ReleaseNotes'
 import { closeUpdate, hideUpdate, openUpdate, updateLabel, useAskForUpdate, useShownUpdate, useUpdate } from './useUpdate'
 
 /** The line above the account row of the sidebar, while a newer release is out. */
@@ -34,9 +34,9 @@ export function UpdateLine() {
 /** What the newer releases bring. The only one needs no name: the card's title has it. */
 function NewerReleases({ releases }: { releases: Release[] }) {
   if (!releases.length) return null
-  const title = (release: Release) => (releases.length > 1 ? releaseTitle('Version', release) : releaseDate(release))
+  const title = (release: Release) => (releases.length > 1 ? releaseTitle(SOURCE_NAMES.server, release) : releaseDate(release))
   return (
-    <div className="wn-list" tabIndex={0}>
+    <div className="wn-list" tabIndex={0} data-quiet-focus>
       {releases.map((release) => (
         <ReleaseNotes key={release.version} title={title(release)} release={release} />
       ))}
@@ -52,7 +52,7 @@ export function UpdateCardHost() {
   const at = useMemo(() => ({ current: anchor }), [anchor])
   useEffect(() => closeUpdate, [])
   if (!notice || !anchor) return null
-  const title = `Zirkular ${notice.newest} is out`
+  const title = `Zirkular server ${notice.newest} is out`
   const close = () => {
     closeUpdate()
     if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true })

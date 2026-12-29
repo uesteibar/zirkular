@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type UpdateNotice } from '../api'
+import { QUIET_FOCUS_ATTR } from '../ui/layers'
 import { UpdateCardHost, UpdateLine } from './UpdateNotice'
 import { useUpdate } from './useUpdate'
 
@@ -62,7 +63,7 @@ describe('the line about a newer release', () => {
 
     await click(line()!)
     const text = card()!.textContent
-    expect(text).toContain('Zirkular 0.3.0 is out')
+    expect(text).toContain('Zirkular server 0.3.0 is out')
     expect(text).toContain('This server runs 0.2.0. To update, run this on it:')
     expect(text).toContain('zirkular update')
     const link = card()!.querySelector('a')!
@@ -85,7 +86,14 @@ describe('the line about a newer release', () => {
   it('names each release when there are several', async () => {
     await load(async () => notice({ newest: '0.4.0', releases: [views, fixes] }))
     await click(line()!)
-    expect([...card()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Version 0.4.0 · Jan 2, 2020', 'Version 0.3.1 · Dec 30, 2019'])
+    expect([...card()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Server 0.4.0 · Jan 2, 2020', 'Server 0.3.1 · Dec 30, 2019'])
+  })
+
+  it('its list takes the focus without a ring, so that it shows none when it opens', async () => {
+    await load(async () => notice({ newest: '0.4.0', releases: [views] }))
+    await click(line()!)
+    const list = card()!.querySelector('.wn-list')!
+    expect([document.activeElement === list, list.hasAttribute(QUIET_FOCUS_ATTR)]).toEqual([true, true])
   })
 
   it('copies the command of the container image', async () => {

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, UNREACHABLE, type Release } from '../api'
 import { RETRY_MIN_MS } from '../retry'
 import { useSession } from '../session'
+import { QUIET_FOCUS_ATTR } from '../ui/layers'
 import { closeMenu, useMenu } from '../ui/menu'
 import { openMore } from './MoreTab'
 import { AccountButton } from './Sidebar'
@@ -85,11 +86,11 @@ afterEach(() => {
 describe('after an update of the server', () => {
   it('a card tells of it, once: opening it lists what is new', async () => {
     await load([NOW, OLD])
-    expect(lines(card())).toEqual(['What’s new in 0.3.0', 'Dates', 'and 2 more changes'])
+    expect(lines(card())).toEqual(['What’s new in Server 0.3.0', 'Dates', 'and 2 more changes'])
 
     await openCard()
     expect(card()).toBeNull()
-    expect(lines(panel())).toEqual(['What’s new', 'Version 0.3.0 · Dec 28', 'Dates', 'Dates, in a line.', 'Repeats', 'Repeats, in a line.', 'Code', 'Code, in a line.', FIXES])
+    expect(lines(panel())).toEqual(['What’s new', 'Server 0.3.0 · Dec 28', 'Dates', 'Dates, in a line.', 'Repeats', 'Repeats, in a line.', 'Code', 'Code, in a line.', FIXES])
 
     await load([NOW, OLD])
     expect(card()).toBeNull()
@@ -103,7 +104,7 @@ describe('after an update of the server', () => {
     expect(card()).toBeNull()
 
     await load([NEXT, NOW])
-    expect(lines(card())).toEqual(['What’s new in 0.4.0', 'Views', 'Views, in a line.'])
+    expect(lines(card())).toEqual(['What’s new in Server 0.4.0', 'Views', 'Views, in a line.'])
   })
 
   it('all that was missed is in the list, each release under its version', async () => {
@@ -111,7 +112,14 @@ describe('after an update of the server', () => {
     await click(button('Dismiss', card()!))
     await load([NEXT, NOW, OLD])
     await openCard()
-    expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Version 0.4.0 · Dec 28', 'Version 0.3.0 · Dec 28'])
+    expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Server 0.4.0 · Dec 28', 'Server 0.3.0 · Dec 28'])
+  })
+
+  it('the list takes the focus without a ring, so that it shows none when it opens', async () => {
+    await load([NOW, OLD])
+    await openCard()
+    const list = panel()!.querySelector('.wn-list')!
+    expect([document.activeElement === list, list.hasAttribute(QUIET_FOCUS_ATTR)]).toEqual([true, true])
   })
 })
 
@@ -121,7 +129,7 @@ describe('a fresh sign-in', () => {
     await load([NOW, OLD])
     expect(card()).toBeNull()
     await load([NEXT, NOW, OLD])
-    expect(lines(card())[0]).toBe('What’s new in 0.4.0')
+    expect(lines(card())[0]).toBe('What’s new in Server 0.4.0')
   })
 
   it('counts from the first list that arrives, also after a load that got none', async () => {
@@ -144,10 +152,10 @@ describe('the row of the account menu', () => {
     await load([NOW, OLD])
     await click(button('Dismiss', card()!))
     pickRow()
-    expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Version 0.3.0 · Dec 28'])
+    expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Server 0.3.0 · Dec 28'])
 
     await click(button('Earlier versions', panel()!))
-    expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Version 0.3.0 · Dec 28', 'Version 0.2.0 · Dec 28'])
+    expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Server 0.3.0 · Dec 28', 'Server 0.2.0 · Dec 28'])
     expect(button('Earlier versions', panel()!)).toBeUndefined()
     expect(panel()!.contains(document.activeElement)).toBe(true)
   })
@@ -163,7 +171,7 @@ describe('the row of the account menu', () => {
     act(() => openMore(host))
     const { items, onPick } = useMenu.getState().menu!
     act(() => void onPick(items.find((x) => x.label === ROW)!.id))
-    expect(panel()!.textContent).toContain('Version 0.3.0')
+    expect(panel()!.textContent).toContain('Server 0.3.0')
   })
 
   it('is not there without a list', async () => {
@@ -177,7 +185,7 @@ describe('in the desktop app', () => {
     globals.__ZIRKULAR_APP__ = { os: 'mac', fullscreen: false, version: MAC.version, releases: [MAC] }
     await load([NOW])
     await openCard()
-    expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Version 0.3.0 · Dec 28', 'Mac app 0.2.4 · Dec 28'])
+    expect([...panel()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Server 0.3.0 · Dec 28', 'Mac app 0.2.4 · Dec 28'])
 
     globals.__ZIRKULAR_APP__.releases = [release('0.2.5', ['Quiet']), MAC]
     await load([NOW])

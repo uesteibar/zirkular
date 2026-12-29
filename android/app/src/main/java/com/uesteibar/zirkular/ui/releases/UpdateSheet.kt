@@ -112,7 +112,7 @@ fun UpdateSheet(updates: AppUpdates, offer: UpdateOffer) {
                 }
             }
         },
-    ) { ReleaseNotes(file.releases, named = file.releases.size > 1) }
+    ) { ReleaseNotes(file.releases) }
 }
 
 /** Where the update is, and what can be done now. */

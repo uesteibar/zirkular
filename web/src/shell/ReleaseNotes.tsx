@@ -1,7 +1,11 @@
 import type { Release } from '../api'
 import { dueLabel } from '../ui/dueDate'
+import type { Source } from './news'
 
 const FIXES = 'And a bunch of bug fixes.'
+
+/** What each source's releases are called, so that a version says which app it is. */
+export const SOURCE_NAMES: Record<Source, string> = { server: 'Server', mac: 'Mac app' }
 
 export const releaseDate = ({ date }: Release) => dueLabel(date)
 export const releaseTitle = (name: string, release: Release) => `${name} ${release.version} · ${releaseDate(release)}`

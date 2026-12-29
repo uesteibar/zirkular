@@ -49,6 +49,8 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
 private const val WHATS_NEW = "What’s new"
 private const val EARLIER = "Earlier versions"
 
+internal fun cardKicker(version: String) = "$WHATS_NEW in $APP_NAME $version"
+
 /** As wide as the pill and the search button under it. */
 private val CardMaxWidth = 376.dp
 private val CardMargin = 12.dp
@@ -111,7 +113,7 @@ private fun Card(card: NewsCard, onOpen: () -> Unit, onDismiss: () -> Unit) {
                 .padding(start = 18.dp, end = 52.dp, top = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            ZkText("$WHATS_NEW in ${card.version}", style = Zk.type.caption, color = c.t3)
+            ZkText(cardKicker(card.version), style = Zk.type.caption, color = c.t3)
             ZkText(card.title, style = Zk.type.label, maxLines = 2)
             ZkText(card.text, style = Zk.type.secondary, color = c.t3, maxLines = 3)
         }
