@@ -7,10 +7,12 @@ on:
     tags: ["android-v*"]
     paths:
       - "android/**"
+      - "tools/changelog.sh"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "android/**"
+      - "tools/changelog.sh"
       - ".github/workflows/android.yml"
 
 permissions:
@@ -29,6 +31,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+      # The server's CI skips android/, so the app's changelog is checked here.
+      - run: ../tools/changelog.sh check changelog.json
       - run: ./gradlew assembleDebug testDebugUnitTest lintDebug
       - if: failure()
         uses: actions/upload-artifact@v4
@@ -38,12 +42,17 @@ jobs:
 
   # A signed APK on a GitHub Release, for Obtainium. versionName comes from the tag
   # (android-v1.2.3 -> 1.2.3) and versionCode from it too: major*1_000_000 + minor*1_000 + patch.
+  # The newest one is also the version the app offers (android.json, docs/deploy.md).
   release:
     needs: check
     if: startsWith(github.ref, 'refs/tags/android-v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # One release at a time, and none is dropped while it waits: each looks at which one is the newest.
+    concurrency:
+      group: android-publish
+      queue: max
     defaults:
       run:
         working-directory: android
@@ -62,6 +71,10 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # A tag with no entry in android/changelog.json stops here, before anything is built.
+      - env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ../tools/changelog.sh notes changelog.json "$VERSION"
       - env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
@@ -90,18 +103,11 @@ jobs:
           ZIRKULAR_PUSH_RELAY_URL: ${{ vars.ZIRKULAR_PUSH_RELAY_URL }}
         run: ./gradlew assembleRelease -PzkVersion="$VERSION"
       # An unsigned build is named app-release-unsigned.apk, so this step also fails when signing did not happen.
-      - env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
+      - run: |
           apksigner="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)/apksigner"
           "$apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/zirkular-$VERSION.apk"
-      # Not "Latest": the Mac app's updater reads latest.json from releases/latest, so "Latest" must
-      # always be a desktop release.
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/zirkular-$VERSION.apk" \
-            --verify-tag --latest=false --title "Zirkular for Android $VERSION" \
-            --notes "Signed APK of Zirkular for Android $VERSION."
+          SHA: ${{ github.sha }}
+        run: ../deploy/publish.sh android "$PWD/app/build/outputs/apk/release/app-release.apk"

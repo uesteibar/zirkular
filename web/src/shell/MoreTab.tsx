@@ -8,6 +8,7 @@ import { path } from './routes'
 import { getStartedNow, useGetStarted } from './useGetStarted'
 import { openUpdate, updateLabel, updateNow, useShownUpdate } from './useUpdate'
 import { useElsewhere, useWaiting } from './waiting'
+import { pickWhatsNew, whatsNewItems } from './WhatsNew'
 import { createWorkspaceItem, membersItem, pickWorkspaceItem, settingsItem, workspaceRows } from './WorkspaceSwitcher'
 import { useWorkspaces, workspaceNow } from './workspaces'
 
@@ -39,6 +40,7 @@ function items(): MenuItem[] {
     ...places,
     { ...membersItem(), divided: true },
     { id: PROFILE, label: 'Profile', lead: <Icon name="user-round" size="sm" /> },
+    ...whatsNewItems(),
     ...(offersChangeServer(useAppWindow.getState().os) ? [{ id: CHANGE_SERVER, label: CHANGE_SERVER_LABEL, lead: <Icon name="globe" size="sm" /> }] : []),
   ]
 }
@@ -56,7 +58,7 @@ export function openMore(anchor: Element) {
     selected: () => [useWorkspaces.getState().open ?? ''],
     startOnSelected: true,
     onPick: (id) => {
-      if (pickStepItem(id)) return
+      if (pickStepItem(id) || pickWhatsNew(id)) return
       if (id === UPDATE) openUpdate(anchor)
       else if (id === PROFILE) goTo(path.member(useSession.getState().member!.id))
       else if (id === CHANGE_SERVER) changeServer()

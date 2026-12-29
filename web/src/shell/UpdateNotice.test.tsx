@@ -14,6 +14,7 @@ const notice = (over: Partial<UpdateNotice> = {}): UpdateNotice => ({
   newest: '0.3.0',
   notes: 'https://github.com/acme/notes/0.3.0',
   command: 'zirkular update',
+  releases: [],
   ...over,
 })
 
@@ -66,6 +67,25 @@ describe('the line about a newer release', () => {
     expect(text).toContain('zirkular update')
     const link = card()!.querySelector('a')!
     expect([link.textContent, link.href, link.target, link.rel]).toEqual(['What’s new', 'https://github.com/acme/notes/0.3.0', '_blank', 'noreferrer'])
+  })
+
+  const views = { version: '0.4.0', date: '2020-01-02', changes: [{ title: 'Saved views', text: 'Keep filters as a tab.' }], fixes: true }
+  const fixes = { version: '0.3.1', date: '2019-12-30', changes: [], fixes: true }
+
+  it('says what the newer release brings, above the command and in place of the link', async () => {
+    await load(async () => notice({ newest: '0.4.0', releases: [views] }))
+    await click(line()!)
+    const text = card()!.textContent!
+    expect(card()!.querySelector('h3')!.textContent).toBe('Jan 2, 2020')
+    expect(text).toContain('Saved viewsKeep filters as a tab.And a bunch of bug fixes.')
+    expect(text.indexOf('Saved views')).toBeLessThan(text.indexOf('To update, run this on it:'))
+    expect(card()!.querySelector('a')).toBeNull()
+  })
+
+  it('names each release when there are several', async () => {
+    await load(async () => notice({ newest: '0.4.0', releases: [views, fixes] }))
+    await click(line()!)
+    expect([...card()!.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Version 0.4.0 · Jan 2, 2020', 'Version 0.3.1 · Dec 30, 2019'])
   })
 
   it('copies the command of the container image', async () => {

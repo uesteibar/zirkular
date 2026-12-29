@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Isolated test for deploy/publish.sh: a copy of it and of ci-gate.sh in a temp git repository, a fake
+# Isolated test for deploy/publish.sh: a copy of it and of what it runs in a temp git repository, a fake
 # `gh` that keeps each release as a folder of assets, and a fake `docker`. Nothing leaves the machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,8 +19,16 @@ fail() {
   exit 1
 }
 
-mkdir -p "$tmp/stubs" "$repo/deploy"
+mkdir -p "$tmp/stubs" "$repo/deploy" "$repo/tools" "$repo/android"
 cp "$root/deploy/publish.sh" "$root/deploy/ci-gate.sh" "$repo/deploy/"
+cp "$root/tools/changelog.sh" "$repo/tools/"
+# The copy's changelogs: an entry for every version these tests release.
+entries() { # entries <word> <version>...
+  jq -n --arg word "$1" '{releases: $ARGS.positional | map({version: ., date: "2026-05-01",
+    changes: [{title: "\($word) in \(.)", text: "It does more."}], fixes: true})}' --args "${@:2}"
+}
+entries New 1.10.0 1.2.3 1.2.2 1.1.9 >"$repo/changelog.json"
+entries App 0.{15..3}.0 >"$repo/android/changelog.json"
 
 # A release is $ZK_T/releases/<tag>/, an asset is a file in it. $ZK_T/runs/<sha> is what CI says.
 cat >"$tmp/stubs/gh" <<'EOF'
@@ -48,7 +56,8 @@ case "$verb" in
     flags=()
     while [ $# -gt 0 ]; do
       case "$1" in
-        --title | --notes | --target) flags+=("$1 $2"); shift 2 ;;
+        --title | --target) flags+=("$1 $2"); shift 2 ;;
+        --notes) printf '%s\n' "$2" >"$ZK_T/notes-$tag"; shift 2 ;;
         --*) flags+=("$1"); shift ;;
         *) cp "$1" "$dir/"; shift ;;
       esac
@@ -131,7 +140,7 @@ json="$builds/main.json"
 [ "$(field "$json" '[.channel, .version, .build, .sha, .commit, .built_at] | join(" ")')" \
   = "main main-$short 12 $short $sha 2026-05-01T10:00:00Z" ] || fail "main.json: $(cat "$json")"
 [ "$(field "$json" .image)" = "ghcr.io/acme/zirkular@$(digest "main-$short")" ] || fail "the image, by digest"
-[ "$(field "$json" 'has("notes")')" = false ] || fail "a main build has no notes"
+[ "$(field "$json" 'has("notes") or has("releases")')" = false ] || fail "a main build has no notes and lists nothing"
 for platform in x86_64:amd64 aarch64:arm64; do
   name="zirkular-main-12-$sha-linux-${platform%:*}.gz" key=".binaries[\"linux-${platform%:*}\"]"
   [ "$(field "$json" "$key.url")" = "$base/server-builds/$name" ] || fail "url of ${platform%:*}"
@@ -206,6 +215,15 @@ done
 json="$builds/release.json"
 [ "$(field "$json" '[.channel, .version, .build] | join(" ")')" = "release 1.2.3 7" ] || fail "release.json: $(cat "$json")"
 [ "$(field "$json" .notes)" = https://github.com/Acme/zirkular/releases/tag/server-v1.2.3 ] || fail "notes"
+[ "$(field "$json" '[.releases[].version] | join(" ")')" = "1.2.3 1.2.2 1.1.9" ] \
+  || fail "release.json lists this release and those before it"
+[ "$(field "$json" '.releases[0].changes[0].title')" = "New in 1.2.3" ] || fail "with what they bring"
+[ "$(cat "$tmp/notes-server-v1.2.3")" = "- **New in 1.2.3**: It does more.
+
+And a bunch of bug fixes.
+
+Docker image \`ghcr.io/acme/zirkular@$(digest 1.2.3)\`. The binaries are static Linux builds. See docs/deploy.md." ] \
+  || fail "the release notes: $(cat "$tmp/notes-server-v1.2.3")"
 [ "$(field "$json" '.binaries["linux-aarch64"].url')" = "$base/server-v1.2.3/zirkular-1.2.3-linux-aarch64.gz" ] \
   || fail "the release's own binaries"
 tags() { grep 'docker buildx build' "$tmp/log" | grep -o 'ghcr.io/acme/zirkular:[^ ]*' | sed 's/.*://' | tr '\n' ' '; }
@@ -228,6 +246,67 @@ release 1.10.0
 # A second run of a release goes through.
 release 1.10.0
 [ "$status" = 0 ] || fail "releasing again"
+# A version the changelog says nothing of goes nowhere.
+: >"$tmp/log"
+release 1.11.0
+[ "$status" != 0 ] && grep -q "changelog.json has no entry for 1.11.0" "$tmp/out" || fail "a release with no entry"
+[ ! -s "$tmp/log" ] || fail "and something went out"
+
+# ---- the Android app --------------------------------------------------------------------------
+android() { # android <version>
+  echo "apk of $1" >"$tmp/app.apk"
+  VERSION=$1 SHA=$(commit_of 7) publish android "$tmp/app.apk"
+}
+reset
+main_build 12
+release 1.2.3
+cp -r "$builds" "$tmp/before"
+: >"$tmp/log"
+android 0.14.0
+[ "$status" = 0 ] || fail "releasing the app 0.14.0"
+dir="$tmp/releases/android-v0.14.0" json="$builds/android.json"
+create=$(grep '^create android-v0.14.0 ' "$tmp/log") || fail "its GitHub Release"
+for flag in --latest=false --verify-tag "--title Zirkular for Android 0.14.0"; do
+  [[ $create == *"$flag"* ]] || fail "release flags lack $flag: $create"
+done
+[ "$(cat "$tmp/notes-android-v0.14.0")" = "- **App in 0.14.0**: It does more.
+
+And a bunch of bug fixes.
+
+Signed APK of Zirkular for Android 0.14.0." ] || fail "its notes: $(cat "$tmp/notes-android-v0.14.0")"
+[ "$(cat "$dir/zirkular-0.14.0.apk")" = "apk of 0.14.0" ] || fail "its APK"
+[ "$(field "$json" 'keys_unsorted | join(" ")')" = "version url sha256 size releases" ] || fail "android.json: $(cat "$json")"
+[ "$(field "$json" '"\(.version) \(.url)"')" = "0.14.0 $base/android-v0.14.0/zirkular-0.14.0.apk" ] || fail "where the APK is"
+[ "$(field "$json" .sha256)" = "$(sha256sum "$dir/zirkular-0.14.0.apk" | cut -d' ' -f1)" ] || fail "sha256 of the APK"
+[ "$(field "$json" .size)" = "$(stat -c %s "$dir/zirkular-0.14.0.apk")" ] || fail "size of the APK"
+[ "$(field "$json" '[.releases[].version] | join(" ")')" = "$(echo 0.{14..5}.0)" ] || fail "the newest ten, from this one on"
+[ "$(field "$json" '.releases[0].changes[0].title')" = "App in 0.14.0" ] || fail "with what the app's releases bring"
+[ "$(grep -c ' server-builds ' "$tmp/log")" = 1 ] || fail "it touches one file of the server's builds"
+rm "$json"
+diff -r "$tmp/before" "$builds" >/dev/null || fail "and leaves the server's as they were"
+
+# An older version tagged later is released, and the app is not told of it.
+android 0.15.0
+android 0.14.0
+android 0.9.0
+[ "$status" = 0 ] && [ -e "$tmp/releases/android-v0.9.0/zirkular-0.9.0.apk" ] || fail "releasing the older 0.9.0"
+[ "$(field "$json" .version)" = 0.15.0 ] || fail "android.json went back"
+# A second run of a release goes through, and says what is there now.
+rm "$json"
+android 0.15.0
+[ "$status" = 0 ] && [ "$(field "$json" .version)" = 0.15.0 ] || fail "releasing the app again"
+
+# The server's builds are pruned around it.
+for n in $(seq 201 221); do main_build "$n"; done
+[ "$status" = 0 ] && [ -e "$json" ] && [ ! -e "$builds/$(commit_of 12).json" ] || fail "pruning takes android.json"
+
+# A version without an entry, or an APK that is not there, publishes nothing.
+: >"$tmp/log"
+android 0.16.0
+[ "$status" != 0 ] && grep -q "android/changelog.json has no entry for 0.16.0" "$tmp/out" || fail "an app with no entry"
+VERSION=0.15.0 SHA=$(commit_of 7) publish android "$tmp/nowhere.apk"
+[ "$status" != 0 ] && grep -q "no APK at" "$tmp/out" || fail "no APK"
+[ ! -s "$tmp/log" ] || fail "and something went out"
 
 # ---- which tag may release --------------------------------------------------------------------
 git init -q -b main "$repo"
@@ -254,6 +333,9 @@ publish check-tag server-v1.2.3 "$green"
 [ "$status" = 0 ] && grep -qx version=1.2.3 "$tmp/out" || fail "a tag on a green commit of main"
 publish check-tag server-v1.2.3 "$android"
 [ "$status" = 0 ] || fail "an Android-only commit gets no run: the commit before it decides"
+publish check-tag server-v1.2.4 "$green"
+[ "$status" != 0 ] && grep -q "changelog.json has no entry for 1.2.4" "$tmp/out" || fail "a tag with no entry"
+! grep -q "^version=" "$tmp/out" || fail "and it names a version to build"
 for tag in server-1.2.3 server-v1.2 server-v1.2.3-rc1 server-v01.2.3 v1.2.3; do
   publish check-tag "$tag" "$green"
   [ "$status" != 0 ] && grep -q "must look like server-v1.2.3" "$tmp/out" || fail "$tag is refused with a message"

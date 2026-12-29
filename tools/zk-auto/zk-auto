@@ -26,6 +26,10 @@ Wake-ups: when a turn has ended but the issue still carries the zk-auto claim
 comment, an answered request, a pause, a status change or a settled text edit
 on that issue resumes the session with a digest of what happened. Events that
 arrive while zk-auto follows a turn of that session wait until it ends.
+The claim lasts as long as the wait: on an issue that is in no start status and
+not Done, Canceled or in Backlog (paused ones too), a pass renews it once half
+of its 24 h is left, and takes it back if it lapsed (a host that was off for a
+day). A renewal that fails is logged; if the claim had lapsed, the events wait.
 
 Mentions: a comment by someone else that mentions this agent or replies to one of its
 comments, on an issue it holds no zk-auto claim on, starts the issue's session (or
@@ -51,7 +55,7 @@ route.json in the issue folder says which routed model a session runs on.
 On the default model, the issue keeps its claim, zk-auto comments once, saves the prompt of the turn,
 and the whole profile waits: no start, wake or mention answer until the limit resets (the time the harness gives plus a minute,
 else 15, 30, 60, then every 120 minutes). Events still pile up in each issue's pending.json, claims are
-renewed once they are half way to expiring, and Done sessions are still archived. Then the turn runs
+renewed as above (that of a saved turn also in Todo), and Done sessions are still archived. Then the turn runs
 again, first, with the events that came in.
 A mention turn waits the same way, without a claim. An issue that is Done, Canceled or in Backlog, or no
 longer holds this session's claim, drops its retry; a paused one keeps it until it is resumed. State:
@@ -309,9 +313,9 @@ class Board:
         return sorted((i for i in found if not i.get("paused_at")),
                       key=lambda i: (statuses.index(i["status"]), i.get("rank") or "", i["number"]))
 
-    def running(self, project, label):
-        """Open issues assigned to me whose live claim carries ``label`` (a zk-auto session)."""
-        return [i for i in self.issues({"assignee": "me", "claimed": "true"}, project)
+    def labelled(self, project, label):
+        """Issues assigned to me whose claim, live or lapsed, carries ``label`` (a zk-auto session)."""
+        return [i for i in self.issues({"assignee": "me"}, project)
                 if (i.get("claim") or {}).get("label") == label]
 
     def projects(self):
@@ -392,6 +396,12 @@ def issue_link(board_url, issue):
 
 def get_issue(board, issue):
     return (board.call("GET", issue_path(issue)) or {}).get("issue") or {}
+
+
+def post_claim(args, board, issue, session, **extra):
+    """Claim ``issue`` for ``session``, or renew that claim."""
+    board.call("POST", issue_path(issue, "/claim"),
+               {"session": session, "label": args.label, "ttl_secs": CLAIM_TTL, **extra})
 
 
 def own_claim(args, key, claim, me_id):
@@ -890,8 +900,7 @@ def route_text(issue, route, why):
 def start(args, board, issue, info, names):
     """Claim ``issue``, then start its session through a detached ``_run``."""
     try:
-        board.call("POST", issue_path(issue, "/claim"),
-                   {"session": issue.session, "label": args.label, "ttl_secs": CLAIM_TTL})
+        post_claim(args, board, issue, issue.session)
     except ApiError as e:
         if e.status == 409:
             log(f"{issue.ref}: claimed by someone else first; skipped")
@@ -1332,6 +1341,36 @@ def retry_state(args, board, issue, retry):
     return ("paused" if found.get("paused_at") else "ready"), None, claim
 
 
+def keeps_claim(args, info):
+    """True when the issue ``info`` keeps its session's claim however long a person takes: it is in no
+    start status (there it starts again) and the work is neither over nor put off."""
+    return info.get("status") not in (*args.status, *RETRY_DROP_STATUSES)
+
+
+def claimed_issues(args, board, me_id, dry, now):
+    """The issues a zk-auto session of this agent works on or waits on, and the refs among them whose
+    lapsed claim could not be taken back. A claim that lasts (``keeps_claim``) is renewed once it is
+    half way to its end, and taken back when it has passed it. Right after the list is read: a claim
+    that a session releases later in the pass must stay released. Posts nothing when ``dry``."""
+    found, lapsed = [], set()
+    for i in board.labelled(args.project, args.label):
+        claim = i.get("claim") or {}
+        name = own_claim(args, i["key"], claim, me_id)
+        if not name or (claim.get("stale") and not keeps_claim(args, i)):
+            continue
+        found.append(i)
+        if dry or not keeps_claim(args, i) or not claim_needs_renewal(claim, now):
+            continue
+        issue = Issue(i["workspace"], i["key"], name, claim["session"])
+        try:
+            post_claim(args, board, issue, issue.session)
+        except ApiError as e:
+            log(f"{issue.ref}: could not renew the claim: {e}")
+            if claim.get("stale"):
+                lapsed.add(issue.ref)
+    return found, lapsed
+
+
 def claim_needs_renewal(claim, now):
     """True when the claim expires within half its TTL (``expires_at`` is epoch ms), or says nothing."""
     expires_at = claim.get("expires_at")
@@ -1364,8 +1403,7 @@ def settle_retries(args, board, issues, first, dry, now):
         kept[ref] = (retry, state)
         if retry.get("claimed") and not dry and claim_needs_renewal(claim, now):
             try:
-                board.call("POST", issue_path(issue, "/claim"),
-                           {"session": claim["session"], "label": args.label, "ttl_secs": CLAIM_TTL})
+                post_claim(args, board, issue, claim["session"])
             except ApiError as e:
                 log(f"{ref}: could not renew the claim while the usage limit lasts: {e}")
     return kept, dropped
@@ -1640,10 +1678,24 @@ def link_claim(args, board, issue, sid, url):
         claim = get_issue(board, issue).get("claim") or {}
         if not own_claim(args, issue.key, claim, board.me()["id"]) or claim.get("stale") or claim.get("url") == url:
             return
-        board.call("POST", issue_path(issue, "/claim"),
-                   {"session": claim["session"], "label": args.label, "ttl_secs": CLAIM_TTL, "url": url})
+        post_claim(args, board, issue, claim["session"], url=url)
     except ApiError as e:
         log(f"{issue.ref}: could not link the claim to session {sid}: {e}")
+
+
+def share_slots(refs, free, needs_none):
+    """Which of ``refs`` run now, in their order, with ``free`` slots: (those that run, those queued
+    for a slot, the slots left). One for which ``needs_none`` is true runs without taking one."""
+    run, queued = [], []
+    for ref in refs:
+        if needs_none(ref):
+            run.append(ref)
+        elif free > 0:
+            run.append(ref)
+            free -= 1
+        else:
+            queued.append(ref)
+    return run, queued, free
 
 
 def one_pass(args, board, harness, dry=False):
@@ -1654,8 +1706,7 @@ def one_pass(args, board, harness, dry=False):
     now = time.time()
     me_id = board.me(again=True)["id"]  # read each pass: the agent may join or leave a workspace
     first = first_workspace(args, board, save=not dry)
-    running = [i for i in board.running(args.project, args.label)
-               if own_claim(args, i["key"], i.get("claim") or {}, me_id)]
+    running, lapsed = claimed_issues(args, board, me_id, dry, now)
     waiting = board.waiting(args.project, args.status)
     # a zk-auto run follows a turn of this session; a bare key is a run started before workspaces
     live = {ref if split_ref(ref)[0] else issue_ref(first, ref) for ref in live_runs(args)}
@@ -1708,31 +1759,14 @@ def one_pass(args, board, harness, dry=False):
     waiting.sort(key=asking)  # one that cannot start leaves its slot to the next
     free = 0 if hold else max(0, args.max_running - len(busy))
     # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
-    again, queued_again = [], []
-    for ref in sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k)):
-        if hold:
-            continue
-        if not retries[ref][0].get("claimed") or ref in busy:
-            again.append(ref)
-        elif free > 0:
-            again.append(ref)
-            free -= 1
-        else:
-            queued_again.append(ref)
+    ready = sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k))
+    again, queued_again, free = share_slots([] if hold else ready, free,
+                                            lambda ref: not retries[ref][0].get("claimed") or ref in busy)
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
-    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries]
-    woken, queued_wakes = [], []
-    for ref in to_wake:
-        if hold:
-            queued_wakes.append(ref)
-        elif ref in busy:
-            woken.append(ref)
-        elif free > 0:
-            woken.append(ref)
-            free -= 1
-        else:
-            queued_wakes.append(ref)
+    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries
+               and k not in lapsed]  # it would be told it holds the claim: its events wait
+    woken, queued_wakes, free = share_slots([] if hold else to_wake, free, lambda ref: ref in busy)
     # A mention is answered outside the slot limit, but never beside a live turn of that issue, and
     # never on an issue that starts now (its pending mention then goes out as a wake).
     starting = {ref for ref in waiting[:free] if ref not in live}

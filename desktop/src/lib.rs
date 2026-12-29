@@ -215,7 +215,9 @@ fn open_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>
         .disable_drag_drop_handler()
         // macOS 14 and later: a hidden page keeps following what needs you.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
-        .initialization_script(topbar::offer_script())
+        .initialization_script(topbar::offer_script(
+            &app.package_info().version.to_string(),
+        ))
         .initialization_script(LINKS_SCRIPT)
         .on_page_load(move |_window, load| topbar::page_load(&loads, load.event(), load.url()))
         .on_navigation(move |url| links::may_navigate(lock(&navigation).place(), url))

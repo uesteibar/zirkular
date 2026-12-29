@@ -39,6 +39,7 @@ object ZkIcons {
     val ChevronUp: ImageVector by lazy { icon("chevron-up", P("m18 15-6-6-6 6")) }
     val ChevronsUpDown: ImageVector by lazy { icon("chevrons-up-down", P("m7 15 5 5 5-5"), P("m7 9 5-5 5 5")) }
     val CircleAlert: ImageVector by lazy { icon("circle-alert", P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0"), P("M12,8L12,12"), P("M12,16L12.01,16")) }
+    val CircleArrowUp: ImageVector by lazy { icon("circle-arrow-up", P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0"), P("m16 12-4-4-4 4"), P("M12 16V8")) }
     val CircleDot: ImageVector by lazy { icon("circle-dot", P("M11,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0"), P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0")) }
     val CircleUnread: ImageVector by lazy { icon("circle-unread", P("M22 12a10 10 0 1 1-10-10"), P("M16,5a3,3 0 1,0 6,0a3,3 0 1,0 -6,0", stroke = 0f, fill = true)) }
     val Clock: ImageVector by lazy { icon("clock", P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0"), P("M12 6v6l4 2")) }
@@ -64,6 +65,7 @@ object ZkIcons {
     val Funnel: ImageVector by lazy { icon("funnel", P("M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z")) }
     val Gamepad2: ImageVector by lazy { icon("gamepad-2", P("M6,11L10,11"), P("M8,9L8,13"), P("M15,12L15.01,12"), P("M18,10L18.01,10"), P("M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5")) }
     val Gauge: ImageVector by lazy { icon("gauge", P("m12 14 4-4"), P("M3.34 19a10 10 0 1 1 17.32 0")) }
+    val Gift: ImageVector by lazy { icon("gift", P("M4,8h16a1,1 0 0 1 1,1v2a1,1 0 0 1 -1,1h-16a1,1 0 0 1 -1,-1v-2a1,1 0 0 1 1,-1z"), P("M12 8v13"), P("M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"), P("M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5")) }
     val GitCompare: ImageVector by lazy { icon("git-compare", P("M15,18a3,3 0 1,0 6,0a3,3 0 1,0 -6,0"), P("M3,6a3,3 0 1,0 6,0a3,3 0 1,0 -6,0"), P("M13 6h3a2 2 0 0 1 2 2v7"), P("M11 18H8a2 2 0 0 1-2-2V9")) }
     val Globe: ImageVector by lazy { icon("globe", P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0"), P("M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"), P("M2 12h20")) }
     val GraduationCap: ImageVector by lazy { icon("graduation-cap", P("M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"), P("M22 10v6"), P("M6 12.5V16a6 3 0 0 0 12 0v-3.5")) }
@@ -192,6 +194,7 @@ object ZkIcons {
             "chevron-up" to ChevronUp,
             "chevrons-up-down" to ChevronsUpDown,
             "circle-alert" to CircleAlert,
+            "circle-arrow-up" to CircleArrowUp,
             "circle-dot" to CircleDot,
             "circle-unread" to CircleUnread,
             "clock" to Clock,
@@ -217,6 +220,7 @@ object ZkIcons {
             "funnel" to Funnel,
             "gamepad-2" to Gamepad2,
             "gauge" to Gauge,
+            "gift" to Gift,
             "git-compare" to GitCompare,
             "globe" to Globe,
             "graduation-cap" to GraduationCap,

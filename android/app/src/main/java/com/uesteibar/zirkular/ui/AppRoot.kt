@@ -102,6 +102,8 @@ fun AppRoot(app: ZirkularApp) {
                                     onPersistShowSubIssues = app::persistShowSubIssues,
                                     savedGetStarted = app.savedGetStarted,
                                     onPersistGetStarted = app::persistGetStarted,
+                                    whatsNew = app.whatsNew,
+                                    updates = app.updates,
                                     onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
                                     onSignOut = { app.scope.launch { app.sessions.signOut() } },
                                     // The shell of the workspace being left must not take a link into the next one.

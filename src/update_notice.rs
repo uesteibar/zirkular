@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
+use crate::changelog::{self, Entry};
 use crate::releases::{self, Channel, Release, Source};
 
 /// Set to 0, the server never asks.
@@ -27,6 +28,8 @@ pub struct Notice {
     pub newest: String,
     pub notes: Option<String>,
     pub command: &'static str,
+    /// What the releases after the running one bring, newest first.
+    pub releases: Vec<Entry>,
 }
 
 #[derive(Debug)]
@@ -77,6 +80,7 @@ impl Updates {
             newest: newest.version.clone(),
             notes: newest.notes.clone(),
             command: self.command,
+            releases: changelog::newer_than(&newest.releases, &self.current),
         })
     }
 }

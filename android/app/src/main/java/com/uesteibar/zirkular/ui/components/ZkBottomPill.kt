@@ -100,6 +100,7 @@ private val CardShape = RoundedCornerShape(ZkDimens.cardRadius)
  * @param menuIcon the icon of the menu page that is showing, if one is: the menu slot then
  *   shows it, selected, beside the up-down chevrons.
  * @param getStarted the menu has steps to get started: the same one dot on the menu slot.
+ * @param update the newer version of the app that the menu offers: the same dot.
  * @param newElsewhere another workspace has something new: a dot on the menu slot says so, and
  *   the menu says where.
  */
@@ -116,6 +117,7 @@ fun ZkNavBar(
     menuIcon: ImageVector? = null,
     newElsewhere: Boolean = false,
     getStarted: Boolean = false,
+    update: String? = null,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
     Box(modifier.fillMaxSize()) {
@@ -130,7 +132,7 @@ fun ZkNavBar(
                 .padding(bottom = ZkDimens.pillLift),
             verticalAlignment = Alignment.Bottom,
         ) {
-            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, Modifier.weight(1f, fill = false), menuIcon = menuIcon, newElsewhere = newElsewhere, getStarted = getStarted, menu = menu)
+            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, Modifier.weight(1f, fill = false), menuIcon = menuIcon, newElsewhere = newElsewhere, getStarted = getStarted, update = update, menu = menu)
             Spacer(Modifier.width(ZkDimens.pillGap))
             ZkSearchButton(onSearch, selected = searchSelected)
         }
@@ -149,6 +151,7 @@ fun ZkBottomPill(
     menuIcon: ImageVector? = null,
     newElsewhere: Boolean = false,
     getStarted: Boolean = false,
+    update: String? = null,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
     require(tabs.size == TABS) { "the pill holds $TABS tabs and the menu" }
@@ -178,7 +181,7 @@ fun ZkBottomPill(
             .zkFloating(CardShape, lift = p),
         content = {
             PillTabs(
-                tabs, selectedKey, menuIcon, newElsewhere, getStarted, enabled = !menuOpen,
+                tabs, selectedKey, menuIcon, menuSlotLabel(newElsewhere, getStarted, update), enabled = !menuOpen,
                 onSelect = onSelect, onMenu = { onMenuOpenChange(true) },
                 modifier = Modifier.graphicsLayer { alpha = (1f - p / 0.45f).coerceIn(0f, 1f) },
             )
@@ -216,8 +219,7 @@ private fun PillTabs(
     tabs: List<ZkPillTab>,
     selectedKey: String?,
     menuIcon: ImageVector?,
-    newElsewhere: Boolean,
-    getStarted: Boolean,
+    menuLabel: String,
     enabled: Boolean,
     onSelect: (ZkPillTab) -> Unit,
     onMenu: () -> Unit,
@@ -288,7 +290,6 @@ private fun PillTabs(
                     }
                 }
             }
-            val menuLabel = menuSlotLabel(newElsewhere, getStarted)
             Slot(slot, menuLabel, index == TABS, enabled, onMenu) {
                 if (menuIcon != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -298,7 +299,7 @@ private fun PillTabs(
                 } else {
                     ZkIcon(ZkIcons.ChevronsUpDown, tint = c.t2, size = 22.dp)
                 }
-                if (newElsewhere || getStarted) {
+                if (menuLabel != MENU) {
                     Box(
                         Modifier
                             .align(Alignment.TopEnd)
@@ -314,9 +315,12 @@ private fun PillTabs(
     }
 }
 
-/** What a screen reader calls the menu button: all that its one dot stands for. */
-internal fun menuSlotLabel(newElsewhere: Boolean, getStarted: Boolean): String = buildString {
-    append("Menu")
+private const val MENU = "Menu"
+
+/** What a screen reader calls the menu button: all that its one dot stands for. Without a dot it is [MENU] alone. */
+internal fun menuSlotLabel(newElsewhere: Boolean, getStarted: Boolean, update: String? = null): String = buildString {
+    append(MENU)
+    if (update != null) append(", update to $update")
     if (newElsewhere) append(", new in another workspace")
     if (getStarted) append(", steps to get started")
 }
@@ -393,7 +397,7 @@ fun ZkMenuDivider() = ZkDivider(Modifier.padding(horizontal = MENU_INSET, vertic
 
 /**
  * A row of a menu: icon and label, a grey stadium when [selected], for the place you are on. The [suffix] ends the
- * label and stays whole when the label is too long for the row.
+ * label and stays whole when the label is too long for the row. The [dot] is the one the menu button has for it.
  */
 @Composable
 fun ZkMenuRow(
@@ -403,9 +407,15 @@ fun ZkMenuRow(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     suffix: String? = null,
-) = MenuRow(label, onClick, modifier, highlighted = selected, selected = selected, suffix = suffix, leading = {
-    ZkIcon(icon, tint = if (selected) Zk.colors.t1 else Zk.colors.t2)
-})
+    dot: Boolean = false,
+) = MenuRow(
+    label, onClick, modifier,
+    highlighted = selected,
+    selected = selected,
+    suffix = suffix,
+    leading = { ZkIcon(icon, tint = if (selected) Zk.colors.t1 else Zk.colors.t2) },
+    trailing = { if (dot) Box(Modifier.size(8.dp).clip(CircleShape).background(Zk.colors.ink)) },
+)
 
 /** A step of a short list: a [done] one is ticked and grey, and takes no tap. */
 @Composable

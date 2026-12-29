@@ -138,7 +138,7 @@ function driver(serial: string, slug: string) {
 export type Phone = ReturnType<typeof driver>;
 
 async function build() {
-  const sources = ["app/src/main", "app/src/debug", "app/build.gradle.kts", "build.gradle.kts", "gradle.properties", "gradle"].map((f) => join(ROOT, "android", f));
+  const sources = ["app/src/main", "app/src/debug", "changelog.json", "app/build.gradle.kts", "build.gradle.kts", "gradle.properties", "gradle"].map((f) => join(ROOT, "android", f));
   if (newest(sources.filter(existsSync)) <= builtAt(APK)) return;
   say("building the Android app...");
   await runLong("./gradlew", ["assembleDebug", "-q"], join(ROOT, "android"));

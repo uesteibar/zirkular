@@ -123,6 +123,15 @@ import com.uesteibar.zirkular.ui.lists.RowHold
 import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuActions
 import com.uesteibar.zirkular.ui.views.ViewActions
 import com.uesteibar.zirkular.ui.views.viewLink
+import com.uesteibar.zirkular.releases.AppUpdates
+import com.uesteibar.zirkular.releases.WhatsNew
+import com.uesteibar.zirkular.ui.releases.rememberUpdateOffer
+import com.uesteibar.zirkular.ui.releases.rememberWhatsNewList
+import com.uesteibar.zirkular.ui.releases.UpdateRow
+import com.uesteibar.zirkular.ui.releases.UpdateSheet
+import com.uesteibar.zirkular.ui.releases.WhatsNewCard
+import com.uesteibar.zirkular.ui.releases.WhatsNewRow
+import com.uesteibar.zirkular.ui.releases.WhatsNewSheet
 import com.uesteibar.zirkular.ui.members.ConnectAgentSheet
 import com.uesteibar.zirkular.ui.members.ConnectNext
 import com.uesteibar.zirkular.ui.pickers.ConnectAgentBox
@@ -171,6 +180,11 @@ private val ISSUE_TOAST_CLEARANCE = 84.dp
 private const val MEMBER_ROUTE = "member/{id}"
 private const val BACK_TO_REQUEST = "Back to request"
 
+private const val REQUEST_ROUTE_PATTERN = "request/{id}"
+
+/** The pages that use the pill's place for their own. */
+private val RoutesWithoutNavBar = setOf(ISSUE_ROUTE_PATTERN, Place.Search.route, REQUEST_ROUTE_PATTERN)
+
 /** The signed-in app: pages under the floating pill, the search button and the pill's menu. */
 @Composable
 fun Shell(
@@ -184,6 +198,8 @@ fun Shell(
     workspaceActions: WorkspaceActions,
     api: ZirkularApi,
     pulse: PulseStore,
+    whatsNew: WhatsNew,
+    updates: AppUpdates,
     onRefreshSession: () -> Unit,
     onSignOut: () -> Unit,
     savedViews: StateFlow<Map<String, LatestView>> = remember { MutableStateFlow(emptyMap()) },
@@ -207,10 +223,7 @@ fun Shell(
     val route = entry?.destination?.route
     val place = Place.under(route) ?: Place.start
     val inSettings = route == WORKSPACE_SETTINGS_ROUTE
-    val onIssue = route == ISSUE_ROUTE_PATTERN
-    val onSearch = route == Place.Search.route
-    val onRequest = route == "request/{id}"
-    val hideNavBar = onIssue || onSearch || onRequest
+    val hideNavBar = route in RoutesWithoutNavBar
     // The Pulse page says itself from when it is.
     val saysOffline = route != Place.Pulse.route
     var menuOpen by rememberSaveable { mutableStateOf(false) }
@@ -372,6 +385,8 @@ fun Shell(
             },
         )
     }
+    val whatsNewList = rememberWhatsNewList(whatsNew)
+    val update = rememberUpdateOffer(updates)
     var newProjectOpen by rememberSaveable { mutableStateOf(false) }
     fun openStep(step: Step) {
         menuOpen = false
@@ -834,7 +849,7 @@ fun Shell(
                         )
                     }
                     composable(
-                        route = "request/{id}",
+                        route = REQUEST_ROUTE_PATTERN,
                         arguments = listOf(navArgument("id") { type = NavType.StringType }),
                     ) { back ->
                         val rawId = back.arguments?.getString("id").orEmpty()
@@ -888,6 +903,7 @@ fun Shell(
             Modifier.align(Alignment.BottomCenter).imePadding(),
             bottomPadding = if (hideNavBar) ISSUE_TOAST_CLEARANCE else ZkDimens.pill + ZkDimens.pillLift + 16.dp,
         )
+        WhatsNewCard(whatsNew, covered = hideNavBar || menuOpen, onOpen = whatsNewList::open, Modifier.align(Alignment.BottomCenter))
         if (!hideNavBar) ZkNavBar(
             tabs = pillTabs,
             selectedKey = place.route.takeIf { place.slot == Place.Slot.Tab && !inSettings },
@@ -899,6 +915,7 @@ fun Shell(
             menuIcon = if (inSettings) ZkIcons.Settings else place.icon.takeIf { place.slot == Place.Slot.Menu },
             newElsewhere = others.isNotEmpty(),
             getStarted = getStarted != null,
+            update = update.file?.version,
         ) {
             val member = replicaState.view.members[session.member.id] ?: session.member
             ZkMenuHeader(
@@ -906,6 +923,7 @@ fun Shell(
                 subtitle = session.workspace?.name,
                 leading = { ZkAvatar(member, size = 32.dp) },
             )
+            UpdateRow(update) { menuOpen = false }
             getStarted?.let { steps ->
                 GetStartedMenu(
                     steps,
@@ -942,6 +960,10 @@ fun Shell(
             if (showsConnectRow(getStarted)) MenuRow(Place.ConnectAgent, place, ::go)
             MenuRow(Place.InviteHuman, place, ::go)
             MenuRow(Place.Profile, place, ::go)
+            WhatsNewRow {
+                menuOpen = false
+                whatsNewList.open()
+            }
             ZkMenuRow(ZkIcons.LogOut, "Sign out", onClick = {
                 menuOpen = false
                 signOutConfirmOpen = true
@@ -1049,6 +1071,8 @@ fun Shell(
             },
             onDismiss = { signOutConfirmOpen = false },
         )
+        WhatsNewSheet(whatsNew, whatsNewList)
+        UpdateSheet(updates, update)
         PushCard(onToast = { showToast(it) })
     }
 }

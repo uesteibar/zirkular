@@ -10,5 +10,13 @@
                 <action android:name="com.uesteibar.zirkular.debug.PUSH_DELIVER" />
             </intent-filter>
         </receiver>
+        <!-- Debug only: names another android.json and running version, to try an update against a local file server. -->
+        <receiver
+            android:name=".releases.DebugUpdateReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.uesteibar.zirkular.debug.UPDATES" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

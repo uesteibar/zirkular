@@ -26,6 +26,7 @@ import { CHANGE_SERVER_LABEL, changeServer, offersChangeServer, useAppWindow } f
 import { SidebarHandle } from './SidebarHandle'
 import { MoreTab } from './MoreTab'
 import { railTip } from './railTip'
+import { pickWhatsNew, whatsNewItems } from './WhatsNew'
 import { WorkspaceButton } from './WorkspaceSwitcher'
 
 /** A counter that nudges whenever its number changes. */
@@ -94,6 +95,7 @@ export function AccountButton({ active }: { active: boolean }) {
       search: false,
       items: [
         { id: ACCOUNT_PROFILE, label: 'Profile', lead: <Icon name="user-round" size="sm" /> },
+        ...whatsNewItems(),
         ...(offersChangeServer(os) ? [{ id: ACCOUNT_CHANGE_SERVER, label: CHANGE_SERVER_LABEL, lead: <Icon name="globe" size="sm" /> }] : []),
         { id: ACCOUNT_SIGN_OUT, label: 'Sign out', lead: <Icon name="log-out" size="sm" /> },
         ...(build
@@ -102,6 +104,7 @@ export function AccountButton({ active }: { active: boolean }) {
       ],
       selected: () => [],
       onPick: (id) => {
+        if (pickWhatsNew(id)) return
         if (id === ACCOUNT_PROFILE) void navigate(path.member(me.id))
         else if (id === ACCOUNT_CHANGE_SERVER) changeServer()
         else void useSession.getState().logout()

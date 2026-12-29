@@ -1,11 +1,12 @@
-// Runs in the top frame only. A click that would replace the page with another
-// site opens a new window instead: the app hands that to the default app.
+// Runs in the top frame only. A click on a link to another site opens a new
+// window here: the app hands that to the default app. Left to WebKit on a Mac, a
+// `target="_blank"` click is a navigation first, which the app refuses. There is
+// one window, so a modifier key means the default app too.
 addEventListener('click', (event) => {
   if (event.defaultPrevented || event.button !== 0) return
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   const link = event.target instanceof Element && event.target.closest('a[href]')
   if (!link || link.isContentEditable || link.hasAttribute('download')) return
-  if (link.target && link.target !== '_self') return
+  if (!['', '_self', '_blank'].includes(link.target)) return
   if (link.origin === location.origin) return
   event.preventDefault()
   window.open(link.href, '_blank', 'noopener,noreferrer')

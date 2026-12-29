@@ -11,6 +11,7 @@ use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
 
 use crate::attachments::sha256_hex;
+use crate::changelog::Entry;
 use crate::error::{Error, Result};
 
 const GITHUB: &str = "https://github.com/uesteibar/zirkular/releases/download/server-builds/";
@@ -60,6 +61,9 @@ pub struct Release {
     pub build: u64,
     pub sha: String,
     pub notes: Option<String>,
+    /// What the newest releases bring. A file from before it listed them has none.
+    #[serde(default)]
+    pub releases: Vec<Entry>,
     pub binaries: BTreeMap<String, Binary>,
 }
 

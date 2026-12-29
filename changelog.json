@@ -1,0 +1,17 @@
+{
+  "releases": [
+    {
+      "version": "0.3.0",
+      "date": "2026-12-28",
+      "changes": [
+        {"title": "Due dates as you type", "text": "Write “tomorrow at 10” in a new issue's title and the due date is set."},
+        {"title": "Repeats in words", "text": "Write “every Friday” in the title and the issue repeats."},
+        {"title": "A notification at the due time", "text": "An issue assigned to you with a due time notifies you then."},
+        {"title": "Formatted answers in the Inbox", "text": "Write an answer with Markdown: lists, tables and code."},
+        {"title": "Copy code with one click", "text": "Every code block has a copy button."},
+        {"title": "A line when the server is out of date", "text": "Who runs the server sees that a newer release is out."}
+      ],
+      "fixes": true
+    }
+  ]
+}

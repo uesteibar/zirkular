@@ -1,0 +1,29 @@
+{
+  "releases": {
+    "0.10.0": { "date": "2027-01-20", "changes": [{ "title": "Templates", "text": "Start an issue from one." }], "fixes": false },
+    "0.9.1": { "date": "2027-01-12", "changes": [], "fixes": true },
+    "0.9.0": {
+      "date": "2027-01-02",
+      "changes": [{ "title": "Saved views", "text": "Keep filters as a tab." }, { "title": "What waits for you", "text": "Search lists it first." }],
+      "fixes": true
+    },
+    "0.8.0": {
+      "date": "2026-12-28",
+      "changes": [{ "title": "Dates", "text": "Write them." }, { "title": "Repeats", "text": "Write them too." }, { "title": "Code", "text": "Copy it." }],
+      "fixes": true
+    }
+  },
+  "cases": [
+    { "name": "nothing newer than what was seen", "releases": ["0.8.0"], "seen": "0.8.0", "card": null, "list": ["0.8.0"], "earlier": [] },
+    { "name": "one new release with several changes", "releases": ["0.8.0"], "seen": "0.7.0", "card": { "version": "0.8.0", "title": "Dates", "text": "and 2 more changes" }, "list": ["0.8.0"], "earlier": [] },
+    { "name": "two changes: one more", "releases": ["0.9.0", "0.8.0"], "seen": "0.8.0", "card": { "version": "0.9.0", "title": "Saved views", "text": "and 1 more change" }, "list": ["0.9.0"], "earlier": ["0.8.0"] },
+    { "name": "one change shows its text, and 0.10 is after 0.9", "releases": ["0.10.0", "0.9.1", "0.9.0"], "seen": "0.9.1", "card": { "version": "0.10.0", "title": "Templates", "text": "Start an issue from one." }, "list": ["0.10.0"], "earlier": ["0.9.1", "0.9.0"] },
+    { "name": "several new releases count together", "releases": ["0.10.0", "0.9.1", "0.9.0", "0.8.0"], "seen": "0.8.0", "card": { "version": "0.10.0", "title": "Templates", "text": "and 2 more changes" }, "list": ["0.10.0", "0.9.1", "0.9.0"], "earlier": ["0.8.0"] },
+    { "name": "the headline is from the newest release with changes", "releases": ["0.9.1", "0.9.0", "0.8.0"], "seen": "0.8.0", "card": { "version": "0.9.0", "title": "Saved views", "text": "and 1 more change" }, "list": ["0.9.1", "0.9.0"], "earlier": ["0.8.0"] },
+    { "name": "only fixes raises no card, and is in the list", "releases": ["0.9.1", "0.9.0"], "seen": "0.9.0", "card": null, "list": ["0.9.1"], "earlier": ["0.9.0"] },
+    { "name": "no mark on a device with a session: the newest only", "releases": ["0.9.0", "0.8.0"], "seen": null, "card": { "version": "0.9.0", "title": "Saved views", "text": "and 1 more change" }, "list": ["0.9.0"], "earlier": ["0.8.0"] },
+    { "name": "no mark and the newest is only fixes", "releases": ["0.9.1", "0.9.0"], "seen": null, "card": null, "list": ["0.9.1"], "earlier": ["0.9.0"] },
+    { "name": "back to an older version", "releases": ["0.8.0"], "seen": "0.9.0", "card": null, "list": ["0.8.0"], "earlier": [] },
+    { "name": "an empty list", "releases": [], "seen": null, "card": null, "list": [], "earlier": [] }
+  ]
+}

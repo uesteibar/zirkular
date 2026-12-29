@@ -6,9 +6,9 @@ on:
   push:
     branches: [main]
     tags: ["desktop-*"]
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "tools/changelog.sh", "tools/test_changelog.sh", ".github/workflows/desktop.yml"]
   pull_request:
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "tools/changelog.sh", "tools/test_changelog.sh", ".github/workflows/desktop.yml"]
 
 permissions:
   contents: read
@@ -32,6 +32,15 @@ jobs:
       - run: just desktop-test
       - run: just desktop-lint-mac
       - run: just desktop-build
+      # The test of desktop/src/links.js runs in the web's test runner. ci.yml skips a change to
+      # desktop/ alone, so it runs here too.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npx vitest run src/desktopLinks.test.ts
+        working-directory: web
 
   # A signed, notarized Mac app on a GitHub Release, with the files its updater reads. The version
   # comes from the tag (desktop-v1.2.3 -> 1.2.3).
@@ -121,6 +130,7 @@ jobs:
           cp target/release/bundle/macos/Zirkular.app.tar.gz "$RUNNER_TEMP/assets/$ARCHIVE"
           cp target/release/bundle/macos/Zirkular.app.tar.gz.sig "$RUNNER_TEMP/assets/$ARCHIVE.sig"
           release/release.sh latest-json "$VERSION" "$RUNNER_TEMP/assets/$ARCHIVE.sig" > "$RUNNER_TEMP/assets/latest.json"
+          release/release.sh notes "$VERSION" > "$RUNNER_TEMP/notes.md"
       - name: Verify what will be published
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
@@ -145,4 +155,4 @@ jobs:
             "$RUNNER_TEMP/assets/$ARCHIVE.sig" \
             "$RUNNER_TEMP/assets/latest.json" \
             --verify-tag --latest --title "Zirkular for Mac $VERSION" \
-            --notes "Zirkular for Mac $VERSION, for Apple silicon. Download the dmg; an installed app updates itself."
+            --notes-file "$RUNNER_TEMP/notes.md"

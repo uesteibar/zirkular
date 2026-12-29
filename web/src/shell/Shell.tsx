@@ -24,6 +24,8 @@ import { offerRestore } from './deletedWorkspace'
 import { TransferHost } from './TransferDialog'
 import { UpdateCardHost } from './UpdateNotice'
 import { closeUpdate } from './useUpdate'
+import { closeWhatsNew } from './useWhatsNew'
+import { WhatsNewHost } from './WhatsNew'
 import { MoveHost } from './MoveDialog'
 import { NewWorkspaceDialog } from './WorkspaceDialogs'
 import { Sidebar, Tabbar } from './Sidebar'
@@ -76,6 +78,7 @@ export function Shell() {
     closeDuePicker()
     closeRepeat()
     closeUpdate()
+    closeWhatsNew()
   }, [pathname])
 
   // The page of a deleted workspace is gone with it, so the one that opens next offers the Undo.
@@ -111,6 +114,7 @@ export function Shell() {
       <CloseHost />
       <WaitingHost />
       <UpdateCardHost />
+      <WhatsNewHost />
       <DuePickerHost />
       <RepeatPickerHost />
       <ContextMenuHost />

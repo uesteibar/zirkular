@@ -4,10 +4,11 @@
  * apart, so an app that does not offer it leaves the page as it is in a browser.
  */
 import { create } from 'zustand'
+import type { Release } from '../api'
 import { invoker } from '../push/desktop'
 
-/** What the app sets before any script of the page. Matches desktop/src. */
-type Offer = { topBar?: number; os: Os; fullscreen: boolean }
+/** What the app sets before any script of the page. Matches desktop/src. An older app gives no `releases`. */
+type Offer = { topBar?: number; os: Os; fullscreen: boolean; releases?: Release[] }
 type Os = 'mac' | 'linux'
 
 export type AppWindow = {
@@ -30,6 +31,12 @@ const DRAG_PX = 3
 const CONTROLS = 'button, a, input'
 
 const offer = () => (window as Window & { __ZIRKULAR_APP__?: Offer }).__ZIRKULAR_APP__
+
+/** The releases of the Mac app that this page is in, newest first. The Linux app gives a list too, which is not its own. */
+export function macReleases(): Release[] {
+  const app = offer()
+  return app?.os === 'mac' ? (app.releases ?? []) : []
+}
 
 export const useAppWindow = create<AppWindow>(() => ({ os: null, topBar: false, fullscreen: false }))
 

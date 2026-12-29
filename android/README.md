@@ -111,6 +111,24 @@ and then tells the server the relay endpoint and its public key (`PUT /api/devic
   registers, `PUSH_DELIVER` takes the sealed `data.p` of a push:
   `adb shell am broadcast -a com.uesteibar.zirkular.debug.PUSH_DELIVER -n com.uesteibar.zirkular.debug/com.uesteibar.zirkular.push.DebugPushReceiver --es p <base64url>`.
 
+## Updates and what is new
+
+- **What is new** (`releases/News.kt`): the APK carries [`changelog.json`](changelog.json). After an update, a card over
+  the pill names the first change until it is opened or dismissed, and *What's new* in the menu always opens the list.
+  The rules are the web's (`web/src/shell/news.ts`), held to the same cases in `parity/whats-new.json`. What was seen is
+  kept per phone, and a sign-in marks all of it as seen.
+- **A newer version** (`releases/AppUpdates.kt`): a release build reads `android.json`
+  ([docs/deploy.md](../docs/deploy.md#the-android-app)) from GitHub when it comes to the front, at most once in 24 hours.
+  A failure counts, and is silent. The request says the app's version and nothing else. *Check for updates* on the
+  profile turns it off. A dot on the menu button and a row *Update to X* lead to the sheet.
+- **Getting it:** the APK must be an `https` address of this repository's GitHub releases. It is downloaded to
+  `cache/updates`, the one folder the file provider shares, and its size and `sha256` are checked before Android's
+  installer opens. The system always asks before it installs. Allowing installs in the system settings can end the app,
+  so the download is found again after it.
+- **Debug builds** never ask GitHub. To try an update, serve an `android.json` and an APK signed alike (build it with
+  `-PzkVersion=0.15.0`) from one folder, name it, and start the app again:
+  `adb shell am broadcast -a com.uesteibar.zirkular.debug.UPDATES -n com.uesteibar.zirkular.debug/com.uesteibar.zirkular.releases.DebugUpdateReceiver --es address http://localhost:8000/android.json --es running 0.14.0`.
+
 ## Theme and components
 
 `ui/theme` holds the tokens and `ui/components` the shared pieces. Screens use these and do not draw
@@ -215,7 +233,11 @@ follows `reducer.ts` case by case. Two things differ on purpose: the phone keeps
 ## Releases
 
 Pushing a tag `android-vX.Y.Z` makes the Android workflow build a signed release and attach it to a
-GitHub Release as `zirkular-X.Y.Z.apk`, ready for Obtainium.
+GitHub Release as `zirkular-X.Y.Z.apk`, ready for Obtainium. The newest version is also what the app offers as an update.
+
+First add the version's entry to [`changelog.json`](changelog.json) here
+([shape](../docs/deploy.md#builds-and-releases)), and have it in the tagged commit: a tag without one
+is refused, and the entry is the notes of the GitHub release.
 
 - `versionName` is `X.Y.Z`.
 - `versionCode` is `X*1_000_000 + Y*1_000 + Z`, so it grows with every release while Y and Z stay

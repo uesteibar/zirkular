@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # The parts of the Mac release job that need no Mac. Tests: test.sh. macOS still ships bash 3.2.
+# A release wants its entry in desktop/changelog.json.
 set -euo pipefail
+
+desktop="$(cd "$(dirname "$0")/.." && pwd)"
+
+# entry <notes|text> <version>: what that release brings, from the Mac app's changelog.
+entry() {
+    "$desktop/../tools/changelog.sh" "$1" "$desktop/changelog.json" "$2"
+}
 
 error() {
     echo "::error::$1" >&2
@@ -25,6 +33,8 @@ plan() {
     shape="^desktop-v($number\.$number\.$number)\$"
     [[ "$tag" =~ $shape ]] || fail "The tag must look like desktop-v1.2.3, got $tag"
     local version="${BASH_REMATCH[1]}"
+    # The first step of the release job: a tag with no entry stops it here.
+    entry text "$version" >/dev/null
     echo "VERSION=$version"
     echo "DMG=Zirkular-$version-arm64.dmg"
     echo "ARCHIVE=$(archive_name "$version")"
@@ -42,12 +52,23 @@ require() {
     return "$missing"
 }
 
-# latest-json <version> <signature file>: what the updater of an installed app reads.
+# notes <version>: the notes of the GitHub release.
+notes() {
+    local entry
+    entry=$(entry notes "$1")
+    printf '%s\n\n%s\n' "$entry" \
+        "Zirkular for Mac $1, for Apple silicon. Download the dmg; an installed app updates itself."
+}
+
+# latest-json <version> <signature file>: what the updater of an installed app reads. Its notes are
+# the text of the app's update dialog.
 latest_json() {
-    local version="$1" signature="$2"
+    local version="$1" signature="$2" text
     [ -s "$signature" ] || fail "No signature in $signature"
-    jq -n --arg version "$version" --arg signature "$(cat "$signature")" --arg url "$(archive_url "$version")" \
-        '{version: $version, platforms: {"darwin-aarch64": {signature: $signature, url: $url}}}'
+    text=$(entry text "$version")
+    jq -n --arg version "$version" --arg notes "$text" --arg signature "$(cat "$signature")" \
+        --arg url "$(archive_url "$version")" \
+        '{version: $version, notes: $notes, platforms: {"darwin-aarch64": {signature: $signature, url: $url}}}'
 }
 
 # check-latest <version> <latest.json>: it offers that version, from that tag.
@@ -77,6 +98,7 @@ shift || true
 case "$command" in
 plan) plan "$@" ;;
 require) require "$@" ;;
+notes) notes "$@" ;;
 latest-json) latest_json "$@" ;;
 check-latest) check_latest "$@" ;;
 check-signature) check_signature "$@" ;;

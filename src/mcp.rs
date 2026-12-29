@@ -789,6 +789,10 @@ where
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct NoArgs {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MoveIssueArgs {
     /// The issue key, for example `ZIR-12`.
     key: String,
@@ -941,6 +945,19 @@ struct ConnectArgs {
 
 #[tool_router]
 impl Zirkular {
+    #[tool(
+        description = "What is new in Zirkular: this server's releases, newest first, `{releases: [{version, date, changes: [{title, text}], fixes}]}`; `fixes: true`: bug fixes too. Read it when someone asks what is new or changed.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_changelog(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(Checked(NoArgs {})): Parameters<Checked<NoArgs>>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.rest(&ctx, Method::GET, "/api/changelog".into(), None)
+            .await
+    }
+
     #[tool(
         description = "Your `workspaces`, and the projects, members and labels of your only one or the named one. `me` is your member id. `project` adds its epics and saved views (a view's issues: `list_issues` with `view`). Ids for `assignee_id`, `ask_human.to`, `@{id}`.",
         annotations(read_only_hint = true, open_world_hint = false)

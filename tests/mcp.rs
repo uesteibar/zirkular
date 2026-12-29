@@ -17,7 +17,7 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 32] = [
+const MEMBER_TOOLS: [(&str, &str); 33] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
@@ -33,6 +33,7 @@ const MEMBER_TOOLS: [(&str, &str); 32] = [
     ("update_view", "workspace"),
     ("delete_view", "workspace"),
     ("restore_view", "workspace"),
+    ("get_changelog", "workspace"),
     ("list_issues", "issues"),
     ("get_issue", "issues"),
     ("create_issue", "issues"),
@@ -53,7 +54,8 @@ const MEMBER_TOOLS: [(&str, &str); 32] = [
 ];
 /// The one tool for a caller with no credentials.
 const CONNECT_TOOL: &str = "connect_agent";
-const READ_TOOLS: [&str; 7] = [
+const READ_TOOLS: [&str; 8] = [
+    "get_changelog",
     "get_workspace",
     "list_issues",
     "get_issue",
@@ -1290,6 +1292,8 @@ async fn the_tour_calls_every_tool_the_server_lists() {
     assert_eq!(happened["events"][0]["kind"], "project.created");
     let pulse = tour.ok(&forge, "get_pulse", json!({})).await;
     assert_eq!(pulse["period"]["id"], "24h");
+    let new = tour.ok(&forge, "get_changelog", json!({})).await;
+    assert!(new["releases"].is_array(), "{new}");
     let asked = tour
         .ok(
             &forge,
@@ -5599,4 +5603,23 @@ async fn a_view_sent_in_another_shape_is_taken_or_answered_with_a_right_one() {
         let message = refused.json["error"]["message"].as_str().unwrap();
         assert!(message.contains(r#""op":"is_not""#), "{message}");
     }
+}
+
+#[tokio::test]
+async fn every_member_reads_the_servers_changelog_over_rest_and_mcp() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    let file: Value = serde_json::from_str(include_str!("../changelog.json")).unwrap();
+
+    for who in [&ana, &forge] {
+        let (status, by_rest) = server.rest(who, "GET", "/api/changelog", None).await;
+        assert_eq!(status, StatusCode::OK, "{by_rest}");
+        assert_eq!(by_rest, file);
+        assert_eq!(server.ok(who, "get_changelog", json!({})).await, file);
+    }
+    let (status, refused) = server
+        .rest(&Credential::None, "GET", "/api/changelog", None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused}");
 }
