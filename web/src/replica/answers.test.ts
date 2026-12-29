@@ -12,7 +12,7 @@ import { uploadFile } from './fileActions'
 import * as idb from './idb'
 import { createRecurrence } from './recurrenceActions'
 import { applyEvents } from './reducer'
-import { commit, localEvent, receiveEvents, TURN_LIMIT_MS, useReplica } from './store'
+import { commit, localEvent, receiveEvents, useReplica, wipeReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
 
 const event = (seq: number, kind: string, key: string | null, payload: object, actor = 'ane'): LogEvent => ({ seq, at: seq, actor, kind, issue_key: key, payload })
@@ -30,12 +30,6 @@ const status = (number: number) => view().issues[`ZIR-${number}`]?.status
 /** How often the issue's history says it was made. */
 const creations = (number: number) => view().history[`ZIR-${number}`]!.filter((e) => e.kind === 'issue.created').length
 
-/** A move waits its turn behind the writes of ZIR-1 that earlier cases left without an answer. */
-const inTurnOfZir1 = async (moving: Promise<void>) => {
-  await vi.advanceTimersByTimeAsync(TURN_LIMIT_MS)
-  await moving
-}
-
 /** The next create answers with these events. */
 const answers = (events: LogEvent[]) =>
   vi.spyOn(api, 'createIssue').mockResolvedValueOnce({ issue: { key: events[0]!.issue_key }, events } as never)
@@ -44,7 +38,9 @@ const create = (seq: number, number: number, titled: string) => {
   return createIssue({ project_id: 'p1', title: titled } as never)
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  // An earlier case's write that never got its answer would hold the next move of the same issue.
+  await wipeReplica()
   vi.useFakeTimers()
   const base = applyEvents(EMPTY_REPLICA, [project, first])
   useReplica.setState({ base, view: base, held: [], overlays: [], phase: 'ready' })
@@ -165,12 +161,12 @@ describe('the other writes that answer with events', () => {
     }],
     ['a move to another project', () => {
       moves([event(9, 'issue.deleted', 'ZIR-1', {})])
-      return inTurnOfZir1(moveNow('ZIR-1', 'p2'))
+      return moveNow('ZIR-1', 'p2')
     }],
     ['the Undo of a move', async () => {
       moves([])
       vi.spyOn(api, 'restoreIssue').mockResolvedValue(answered([event(9, 'issue.deleted', 'OPS-1', {})], {}))
-      await inTurnOfZir1(moveNow('ZIR-1', 'p2'))
+      await moveNow('ZIR-1', 'p2')
       lastToast()!.undo!()
       await vi.advanceTimersByTimeAsync(0)
     }],
