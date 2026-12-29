@@ -191,7 +191,14 @@ async function moveThen(key: string, move: MoveBody, patch?: IssuePatch | null, 
   return { ...patched, events: [...moved.events, ...patched.events] }
 }
 
-export async function updateIssue(key: string, p: IssuePatch, dueAt: number | null = null): Promise<boolean> {
+/** Says what an agent does with an issue that it just got. */
+function sayAssigned(id: string | null | undefined) {
+  const to = id && view().members[id]
+  if (to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
+}
+
+/** `quiet`: the caller says itself what an assignment means. */
+export async function updateIssue(key: string, p: IssuePatch, dueAt: number | null = null, { quiet = false } = {}): Promise<boolean> {
   const issue = view().issues[key]
   if (!issue) return false
   if (refusedAsOwned(issue, p.status)) return false
@@ -205,8 +212,7 @@ export async function updateIssue(key: string, p: IssuePatch, dueAt: number | nu
   const local = d.status ? arrival(key, d, topRanks(view(), [issue], p.status!)[0]!) : [localEvent(me(), KIND.issueUpdated, key, d)]
   const ok = await commit(local, () => api.updateIssue(key, p))
   if (ok && p.note !== undefined) offerBack(key, place)
-  const to = p.assignee_id && view().members[p.assignee_id]
-  if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
+  if (ok && !quiet) sayAssigned(p.assignee_id)
   return ok
 }
 
@@ -561,8 +567,7 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
   const ok = await commit(local, send, false, { names: [plan.move?.before, plan.move?.after] })
   // One message for one drop: the one with the Undo.
   if (ok && note !== undefined) return offerBack(key, place, laneOf(issue, patch)), true
-  const to = plan.patch?.assignee_id && view().members[plan.patch.assignee_id]
-  if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
+  if (ok) sayAssigned(plan.patch?.assignee_id)
   return ok
 }
 

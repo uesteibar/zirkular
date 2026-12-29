@@ -8,6 +8,7 @@ import { receiveEvents, useReplica } from '../../replica/store'
 import { type LogEvent } from '../../replica/types'
 import { useSession } from '../../session'
 import { useMenu, type MenuConfig } from '../../ui/menu'
+import { useToast } from '../../ui/toast'
 import { useUi } from '../../ui/state'
 import { GetStarted } from '../GetStarted'
 import { useGlobalKeys } from '../keys'
@@ -398,6 +399,7 @@ describe('the person who sets it up', () => {
       ['BIKE-2', { assignee_id: 'a1' }],
       ['BIKE-3', { assignee_id: 'a1' }],
     ])
+    expect(useToast.getState().toasts).toEqual([])
     await sees([...NEW, 'bike_first', 'lark', 'setup', 'given'])
     expect(panel()).toBeNull()
     expect(now()).toBe('Should Lark pick up issues on its own?')

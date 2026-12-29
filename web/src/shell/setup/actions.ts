@@ -67,8 +67,9 @@ export function addIssue(project: string, title: string): Promise<boolean> {
   return added
 }
 
+/** The step says what happens next, so the app does not. */
 export async function giveIssues({ written, agent }: SetUp): Promise<void> {
-  for (const { key } of written) if (!(await updateIssue(key, { assignee_id: agent!.id }))) return
+  for (const { key } of written) if (!(await updateIssue(key, { assignee_id: agent!.id }, null, { quiet: true }))) return
 }
 
 /** The four steps are done and read. */
