@@ -34,8 +34,9 @@ export function onEscapeWhenTop<E extends { key: string }>(isTop: () => boolean,
 }
 
 /**
- * Closes the dialog on Escape, unless a layer over it or an earlier listener already took the key. A dialog opened
- * over another (the palette over New issue) takes the key first; the one under it keeps it.
+ * Closes the dialog on Escape, unless a layer is over it. A layer that takes the key stops it there, so the dialog under
+ * it never sees it once that layer is gone. A key that a field inside the dialog prevented still closes it: the text
+ * editor prevents Escape to select a block.
  */
 export function useEscape(close: () => void) {
   const isTop = useEscapeLayer()
@@ -43,7 +44,7 @@ export function useEscape(close: () => void) {
   latest.current = close
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || !isTop()) return
+      if (e.key !== 'Escape' || !isTop()) return
       e.preventDefault()
       latest.current()
     }

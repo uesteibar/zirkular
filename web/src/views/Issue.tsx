@@ -412,8 +412,8 @@ function CommentCard({ ev }: { ev: LogEvent }) {
 }
 
 /**
- * Opens a request and shows its title at the top of the page. A request inside a bundle is opened and scrolled to by the
- * bundle. A request that is not on the page yet (its history still loads) opens on its own page.
+ * Opens a request and brings it into view, its title as far up as the page scrolls. A request inside a bundle is opened
+ * and scrolled to by the bundle. A request that is not on the page yet (its history still loads) opens on its own page.
  */
 export function jumpToRequest(id: string, navigate: (to: string) => void) {
   const el = document.getElementById(`req-${id}`)

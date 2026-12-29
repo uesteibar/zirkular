@@ -47,15 +47,15 @@ describe('useEscape', () => {
     expect(closed).toEqual(['over', 'under'])
   })
 
-  it('leaves a key that a layer already took (prevented) to that layer', () => {
+  // The description editor prevents Escape (it selects the block): the dialog around it still closes.
+  it('closes on a key that a field inside the dialog prevented', () => {
     const closed = vi.fn()
-    const took = (e: KeyboardEvent) => e.preventDefault()
-    document.addEventListener('keydown', took)
     mount(<Layer name="dialog" onClose={closed} />)
+    const field = host.appendChild(document.createElement('textarea'))
+    field.addEventListener('keydown', (e) => e.preventDefault())
 
-    escape()
-    document.removeEventListener('keydown', took)
-    expect(closed).not.toHaveBeenCalled()
+    act(() => void field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(closed).toHaveBeenCalledWith('dialog')
   })
 })
 

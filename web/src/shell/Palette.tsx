@@ -164,6 +164,8 @@ export function Palette() {
 
   const onEscape = onEscapeWhenTop(isTop, (e: React.KeyboardEvent) => {
     e.preventDefault()
+    // The palette is gone by the time the key reaches the document: the dialog under it must not get it.
+    e.stopPropagation()
     close()
   })
   const onKeyDown = (e: React.KeyboardEvent) => {
