@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import type { MenuConfig } from '../ui/menu'
 import { chordLabel, type ChordKind } from './propertyChords'
 import { useChordKeys } from './useChordKeys'
@@ -10,11 +11,9 @@ export function chipTitle(kind: string, mac: boolean, holds?: string): string | 
   return name && `${holds || name} (${chordLabel(kind as ChordKind, mac)})`
 }
 
-/** The property chords of the New issue dialog, wherever the focus is in it. */
-export function useNewIssueChords(
-  modal: { current: Element | null },
-  open: (kind: ChordKind, anchor: Element, extra: Partial<MenuConfig>) => void,
-) {
+/** The property chords of the New issue dialog, wherever the focus is in it. The ref goes on the dialog. */
+export function useNewIssueChords(open: (kind: ChordKind, anchor: Element, extra: Partial<MenuConfig>) => void) {
+  const modal = useRef<HTMLDivElement>(null)
   /** The last one: after the labels picked, the chip that adds another. None: a recurring draft has no status. */
   const chipOf = (kind: ChordKind) => [...(modal.current?.querySelectorAll(`[data-menu="ni-${kind}"]`) ?? [])].at(-1)
   useChordKeys(() => ({
@@ -24,4 +23,5 @@ export function useNewIssueChords(
     offered: (kind) => !!chipOf(kind),
     open: (kind, extra) => open(kind, chipOf(kind)!, extra),
   }))
+  return modal
 }

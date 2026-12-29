@@ -18,6 +18,26 @@ export type ChordHost = {
   open: (kind: ChordKind, extra: Pick<MenuConfig, 'shortcut' | 'onClose'>) => void
 }
 
+/** One key, for the page or dialog that `host` describes. */
+function onChordKey(e: KeyboardEvent, host: (target: Element | null) => ChordHost) {
+  const mac = onMac()
+  const kind = chordOf(e, mac)
+  if (!kind) return
+  const at = e.target instanceof Element ? e.target : null
+  const { inScope, own, sigOf, offered, open } = host(at)
+  const menu = useMenu.getState().menu
+  const showing = showingKind(menu?.sig, sigOf)
+  const covered = [...document.querySelectorAll(ON_TOP)].some((el) => el !== own)
+  const action = chordAction(kind, { inScope, covered, again: e.repeat || e.isComposing, showing, offered: offered(kind) })
+  if (action === 'leave') return
+  e.preventDefault()
+  e.stopPropagation()
+  if (action === 'hold') return
+  // From one picker to the next, the way back stays the one of the first.
+  const from = document.activeElement
+  open(kind, { shortcut: chordLabel(kind, mac), onClose: showing ? menu!.onClose : () => giveBack(from) })
+}
+
 /**
  * The property chords of one page or dialog. They are read before the text field gets the key, so that ⌘E
  * makes no inline code where it opens the epics.
@@ -26,24 +46,7 @@ export function useChordKeys(host: (target: Element | null) => ChordHost) {
   const now = useRef(host)
   now.current = host
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mac = onMac()
-      const kind = chordOf(e, mac)
-      if (!kind) return
-      const at = e.target instanceof Element ? e.target : null
-      const { inScope, own, sigOf, offered, open } = now.current(at)
-      const menu = useMenu.getState().menu
-      const showing = showingKind(menu?.sig, sigOf)
-      const covered = [...document.querySelectorAll(ON_TOP)].some((el) => el !== own)
-      const action = chordAction(kind, { inScope, covered, again: e.repeat || e.isComposing, showing, offered: offered(kind) })
-      if (action === 'leave') return
-      e.preventDefault()
-      e.stopPropagation()
-      if (action === 'hold') return
-      // From one picker to the next, the way back stays the one of the first.
-      const from = document.activeElement
-      open(kind, { shortcut: chordLabel(kind, mac), onClose: showing ? menu!.onClose : () => giveBack(from) })
-    }
+    const onKey = (e: KeyboardEvent) => onChordKey(e, now.current)
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   }, [])

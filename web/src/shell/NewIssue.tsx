@@ -407,8 +407,7 @@ function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /
     }
     openMenu(anchor, { ...cfg[kind], ...extra })
   }
-  const modal = useRef<HTMLDivElement>(null)
-  useNewIssueChords(modal, open)
+  const modal = useNewIssueChords(open)
 
   const project = view.projects[draft.project]
   const epic = draft.epic ? view.epics[draft.epic] : undefined
