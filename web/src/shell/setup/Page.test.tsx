@@ -11,6 +11,8 @@ import { Tabbar } from '../Sidebar'
 import { markKey } from '../useGetStarted'
 import { useToast } from '../../ui/toast'
 import { useWorkspaces } from '../workspaces'
+import { keep } from './device'
+import { list } from './parity'
 import { SetUpHost } from './SetUp'
 import { ADDED, ASKED, CODE_MS, DONE, IN, NEW, SENT, TOO_LONG_MS, YES, board, sees, stage, useHome, wait } from './stage'
 
@@ -388,6 +390,18 @@ describe('the steps, to the end', () => {
     if (press) await click(press)
     await reload()
     expect(heading()).toBe(title)
+  })
+
+  it.each(list.cases)('is at the same step after a reload: $name', async (c) => {
+    if (c.now) vi.setSystemTime(c.now)
+    board(c.board)
+    keep(c.way ? { way: c.way } : {})
+    const steps = () => [heading(), ...[...page()!.querySelectorAll('.su-page-steps > li')].map((li) => li.className)]
+    await mount()
+    const before = steps()
+    expect(before[0]).toBeTruthy()
+    await reload()
+    expect(steps()).toEqual(before)
   })
 })
 
