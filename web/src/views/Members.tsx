@@ -13,12 +13,13 @@ import { RemoveMemberDialog } from '../shell/WorkspaceDialogs'
 import { useWorkspace } from '../shell/workspaces'
 import { Icon } from '../ui/icons'
 import { Av, AvById, useMember } from '../ui/people'
-import { useUi } from '../ui/state'
+import { usePhone, useUi } from '../ui/state'
 import { rel, useNow } from '../ui/time'
 import { AvatarPicker } from './AvatarPicker'
 import { Devices } from './Devices'
 import { NotFound } from './NotFound'
 import { NotificationsSection } from './Notifications'
+import { ShortcutsSection } from './ShortcutsSection'
 import { kindOf } from './decision/kind'
 
 function MemberRow({ m }: { m: MemberT }) {
@@ -104,6 +105,7 @@ export function Member() {
   const navigate = useNavigate()
   const me = useSession((s) => s.member!.id)
   const p = useMember(id)
+  const phone = usePhone()
   const reqs = useReplica(
     useShallow((s) =>
       Object.values(s.view.requests).filter(
@@ -189,6 +191,7 @@ export function Member() {
               <Devices />
             </ScrollSection>
           )}
+          {p.id === me && !phone && <ShortcutsSection />}
           {p.id === me && (
             <div className="danger-zone">
               <div>
