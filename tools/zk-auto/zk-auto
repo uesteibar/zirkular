@@ -99,10 +99,12 @@ Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error.
 """
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -133,6 +135,7 @@ ADAPTERS = Path(__file__).resolve().parent / "adapters"
 DEFAULT_HARNESS = HARNESSES[0]
 HERMES_ENV = "ZK_AUTO_HERMES"  # what the old --hermes option sets, for the default adapter
 VERB_TIMEOUT = {"describe": 60, "sessions": 60, "where": 60, "archive": 120}  # seconds; `run` has none
+DRAIN_SECONDS = 10  # what an adapter leaves running can go on printing on its stdout
 EXIT_UNSUPPORTED = 2  # an adapter that does not know the verb or the contract version
 ENDED, ASKING, USAGE_LIMIT, FAILED = OUTCOMES = ("ended", "asking", "usage_limit", "failed")
 HARNESS_LOG = "harness.log"  # in an issue folder: what the adapter printed during its turns
@@ -150,6 +153,9 @@ FALLBACK_FILE, FALLBACK_LOCK = "fallback.json", "fallback.lock"  # in the state 
 RETRY_DROP_STATUSES = ("done", "canceled", "backlog")
 FIRST_WORKSPACE_FILE = "first-workspace"  # in the state dir: whose old `KEY` names are (first_workspace)
 FEED_CURSOR_FILE = "feed.cursor"  # in the state dir: how far the feed is read
+RUN_LOCK = "run.lock"  # in the folder SLUG/KEY of an issue: held by its `_run` for as long as that lives
+RUNS_LOCK = "runs.lock"  # in the state dir: held while a run lock is taken or looked at
+PASS_LOCK = "pass.lock"  # in the state dir: held during a pass
 FAILED_FILE, FAILED_LOCK = "failed.json", "failed.lock"  # in an issue folder: the wait after a failed turn
 # What the server adds to the feed after an edit that is there already: not a second change by a person.
 FOLLOW_UP_KINDS = ("issue.text_settled",)
@@ -559,6 +565,33 @@ def command_words(flag, command):
     return words
 
 
+def kill_group(proc):
+    """Kill ``proc``, which leads its own process group, and all it started there."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):  # a Mac refuses it when all have ended
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
+def lines_until_exit(child):
+    """The lines ``child`` prints until it exits. Not until its stdout closes: what it leaves running in
+    the background may hold that open for days."""
+    fd, rest, deadline = child.stdout.fileno(), b"", None
+    while deadline is None or time.monotonic() < deadline:
+        over = child.poll() is not None  # first: all it printed is in the pipe by then
+        if over and deadline is None:
+            deadline = time.monotonic() + DRAIN_SECONDS
+        if not select.select([fd], [], [], 0 if over else 1)[0]:
+            if over:
+                break
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        *lines, rest = (rest + chunk).split(b"\n")
+        yield from (line + b"\n" for line in lines)
+    if rest:
+        yield rest
+
+
 class Harness:
     """The agent harness, behind its adapter: `CMD <verb>`, JSON on stdin, JSON on stdout.
     README.md, "Harness adapters", is the contract."""
@@ -590,7 +623,7 @@ class Harness:
         try:
             out, err = proc.communicate(self._request(**fields), timeout=VERB_TIMEOUT[verb])
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            kill_group(proc)
             proc.communicate()
             raise HarnessError(f"harness adapter {self.command}: '{verb}' took longer than {VERB_TIMEOUT[verb]} s") from None
         said = err.strip().splitlines()
@@ -663,7 +696,7 @@ class Harness:
             except OSError as e:
                 return None, {"outcome": FAILED, "reason": f"cannot run the harness adapter {self.command}: {e}"}
             record = None
-            for line in child.stdout:
+            for line in lines_until_exit(child):
                 out.write(line)
                 out.flush()
                 if not line.strip():
@@ -693,26 +726,54 @@ class Harness:
 
 # ---- passes ----------------------------------------------------------------
 
+@contextlib.contextmanager
+def locked(path):
+    """Hold the lock file ``path``, after a wait for whoever holds it."""
+    with open(path, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def try_lock(path):
+    """The lock file ``path``, open and held, or None when someone else holds it.
+
+    The lock belongs to the open file. It ends when the last process that has the file open closes it
+    or dies, so it never outlives them, and a file that is left over means nothing."""
+    lock = open(path, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    return lock
+
+
+@contextlib.contextmanager
+def run_lock(args, ref):
+    """Hold the lock that says a session of ``ref`` runs. Gives None when one runs already."""
+    path = args.state_dir / ref / RUN_LOCK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with locked(args.state_dir / RUNS_LOCK):  # else a look of `live_runs` could pass for a session
+        lock = try_lock(path)
+    with lock or contextlib.nullcontext():
+        yield lock
+
+
+def is_held(path):
+    lock = try_lock(path)
+    if lock:
+        lock.close()
+    return lock is None
+
+
 def live_runs(args):
-    """Refs whose detached ``_run`` (and so its harness turn) is still alive, read from /proc; a run
-    started before workspaces gives the bare key.
+    """Refs of the issues whose detached ``_run`` (and so its harness turn) is still alive.
 
     A run belongs to this watcher when it has the same --state-dir. Works across watcher restarts
-    and for runs started by hand; zombies have an empty cmdline and never match."""
-    keys = set()
-    for d in Path("/proc").iterdir():
-        if not d.name.isdigit() or int(d.name) == os.getpid():
-            continue
-        try:
-            argv = (d / "cmdline").read_bytes().decode(errors="replace").split("\0")
-        except OSError:
-            continue
-        argv = [a for a in argv if a]
-        if (len(argv) >= 3 and argv[-2] == "_run" and any(os.path.basename(a) == "zk-auto" for a in argv)
-                and "--state-dir" in argv[:-2]
-                and os.path.realpath(argv[argv.index("--state-dir") + 1]) == os.path.realpath(args.state_dir)):
-            keys.add(argv[-1])
-    return keys
+    and for runs started by hand."""
+    with locked(args.state_dir / RUNS_LOCK):
+        return {path.parent.relative_to(args.state_dir).as_posix()
+                for path in args.state_dir.glob(f"*/*/{RUN_LOCK}") if is_held(path)}
 
 
 def title(args, issue):
@@ -818,18 +879,26 @@ def save_prompt(run_dir, prompt, tag=""):
 
 
 def spawn(args, issue, prompt):
-    """Write the turn's prompt, then run the harness for ``issue`` in a detached ``_run``."""
-    run_dir = args.state_dir / issue.name
-    run_dir.mkdir(parents=True, exist_ok=True)
-    save_prompt(run_dir, prompt)
-    seen = read_json(args.state_dir / FEED_CURSOR_FILE, None)
-    since = [] if seen is None else ["--feed-seen", str(seen)]
-    with open(run_dir / "zk-auto.log", "ab") as out:
-        child = subprocess.Popen(
-            [sys.executable, os.path.abspath(__file__), *passthrough(args), "--session-name", issue.name,
-             *since, "_run", issue.ref],
-            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-    return child.pid
+    """Write the turn's prompt, then run the harness for ``issue`` in a detached ``_run``. Returns its
+    pid, or None when a session of the issue runs already.
+
+    The run inherits its lock, held: no pass can miss it between here and its first line."""
+    with run_lock(args, issue.ref) as lock:
+        if not lock:
+            log(f"{issue.ref}: a session of it runs already; not started again")
+            return None
+        run_dir = args.state_dir / issue.name
+        run_dir.mkdir(parents=True, exist_ok=True)
+        save_prompt(run_dir, prompt)
+        seen = read_json(args.state_dir / FEED_CURSOR_FILE, None)
+        since = [] if seen is None else ["--feed-seen", str(seen)]
+        with open(run_dir / "zk-auto.log", "ab") as out:
+            child = subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), *passthrough(args), "--session-name", issue.name,
+                 *since, "--lock-fd", str(lock.fileno()), "_run", issue.ref],
+                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                pass_fds=[lock.fileno()])
+        return child.pid
 
 
 def router_input(issue, project_name):
@@ -856,7 +925,7 @@ def route_issue(args, issue, project_name):
     try:
         out, err = proc.communicate(json.dumps(router_input(issue, project_name)), timeout=ROUTER_TIMEOUT)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        kill_group(proc)
         proc.communicate()
         return {}, f"router timed out after {ROUTER_TIMEOUT} s"
     except OSError as e:  # the router closed stdin without reading it
@@ -908,6 +977,8 @@ def start(args, board, issue, info, names):
         raise
     project = names.get((issue.workspace, project_key(issue.key)), project_key(issue.key))
     pid = spawn(args, issue, render_prompt(args, board, issue, info, project))
+    if pid is None:
+        return False
     log(f"{issue.ref}: claimed as {issue.session}; session '{title(args, issue)}' starting (pid {pid}, "
         f"log {args.state_dir / issue.name / HARNESS_LOG})")
     return True
@@ -1006,6 +1077,8 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
 def wake(args, board, issue, lines):
     """Resume the idle session of ``issue`` with the pending events, then clear them."""
     pid = spawn(args, issue, render_news(args, board, WAKE_PROMPT, issue, lines))
+    if pid is None:
+        return False
     (args.state_dir / issue.name / "pending.json").unlink(missing_ok=True)
     log(f"{issue.ref}: {len(lines)} event(s) while idle; resuming session '{title(args, issue)}' (pid {pid})")
     return True
@@ -1014,6 +1087,8 @@ def wake(args, board, issue, lines):
 def answer_mention(args, board, issue, entries):
     """Start or resume the session of ``issue`` to answer the pending mentions, then clear them."""
     pid = spawn(args, issue, render_news(args, board, MENTION_PROMPT, issue, [e["line"] for e in entries]))
+    if pid is None:
+        return False
     (args.state_dir / issue.name / "pending.json").unlink(missing_ok=True)
     log(f"{issue.ref}: {len(entries)} mention(s) to answer; session '{title(args, issue)}' (pid {pid})")
     return True
@@ -1417,6 +1492,8 @@ def run_again(args, board, issue, lines):
     if lines:
         prompt += RETRY_NEWS.format(key=issue.key, digest="\n".join(lines))
     pid = spawn(args, issue, prompt)
+    if pid is None:
+        return False
     for name in (RETRY_FILE, "pending.json"):
         (run_dir / name).unlink(missing_ok=True)
     log(f"{issue.ref}: running the turn again after the usage limit, {len(lines)} event(s) since (pid {pid})")
@@ -1627,11 +1704,22 @@ def fall_back(args, board, harness, issue, limited, record, worked):
     return run_replacement(args, board, harness, issue, limited)
 
 
-def run_one(args, board, harness):
-    """Detached child: run the harness for one issue; on failure, free the issue and say why."""
+def run_alone(args, board, harness):
+    """The detached child of one start, or a run started by hand: one turn, with the issue's run lock held."""
     workspace, key = split_ref(args.ref)
     workspace = workspace or first_workspace(args, board, save=False)
     issue = Issue(workspace, key, args.session_name or args.ref, "")
+    if args.lock_fd is not None:  # held since before this process began, until it ends (spawn)
+        return run_one(args, board, harness, issue)
+    with run_lock(args, issue.ref) as lock:
+        if lock:
+            return run_one(args, board, harness, issue)
+    print(f"zk-auto: a session of {issue.ref} runs already", file=sys.stderr)
+    return EXIT_LOCAL
+
+
+def run_one(args, board, harness, issue):
+    """Run the harness for one issue; on failure, free the issue and say why."""
     run_dir = args.state_dir / issue.name
     try:
         resume = harness.sessions(titles=[title(args, issue)]).get(title(args, issue))
@@ -1698,6 +1786,13 @@ def share_slots(refs, free, needs_none):
     return run, queued, free
 
 
+def pass_alone(args, board, harness):
+    """One pass, after any other one on this state folder has ended: each then reads what the one before
+    it claimed, started and delivered."""
+    with locked(args.state_dir / PASS_LOCK):
+        one_pass(args, board, harness)
+
+
 def one_pass(args, board, harness, dry=False):
     """Run again the turns that hit a usage limit, wake idle sessions that got events, then start new
     issues, within --max-running live sessions. Wake-ups go first: a person is waiting on those.
@@ -1708,8 +1803,7 @@ def one_pass(args, board, harness, dry=False):
     first = first_workspace(args, board, save=not dry)
     running, lapsed = claimed_issues(args, board, me_id, dry, now)
     waiting = board.waiting(args.project, args.status)
-    # a zk-auto run follows a turn of this session; a bare key is a run started before workspaces
-    live = {ref if split_ref(ref)[0] else issue_ref(first, ref) for ref in live_runs(args)}
+    live = live_runs(args)  # a zk-auto run follows a turn of these
     # Read once per pass, and after live_runs: a turn that ended in between has its background work here.
     sessions = harness.sessions(prefix=args.title_prefix, key_re=key_pattern(args))
     issues, claimed = {}, {}  # {ref: Issue} of all this pass touches; {ref: the server's issue}
@@ -2148,6 +2242,7 @@ def parse(argv):
         common(sub.add_parser(name), argparse.SUPPRESS)
     p.add_argument("--session-name", default=None, help=argparse.SUPPRESS)  # of `_run`: its Issue.name
     p.add_argument("--feed-seen", type=int, default=None, help=argparse.SUPPRESS)  # of `_run`: the feed at its start
+    p.add_argument("--lock-fd", type=int, default=None, help=argparse.SUPPRESS)  # of `_run`: its open run lock
     run = sub.add_parser("_run")  # internal: the detached child of one start
     run.add_argument("ref")
     args = p.parse_args(argv)
@@ -2167,6 +2262,8 @@ def main(argv=None):
         return EXIT_LOCAL
     if args.hermes:
         os.environ[HERMES_ENV] = args.hermes
+    if args.lock_fd is not None:
+        os.set_inheritable(args.lock_fd, False)  # the lock ends with this process, whatever it leaves running
     try:
         if args.command == "install":
             return install(args)
@@ -2190,18 +2287,18 @@ def main(argv=None):
         args.state_dir.mkdir(parents=True, exist_ok=True)
         board = Board(url, token)
         if args.command == "_run":
-            return run_one(args, board, harness)
+            return run_alone(args, board, harness)
         if args.command == "status":
             one_pass(args, board, harness, dry=True)
         elif args.command == "once":
-            one_pass(args, board, harness)
+            pass_alone(args, board, harness)
         else:
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
             log(f"watching {board.url} project {args.project or 'all'} every {args.interval}s "
                 f"(statuses {','.join(args.status)}, limit {args.max_running}, profile {args.profile})")
             while True:
                 try:
-                    one_pass(args, board, harness)
+                    pass_alone(args, board, harness)
                 except ApiError as e:
                     if e.status == 401:
                         raise

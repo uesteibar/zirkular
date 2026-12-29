@@ -26,6 +26,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import shutil
 import sqlite3
 import subprocess
@@ -43,6 +44,8 @@ EXIT_FAILED, EXIT_UNSUPPORTED = 1, 2
 EXE_VAR = "ZK_AUTO_HERMES"
 PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project created here
 PROJECT_LOCK = Path("cache", "zk-auto", "projects.lock")  # in the profile home: the projects are the profile's
+PS_SECONDS = 10
+DRAIN_SECONDS = 10  # what `hermes chat` leaves running can go on printing on its stdout
 EXIT_DETACHED = 3  # `hermes chat` left without the answer: the turn needs a person, or could not be sent
 
 # Hermes words a usage limit in free text (agent/turn_failure_copy.py); stream-json carries no
@@ -105,6 +108,51 @@ def usage_limit(result, now=None):
     return True, (at if at.timestamp() > now else at + timedelta(days=1)).timestamp()
 
 
+def lines_until_exit(child):
+    """The lines ``child`` prints until it exits. Not until its stdout closes: what it leaves running in
+    the background may hold that open for days."""
+    fd, rest, deadline = child.stdout.fileno(), b"", None
+    while deadline is None or time.monotonic() < deadline:
+        over = child.poll() is not None  # first: all it printed is in the pipe by then
+        if over and deadline is None:
+            deadline = time.monotonic() + DRAIN_SECONDS
+        if not select.select([fd], [], [], 0 if over else 1)[0]:
+            if over:
+                break
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        *lines, rest = (rest + chunk).split(b"\n")
+        yield from (line + b"\n" for line in lines)
+    if rest:
+        yield rest
+
+
+def exists(pid):
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except PermissionError:  # it is someone else's
+        pass
+    return True
+
+
+def running(pids):
+    """Those of ``pids`` whose process runs. One that has ended and that nobody collected yet, a zombie,
+    does not. Asked of `ps`, which every Mac and nearly every Linux has; without it a zombie counts too."""
+    try:
+        ps = subprocess.run([shutil.which("ps") or "/bin/ps", "-o", "pid=", "-o", "stat=", "-p", ",".join(map(str, pids))],
+                            capture_output=True, text=True, timeout=PS_SECONDS, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        ps = None
+    if ps is None or ps.stderr:  # a small `ps` does not know the options
+        return {pid for pid in pids if exists(pid)}
+    states = (line.split() for line in ps.stdout.splitlines())
+    return {int(pid) for pid, state, *_ in states if not state.startswith("Z")}
+
+
 class Hermes:
     PROJECT_ROW = re.compile(r"^[* ] (\S+)\s+(.+?)\s+\[\d+ folder\(s\)\]\s*$")
     SESSION_ANNOUNCE = re.compile(rb"^Session: (\S+)")
@@ -148,7 +196,7 @@ class Hermes:
             say(f"{key}: {' '.join(cmd)}")
             child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, cwd=str(workdir))
-            for line in child.stdout:
+            for line in lines_until_exit(child):
                 sys.stderr.buffer.write(line)
                 sys.stderr.buffer.flush()
                 result = result_record(line) or result
@@ -250,22 +298,23 @@ class Hermes:
 
     def _background_owners(self):
         """Ids of sessions that own a live background process that will notify them (a worker, a
-        wait): the gateway opens a turn there when it ends. Read from processes.json and /proc."""
+        wait): the gateway opens a turn there when it ends. Read from processes.json."""
         try:
             procs = json.loads((self.home() / "processes.json").read_text())
         except (OSError, ValueError):
             return set()
-        owners = set()
+        owners = {}
         for p in procs if isinstance(procs, list) else []:
             if str(p.get("notify_on_complete")).lower() != "true":
                 continue
             try:
-                state = Path(f"/proc/{int(p.get('pid'))}/stat").read_text().rsplit(")", 1)[1].split()[0]
-            except (OSError, ValueError, TypeError, IndexError):
+                pid = int(p.get("pid"))
+            except (ValueError, TypeError):
                 continue
-            if state != "Z":
-                owners.update({p.get("parent_session_id"), p.get("owner_task_id")})
-        return owners
+            if pid <= 0:  # to `kill` those are groups of processes
+                continue
+            owners.setdefault(pid, set()).update({p.get("parent_session_id"), p.get("owner_task_id")})
+        return set().union(*(owners[pid] for pid in running(owners))) if owners else set()
 
     def _announce(self, sid):
         """The first record of a turn, with the Hermes Desktop route to the session."""
