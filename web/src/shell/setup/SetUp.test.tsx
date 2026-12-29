@@ -3,56 +3,26 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, type Member, type Workspace } from '../../api'
-import { receiveEvents, useReplica } from '../../replica/store'
+import { api } from '../../api'
+import { receiveEvents } from '../../replica/store'
 import { type LogEvent } from '../../replica/types'
-import { useSession } from '../../session'
 import { useMenu, type MenuConfig } from '../../ui/menu'
 import { useToast } from '../../ui/toast'
 import { useUi } from '../../ui/state'
 import { GetStarted } from '../GetStarted'
 import { useGlobalKeys } from '../keys'
 import { NavigatorBridge, goTo } from '../navigator'
-import { setCurrentWorkspace } from '../workspace'
 import { openSwitcher } from '../WorkspaceSwitcher'
-import { useWorkspaces } from '../workspaces'
-import { boardOf } from './parity'
+import { ADDED, ASKED, CODE_MS, DONE, IN, NEW, SENT, TOO_LONG_MS, YES, board, sees, stage, useHome, wait } from './stage'
 import { forgetCodes, keptAt, keptKey } from './device'
 import { SetUpHost } from './SetUp'
 
 vi.mock('../../ui/state', async (original) => ({ ...(await original<object>()), reducedMotion: () => true }))
 
-const T0 = 75_000
-const CODE_MS = 600_000
-/** An agent has 60 seconds to react. */
-const TOO_LONG_MS = 61_000
-
-const NEW = ['personal']
-const IN = [...NEW, 'lark', 'bike', 'setup']
-const ASKED = [...IN, 'picks']
-const SENT = [...IN, 'picks_sent']
-const ADDED = [...SENT, 'picks_heard', 'backlog']
-const YES = [...ADDED, 'rule_yes', 'rule_heard']
-const DONE = [...YES, 'setup_done', 'two_done', 'claimed_by_itself']
-
-let workspaces = 0
 let root: Root
 let host: HTMLElement
 let at = ''
 let copied: string[] = []
-
-const useHome = (role: Workspace['role'] = 'owner') => {
-  const home: Workspace = { id: `s${++workspaces}`, slug: 'home', name: 'Home', role, owners: [] }
-  useWorkspaces.setState({ list: [home], open: home.id })
-  setCurrentWorkspace('home')
-}
-
-/** What the server says is on the board. `held`: an answer that is on the screen and not out yet, by the board without it. */
-const board = (names: string[], { before, caughtUp = true }: { before?: string[]; caughtUp?: boolean } = {}) => {
-  const view = boardOf(names)
-  useReplica.setState({ base: before ? boardOf(before) : view, view, overlays: [], held: [], phase: 'ready', live: true, caughtUp, fresh: false })
-}
-const sees = (...args: Parameters<typeof board>) => act(async () => board(...args))
 
 function Where() {
   at = useLocation().pathname
@@ -82,7 +52,6 @@ const remount = async (path?: string) => {
   await mount(path)
 }
 const go = (to: string) => act(async () => goTo(to))
-const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 
 const panel = () => host.querySelector('.su-panel')
 const card = () => host.querySelector('.gs-card')
@@ -108,21 +77,8 @@ const pick = (label: string) =>
     menu.onPick(rowsOf(menu).find((i) => i.label === label)!.id)
   })
 
-let codes = 0
 beforeEach(async () => {
-  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  vi.useFakeTimers({ now: T0 })
-  codes = 0
-  copied = []
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => void copied.push(t) } })
-  vi.spyOn(api, 'createConnectCode').mockImplementation(async () => ({ code: `CODE-${++codes}`, expires_at: Date.now() + CODE_MS }))
-  vi.spyOn(api, 'issue').mockRejectedValue(new Error('no server here'))
-  // jsdom has no layout, and the focus goes only to what is drawn.
-  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
-  useSession.setState({ member: { id: 'u1', name: 'Nora Vidal', short: 'Nora' } as Member })
-  useMenu.setState({ menu: null, lastClosed: null })
-  useHome()
-  board(NEW)
+  copied = stage().copied
 })
 afterEach(async () => {
   await unmount()
