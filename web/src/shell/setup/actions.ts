@@ -31,12 +31,14 @@ export function openBoard(s: SetUp) {
   if (isMobile() && s.project) requestAnimationFrame(() => showColumn(first(s)?.status ?? 'backlog', Date.now() + DRAWN_WITHIN_MS))
 }
 
+/** At the end, closing the page is the end of the steps, as with "Done". */
+const closed = (part: { shut: true; folded?: true }) => (setUpNow()?.where === 'end' ? closeSteps() : keep(part))
 /** Skip and Close, on a phone: as the Hide of a computer, so a window made wide has the card. */
-export const dismissPage = () => keep({ shut: true, folded: true })
+export const dismissPage = () => closed({ shut: true, folded: true })
 export const showPage = () => keep({ shut: false })
 /** On the way to something else, the page of a phone is behind them. A person without one gets no record. */
 export function leavePage() {
-  if (setUpNow()?.place === 'page') keep({ shut: true })
+  if (setUpNow()?.place === 'page') closed({ shut: true })
 }
 
 /** What a click on a row of the steps does. */

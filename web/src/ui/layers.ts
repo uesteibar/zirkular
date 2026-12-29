@@ -55,6 +55,9 @@ const lost = (closed?: Element) => {
 /** Whether something floats over the page: a dialog, a sheet or a menu that is drawn. */
 export const layerOpen = () => [...document.querySelectorAll(LAYER)].some(usable)
 
+/** Whether a field has the focus: they write. */
+export const inField = () => !!document.activeElement?.matches(TEXT_FIELD)
+
 function tabbable(scope: Element) {
   return [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.tabIndex >= 0 && usable(el))
 }

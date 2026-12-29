@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../api'
-import { closeMenu, useMenu, type MenuConfig } from '../../ui/menu'
+import { closeMenu, MenuHost, useMenu, type MenuConfig } from '../../ui/menu'
 import { HIDDEN } from '../getStarted'
 import { NavigatorBridge, goTo } from '../navigator'
 import { Tabbar } from '../Sidebar'
@@ -59,8 +59,10 @@ const mount = (path = '/home/decisions') =>
         <SetUpHost />
         <main id="main">
           <button>Under the page</button>
+          <input aria-label="Under the page" />
         </main>
         <Tabbar />
+        <MenuHost />
       </MemoryRouter>,
     )
   })
@@ -458,5 +460,138 @@ describe('the board of a phone', () => {
     await mount()
     await sees(ADDED)
     expect(at).toBe('/home/decisions')
+  })
+})
+
+describe('the end, which shows by itself', () => {
+  const BEFORE_END = [...YES, 'setup_done', 'two_review', 'check']
+  const A_MOMENT_MS = 1_000
+  const ISSUE = '/home/issue/BIKE-2'
+  const field = () => host.querySelector<HTMLInputElement>('#main input')!
+
+  /** They closed the page before the last step was done, and are somewhere else in the app. */
+  const away = async (path: string) => {
+    board(BEFORE_END)
+    await mount(path)
+    if (page()) await click('Close')
+  }
+  const isOver = async () => (await openMore()).every((item) => item.label !== 'Get started')
+
+  it.each([
+    ['the board', BOARD],
+    ['Pulse', '/home/pulse'],
+    ['My issues', '/home/my'],
+    ['the projects', '/home/projects'],
+  ])('opens on %s', async (_, path) => {
+    await away(path)
+    expect(page()).toBeNull()
+    await sees(DONE)
+    expect(heading()).toBe('You are set up')
+    expect(at).toBe(path)
+  })
+
+  it('opens over the board, when the same answer brings the board', async () => {
+    await away('/home/decisions')
+    await sees(DONE)
+    expect(at).toBe(BOARD)
+    expect(heading()).toBe('You are set up')
+  })
+
+  it('waits while they read an issue, and opens after', async () => {
+    await away(ISSUE)
+    await sees(DONE)
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
+    await go(BOARD)
+    expect(heading()).toBe('You are set up')
+  })
+
+  it('waits while a menu is open', async () => {
+    await away(BOARD)
+    await openMore()
+    await sees(DONE)
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
+    await act(async () => closeMenu())
+    await wait(A_MOMENT_MS)
+    expect(heading()).toBe('You are set up')
+  })
+
+  it('waits while they write in a field', async () => {
+    await away(BOARD)
+    await act(async () => field().focus())
+    await sees(DONE)
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
+    await act(async () => field().blur())
+    await wait(A_MOMENT_MS)
+    expect(heading()).toBe('You are set up')
+  })
+
+  it('waits on the page of the answered question until its Undo is gone', async () => {
+    await away('/home/decisions/r2')
+    // Their answer can still be undone.
+    await sees(DONE, { before: [...ADDED, 'rule'] })
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
+    expect(at).toBe('/home/decisions/r2')
+    await sees(DONE)
+    expect(at).toBe(BOARD)
+    expect(heading()).toBe('You are set up')
+  })
+
+  it('never covers an open question', async () => {
+    await away('/home/decisions')
+    await sees([...DONE, 'check'])
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
+    await sees([...DONE, 'check_sent'])
+    await sees(DONE)
+    await wait(A_MOMENT_MS)
+    expect(heading()).toBe('You are set up')
+  })
+
+  it('does not open on the first look, and More still has its row', async () => {
+    board(BEFORE_END, { caughtUp: false })
+    keep({ shut: true })
+    await mount(BOARD)
+    await sees(DONE)
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
+    await reload(BOARD)
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
+    expect((await openMore())[0]).toMatchObject({ label: 'Get started', note: '4 of 4' })
+  })
+
+  it.each([
+    ['Close', () => click('Close')],
+    ['another tab', () => tab('Pulse')],
+    [
+      'another row of More',
+      async () => {
+        await openMore()
+        await pick('Members')
+      },
+    ],
+  ])('is the end of the steps when they leave it by %s', async (_, leave) => {
+    await away(BOARD)
+    await sees(DONE)
+    await leave()
+    expect(page()).toBeNull()
+    expect(await isOver()).toBe(true)
+  })
+
+  it('does not come to a computer, nor to a phone after it', async () => {
+    await resize(DESKTOP_WINDOW)
+    board(BEFORE_END)
+    keep({ folded: true })
+    await mount(BOARD)
+    await sees(DONE)
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
+    await resize(PHONE_WINDOW)
+    await wait(A_MOMENT_MS)
+    expect(page()).toBeNull()
   })
 })
