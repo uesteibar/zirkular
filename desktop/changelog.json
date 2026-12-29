@@ -1,0 +1,12 @@
+{
+  "releases": [
+    {
+      "version": "0.2.3",
+      "date": "2026-12-28",
+      "changes": [
+        {"title": "Clearer reminders", "text": "A reminder shows the clock and the time on this computer."}
+      ],
+      "fixes": true
+    }
+  ]
+}
