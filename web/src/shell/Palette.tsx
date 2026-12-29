@@ -36,12 +36,17 @@ function PaletteRow({ entry, selected, onHover }: { entry: Entry; selected: bool
   )
 }
 
+/** The project the palette acts on: the one this page is in, or else the one of the open issue. */
+function projectOfPlace(here: string, openIssue: string | null) {
+  return projectAt(here) ?? (openIssue ? useReplica.getState().view.issues[openIssue]?.project_id : null) ?? null
+}
+
 /** ⌘K. The input is never re-rendered while typing: only the list below it is. */
 export function Palette() {
   const navigate = useNavigate()
   const here = useLocation().pathname
   const openIssue = issueAt(here)
-  const projectId = projectAt(here) ?? (openIssue ? useReplica.getState().view.issues[openIssue]?.project_id : null) ?? null
+  const projectId = projectOfPlace(here, openIssue)
   const close = () => useUi.getState().setPalette(false)
   const isTop = useEscapeLayer()
   const view = useReplica((s) => s.view)

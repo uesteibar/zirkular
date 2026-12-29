@@ -13,7 +13,7 @@ import { RemoveMemberDialog } from '../shell/WorkspaceDialogs'
 import { useWorkspace } from '../shell/workspaces'
 import { Icon } from '../ui/icons'
 import { Av, AvById, useMember } from '../ui/people'
-import { usePhone, useUi } from '../ui/state'
+import { useUi } from '../ui/state'
 import { rel, useNow } from '../ui/time'
 import { AvatarPicker } from './AvatarPicker'
 import { Devices } from './Devices'
@@ -105,7 +105,6 @@ export function Member() {
   const navigate = useNavigate()
   const me = useSession((s) => s.member!.id)
   const p = useMember(id)
-  const phone = usePhone()
   const reqs = useReplica(
     useShallow((s) =>
       Object.values(s.view.requests).filter(
@@ -191,7 +190,7 @@ export function Member() {
               <Devices />
             </ScrollSection>
           )}
-          {p.id === me && !phone && <ShortcutsSection />}
+          <ShortcutsSection member={p.id} />
           {p.id === me && (
             <div className="danger-zone">
               <div>

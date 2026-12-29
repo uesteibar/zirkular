@@ -1,8 +1,12 @@
+import { useSession } from '../session'
 import { Icon } from '../ui/icons'
-import { useUi } from '../ui/state'
+import { usePhone, useUi } from '../ui/state'
 
 /** On your own profile: the way to the keys of the app. Not on a phone, which has no keyboard. */
-export function ShortcutsSection() {
+export function ShortcutsSection({ member }: { member: string }) {
+  const me = useSession((s) => s.member!.id)
+  const phone = usePhone()
+  if (member !== me || phone) return null
   return (
     <div className="box">
       <div className="box-h">
