@@ -67,7 +67,10 @@ export type SetUp = {
   unheard: AgentRequest | undefined
   picks: AgentRequest | undefined
   rule: AgentRequest | undefined
-  answered: boolean
+  /** The last question they answered. */
+  last: AgentRequest | undefined
+  /** The id of an answer that can still be taken back: nobody has it yet. */
+  held: string | undefined
   /** The label of its last claim on an issue of theirs; undefined before the first. */
   claimedAs: string | null | undefined
 }
@@ -100,21 +103,28 @@ function lastClaim(r: Replica, agent: Member, theirs: Issue[]): SetUp['claimedAs
   return [...logged, ...now].sort((a, b) => a.at - b.at).at(-1)?.label
 }
 
-export type Reader = { me: string; way: Way | null; now: number }
+const firstAgent = (r: Replica, me: string): Member | undefined => myAgents(r, { me, owner: true })[0]
+
+/** The first issue that the agent made. */
+const ownIssue = (issues: Issue[], agent: Member) =>
+  issues.reduce<Issue | undefined>((first, i) => (i.creator_id === agent.id && (!first || i.created_at < first.created_at) ? i : first), undefined)
+
+export type Reader = { me: string; way: Way | null; now: number; held?: string }
 
 /** The facts of the board that the steps are about. */
-export function read(r: Replica, { me, way, now }: Reader): SetUp {
-  const agent = myAgents(r, { me, owner: true })[0]
+export function read(r: Replica, { me, way, now, held }: Reader): SetUp {
+  const agent = firstAgent(r, me)
   const shared = sortedProjects(r).filter((p) => !isPersonal(p))
   const issues = issuesOf(r).sort(byNumber)
-  const own = issues.filter((i) => !!agent && i.creator_id === agent.id).sort((a, b) => a.created_at - b.created_at)[0]
+  const own = agent && ownIssue(issues, agent)
   const others = issues.filter((i) => i !== own)
   const everTheirs = others.filter((i) => !!agent && (i.assignee_id === agent.id || i.creator_id === agent.id))
   const theirs = everTheirs.filter((i) => i.assignee_id === agent!.id && i.status !== 'canceled')
   const project = r.projects[own?.project_id ?? ''] ?? shared[0]
   const asks = Object.values(r.requests).filter((q) => q.from === agent?.id && q.to === me)
   const answers = asks.filter((q) => q.state === 'answered').sort((a, b) => a.answer!.at - b.answer!.at)
-  const last = answers.at(-1)
+  // A held answer has the time of this device, which may be behind that of the server.
+  const last = answers.find((q) => q.id === held) ?? answers.at(-1)
   const facts: SetUp = {
     now,
     way: way ?? wayTaken(agent, project),
@@ -125,10 +135,11 @@ export function read(r: Replica, { me, way, now }: Reader): SetUp {
     written: others.filter((i) => i.project_id === project?.id && i.status === 'backlog' && !i.assignee_id).sort(byRank),
     added: everTheirs.length > 0,
     open: undefined,
-    unheard: last && !heard(r, agent!, last) ? last : undefined,
+    unheard: last && (last.id === held || !heard(r, agent!, last)) ? last : undefined,
     picks: answers.find((q) => q.issue_key === own?.key && blockOf(q, 'multi')),
     rule: answers.filter((q) => q.issue_key === own?.key && isRule(q)).at(-1),
-    answered: answers.length > 0,
+    last,
+    held,
     claimedAs: agent && lastClaim(r, agent, theirs),
   }
   facts.open = asks.filter((q) => q.state === 'pending').sort((a, b) => stepOf(facts, a) - stepOf(facts, b) || a.created_at - b.created_at)[0]
@@ -145,8 +156,8 @@ type ForWhom = Person & { /** This device keeps something of these steps. */ beg
 export function isSetUp(r: Replica, { me, owner, began, mark }: ForWhom): boolean {
   if (!owner) return false
   if (began) return true
-  const s = read(r, { me, way: null, now: 0 })
-  if (titled(s.own, SET_UP_TITLE)) return at(s) !== 'end'
+  const agent = firstAgent(r, me)
+  if (agent && titled(ownIssue(issuesOf(r), agent), SET_UP_TITLE)) return at(read(r, { me, way: null, now: 0 })) !== 'end'
   return mark !== FINISHED && !activeMembers(r, 'agent').length && !sortedProjects(r).some((p) => !isPersonal(p))
 }
 
@@ -218,7 +229,7 @@ export const nameOf = (s: SetUp) => s.agent?.name ?? 'your agent'
 export const isSilent = (s: SetUp) => !!s.unheard && s.now - s.unheard.answer!.at > SILENT_MS
 
 /** What a click on a row leads to. */
-export type Opens = { what: 'panel' | 'board' } | { what: 'request' | 'issue'; id: string }
+export type Opens = { what: 'panel' } | { what: 'board' } | { what: 'request'; id: string } | { what: 'issue'; id: string }
 export type Row = {
   state: 'done' | 'next' | 'busy' | 'todo'
   text: string
@@ -305,8 +316,6 @@ export type Seen = {
   /** The step this device saw last, null on its first look: what happened before it moves nothing. */
   last: string | null
   folded: boolean
-  /** Whether an answer can still be taken back. */
-  held: (request: string) => boolean
 }
 
 /**
@@ -314,14 +323,14 @@ export type Seen = {
  * card. And after an answer the board opens, if the caller finds an Inbox with nothing open in it. Own words to the first
  * question wait for the first issue: only the agent can read them.
  */
-export function step(s: SetUp, { last, folded, held }: Seen): { seen: string; fold: boolean; board: boolean } {
+export function step(s: SetUp, { last, folded }: Seen): { seen: string; fold: boolean; board: boolean } {
   const where = at(s)
-  const out = !!s.unheard && !held(s.unheard.id) && (where !== 'sent1' || picked(s))
+  const out = !!s.unheard && s.unheard.id !== s.held && (where !== 'sent1' || picked(s))
   const seen = out ? s.unheard!.id : where
   return {
     seen,
     fold: !folded && (out || !IN_PANEL.has(where)),
-    board: last !== null && seen !== last && s.answered && (out || ON_BOARD.has(where)),
+    board: last !== null && seen !== last && !!s.last && (out || ON_BOARD.has(where)),
   }
 }
 
@@ -332,7 +341,7 @@ export function doing(s: SetUp): { now: string; before: string[] } {
     { at: s.agent?.created_at ?? 0, text: 'Joined your workspace' },
     ...(s.way === WAY.agent && s.project ? [{ at: s.project.created_at, text: `Made the project ${s.project.name}` }] : []),
     ...(made.length ? [{ at: made[0]!.created_at, text: `Added ${made.length} ${made.length === 1 ? 'issue' : 'issues'} to Backlog` }] : []),
-    ...(s.open || s.answered ? [{ at: (s.open ?? s.picks ?? s.rule)?.created_at ?? 0, text: 'Asked you a question' }] : []),
+    ...(s.open || s.last ? [{ at: (s.open ?? s.last)?.created_at ?? 0, text: 'Asked you a question' }] : []),
   ]
     .sort((a, b) => a.at - b.at)
     .map((x) => x.text)

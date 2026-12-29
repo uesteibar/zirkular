@@ -1,0 +1,138 @@
+/* The first steps of a new workspace: the panel at the left, and the card it folds into.
+   The panel stands under the bar, where the Mac app has its window buttons. Until an agent is in, the app behind it is a
+   picture; from then on both work side by side. */
+.frame{--su-w:0px;--su-glide:.8s var(--ease)}
+.frame:has(> .su-panel){--su-w:min(520px,100vw - 220px);overflow:hidden}
+.frame:has(> .su-panel.docked){--su-w:372px}
+@media (min-width:761px) and (max-width:1360px){.frame:has(> .su-panel.docked){--su-w:324px}}
+.frame > :is(.su-panel,.app){grid-area:2 / 1}
+.su-panel{position:relative;z-index:32;width:var(--su-w);min-height:0;display:flex;background:#fff;border-top:1px solid var(--line);box-shadow:1px 0 0 var(--line2);overflow:hidden;transition:width var(--su-glide);animation:su-in .5s var(--ease)}
+@keyframes su-in{from{opacity:0;transform:translateX(-24px)}}
+
+@media (min-width:761px){
+  .app{margin-left:var(--su-w);transition:grid-template-columns .22s var(--ease),margin var(--su-glide),width var(--su-glide),height var(--su-glide),border-radius var(--su-glide)}
+  .bar-lead{min-width:calc(var(--side-w) + 18px + var(--su-w))}
+  .frame:has(> .su-panel) .bar-lead{transition:min-width var(--su-glide)}
+  .frame:has(> .su-panel.docked) .app{width:calc(100vw - var(--su-w));height:calc(100dvh - var(--bar-h))}
+  .app[inert]{width:1180px;height:calc(100dvh - var(--bar-h));margin:56px 0 0 calc(var(--su-w) + 44px);border-radius:12px;background:var(--side);box-shadow:0 0 0 1px rgba(24,24,27,.07),0 24px 60px -18px rgba(24,24,27,.28);overflow:hidden;padding-top:6px;user-select:none}
+  .bar .b-btn,.bar-page{transition:opacity .3s var(--ease)}
+  .bar :is(.b-btn,.bar-page)[inert]{opacity:0}
+}
+.frame:has(> .su-panel:not(.docked)){background:#f0f0f2}
+.frame:has(> .su-panel:not(.docked)) :is(.wn-place,.open-app){display:none}
+.wn-place{left:calc(12px + var(--su-w,0px))}
+
+.su-in{flex:1;min-width:0;display:flex;flex-direction:column;padding:24px 46px 24px 60px;overflow:auto;scrollbar-width:none;transition:padding var(--su-glide)}
+.su-in::-webkit-scrollbar{display:none}
+.su-in > *{flex:none}
+.su-top{display:flex;align-items:center;gap:9px;font-weight:600}
+.su-link{all:unset;box-sizing:border-box;margin-left:auto;height:28px;padding:0 6px;margin-right:-6px;border-radius:7px;display:inline-flex;align-items:center;font-size:var(--fs-sm);font-weight:400;color:var(--t3);cursor:pointer}
+.su-link:hover{color:var(--t1)}
+.su-link:focus-visible{outline:2px solid #8e8e98}
+.su-back{margin:14px 0 0 -6px}
+.su-panel h2{margin:0;font-weight:600;letter-spacing:-.025em;line-height:1.22;text-wrap:balance}
+.su-panel h2:focus-visible,.su-card h2:focus-visible{outline:none}
+.su-panel p{margin:8px 0 0;font-size:15px;line-height:1.55;color:var(--t2);text-wrap:pretty}
+.su-panel p b{font-weight:500;color:var(--t1)}
+.su-panel p.only-said{margin:0}
+
+/* The question at the start. */
+.su-in > .su-fork{flex:1 0 auto;display:flex;flex-direction:column;justify-content:center;padding:20px 0 56px}
+.su-fork h2{font-size:28px;line-height:1.2}
+.su-fork p{margin:10px 0 24px;color:var(--t3)}
+.su-way{all:unset;box-sizing:border-box;display:grid;grid-template-columns:36px minmax(0,1fr) 16px;align-items:center;gap:14px;width:100%;padding:16px;margin-bottom:10px;border-radius:14px;box-shadow:inset 0 0 0 1px var(--line2);cursor:pointer;transition:box-shadow .12s,background .12s}
+.su-way:hover{background:var(--wash);box-shadow:inset 0 0 0 1px #b4b4bb}
+.su-way:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
+.su-way > .i{color:var(--t3)}
+.su-tile{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--hover);color:var(--t2)}
+.su-way.agent .su-tile{background:var(--ink);color:#fff}
+.su-tile .i{width:18px;height:18px}
+.su-way-text b{display:block;font-size:15px;font-weight:500}
+.su-way-text small{display:block;margin-top:2px;font-size:var(--fs-sm);line-height:1.45;color:var(--t3);text-wrap:pretty}
+
+/* The steps: those behind on one line, the one they are in open. */
+.su-in > .su-steps{flex:1 0 auto;list-style:none;margin:34px 0 0;padding:0}
+.su-steps > li{position:relative;display:grid;grid-template-columns:24px minmax(0,1fr);gap:14px;padding-bottom:16px}
+.su-steps > li:not(:last-child)::before{content:"";position:absolute;left:11.25px;top:28px;bottom:4px;width:1.5px;background:var(--line2)}
+.su-steps > li.done::before{background:var(--ink)}
+.su-steps > li > i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:500 12px/1 var(--font);color:var(--t3);box-shadow:inset 0 0 0 1.5px #cfcfd5;background:#fff}
+.su-steps > li:is(.su-now,.done) > i{box-shadow:none;background:var(--ink);color:#fff}
+.su-steps > li > i .i{width:12px;height:12px;stroke-width:3}
+.su-steps > li.su-now{padding-bottom:24px}
+.su-step-name{display:flex;align-items:baseline;gap:8px;line-height:24px;color:var(--t3)}
+.done .su-step-name{color:var(--t2)}
+.su-step-name small{font-size:var(--fs-sm);color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.su-body{min-width:0;animation:su-step .42s var(--ease)}
+@keyframes su-step{from{opacity:0;transform:translateY(10px)}}
+.su-body h2{font-size:26px;margin-top:-4px}
+.su-do{margin-top:18px}
+.su-panel .btn{height:36px;padding:0 14px}
+.su-name{box-sizing:border-box;display:block;width:100%;height:44px;margin-top:18px;padding:0 14px;border:1px solid var(--line2);border-radius:10px;font:inherit;font-size:16px;color:var(--t1);background:#fff}
+.su-name:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 .5px var(--ink)}
+.su-panel input::placeholder{color:var(--t4)}
+.su-panel .su-fine{margin-top:14px;font-size:var(--fs-sm);color:var(--t3)}
+.su-paste{margin-top:20px;display:flex;align-items:center;gap:12px;padding:10px 10px 10px 14px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2);background:var(--wash);font:12px/1.6 var(--mono);color:var(--t2)}
+.su-paste span{flex:1;min-width:0;overflow-wrap:anywhere}
+.su-paste .btn{flex:none;font:500 var(--fs-md)/1 var(--font)}
+.su-wait{margin-top:14px;display:flex;align-items:flex-start;gap:10px;line-height:1.5;color:var(--t2)}
+.su-wait .pulse{margin-top:7px}
+.su-wait.late{color:var(--t1)}
+.su-add{margin-top:14px;height:40px;display:flex;align-items:center;gap:8px;padding:0 11px;border-radius:9px;background:var(--hover);color:var(--t3)}
+.su-add input{all:unset;flex:1;min-width:0;color:var(--t1)}
+.su-add:focus-within{background:#fff;box-shadow:inset 0 0 0 1.5px var(--ink)}
+
+/* What the agent does. */
+.su-doing{padding-top:14px;border-top:1px solid var(--line)}
+.su-who{display:flex;align-items:center;gap:10px}
+.su-who b{display:block;font-weight:500;line-height:1.3}
+.su-who small{display:block;font-size:var(--fs-sm);line-height:1.35;color:var(--t3)}
+.su-who .pulse{margin-left:auto}
+.su-doing ul{list-style:none;margin:10px 0 0;padding:0}
+.su-doing li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;padding:3px 0;font-size:var(--fs-sm);line-height:1.35;color:var(--t3)}
+.su-doing li:last-child{color:var(--t2)}
+.su-doing li .i{width:12px;height:12px;margin-top:3px;justify-self:center;stroke-width:2.4}
+
+/* Beside the app: narrower, and smaller type. */
+.docked .su-in{padding:18px 28px 20px}
+.docked .su-steps{margin-top:24px}
+.docked .su-body h2{font-size:20px;letter-spacing:-.018em;line-height:1.3;margin-top:-1px}
+.docked .su-body p{margin-top:6px;font-size:14px;line-height:1.5}
+.docked .su-do{margin-top:14px}
+@media (max-width:1360px){.docked .su-in{padding-inline:20px}.docked .su-steps > li{gap:12px}}
+@media (max-width:900px){.su-panel:not(.docked) .su-in{padding-inline:36px 28px}}
+@media (max-height:820px){.docked .su-in{padding-block:14px}.docked .su-steps{margin-top:14px}}
+
+/* The card: the steps of "Get started", with what happens now under the one they are in. */
+.su-card .gs-step{height:auto;min-height:30px;padding:6px;align-items:flex-start;line-height:18px;white-space:normal;overflow:visible}
+.su-card .gs-step i{margin-top:1.5px}
+.su-card .gs-step > span{flex:1;min-width:0;text-wrap:pretty}
+.su-card div.gs-step{cursor:default}
+.su-card div.gs-step:hover{background:none}
+.su-card div.gs-step.done:hover{color:var(--t4)}
+.su-card .gs-step.todo,.su-card .gs-step.todo:hover{color:var(--t3)}
+.su-card .gs-step.busy{color:var(--t1);font-weight:500}
+.su-card .gs-step.busy i{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.su-card .gs-step.busy i::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--ink);animation:su-busy 1.6s ease-in-out infinite}
+@keyframes su-busy{50%{opacity:.25}}
+.su-card .su-go{margin-top:2px;color:var(--t3)}
+.su-card .su-detail{margin:-3px 0 0;padding:0 8px 6px 29px;font-size:12px;line-height:1.45;color:var(--t3);text-wrap:pretty}
+.su-line{display:flex;align-items:center;gap:6px;padding:3px 3px 3px 8px;border-radius:7px;background:var(--hover);font:11px/1.45 var(--mono);color:var(--t2)}
+.su-card .su-line{margin:0 4px 6px 29px}
+.su-panel .su-line{margin-top:14px;padding:6px 6px 6px 12px;border-radius:10px;font-size:12px}
+.su-line span{flex:1;min-width:0}
+.su-copy{flex:none;border:0;border-radius:5px;padding:0 7px;background:#fff;box-shadow:0 0 0 1px var(--line2);font:500 12px/22px var(--font);color:var(--t1);cursor:pointer}
+.su-copy:hover{background:var(--wash)}
+.su-end{margin:0 6px;padding:2px 0 4px;animation:su-fade .3s var(--ease)}
+@keyframes su-fade{from{opacity:0}}
+.su-end p{margin:0;font-size:var(--fs-sm);line-height:1.45;color:var(--t2);text-wrap:pretty}
+.su-end .btn{height:28px;margin-top:9px;font-size:var(--fs-sm)}
+
+/* The panel on its way to the card (fold.ts). */
+.su-paper{position:fixed;z-index:50;background:#fff;overflow:hidden;box-shadow:0 0 0 1px rgba(24,24,27,.07),0 14px 40px -14px rgba(24,24,27,.28);pointer-events:none}
+.su-paper .su-panel{height:100%;box-shadow:none;border:0;animation:none}
+.su-paper *{animation:none!important}
+
+@media (prefers-reduced-motion:reduce){
+  .su-panel,.su-in,.su-body,.su-end,.bar-lead,.bar-page{transition-duration:0s!important;animation:none!important}
+  .su-card .gs-step.busy i::after,.su-panel .pulse{animation:none}
+}

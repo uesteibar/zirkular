@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Icon } from '../ui/icons'
 import { openMenu, type MenuItem } from '../ui/menu'
-import { nextStep, STEP, type Step, type StepId } from './getStarted'
+import { GET_STARTED, HIDE_STEPS, nextStep, STEP, type Step, type StepId } from './getStarted'
+import { SetUpCard } from './setup/Card'
+import { useSetUp } from './setup/useSetUp'
 import { getStartedNow, hideSteps, openStep, useGetStarted } from './useGetStarted'
 
-export const GET_STARTED = 'Get started'
-const HIDE_STEPS = 'Hide these steps'
 const STEP_NAMES: Record<StepId, string> = { [STEP.connect]: 'Connect an agent', [STEP.project]: 'Create a shared project', [STEP.issue]: 'Give it an issue' }
 const STEP_ICONS: Record<StepId, string> = { [STEP.connect]: 'plug', [STEP.project]: 'box', [STEP.issue]: 'square-pen' }
 
@@ -40,6 +40,9 @@ function openStepsMenu(anchor: Element) {
 /** At the bottom of the sidebar: the card, or in the folded sidebar, which has no room for it, one button. */
 export function GetStarted() {
   const steps = useGetStarted()
+  const setUp = useSetUp()
+  // In the panel, the steps are not here too.
+  if (setUp) return setUp.place === 'card' ? <SetUpCard now={setUp} /> : null
   return steps ? <Card steps={steps} /> : null
 }
 

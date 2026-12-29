@@ -1,0 +1,86 @@
+import { useLocation } from 'react-router'
+import { Mark, Icon } from '../../ui/icons'
+import { Av } from '../../ui/people'
+import { foldPanel } from './fold'
+import { doing, nameOf, rowOf, steps, type SetUp } from './rules'
+import { Fork, Screen, titleOf, useStepFocus } from './screens'
+import type { SetUpNow } from './useSetUp'
+
+const LOG_LINES = 3
+
+/** The first steps, large, beside the app: from the first question to the first answer. */
+export function SetUpPanel({ now: { s, where, place } }: { now: SetUpNow }) {
+  const { pathname } = useLocation()
+  const title = titleOf(s, where, pathname)
+  const ref = useStepFocus(title)
+  return (
+    <section ref={ref} className={'su-panel' + (place === 'panel' ? ' docked' : '')} aria-label="Set up your workspace">
+      <div className="su-in">
+        <div className="su-top">
+          <span className="mark">
+            <Mark />
+          </span>
+          Zirkular
+          <button className="su-link" onClick={foldPanel}>
+            {s.agent ? 'Hide' : 'Skip the setup'}
+          </button>
+        </div>
+        {where === 'fork' ? <Fork /> : <Steps s={s} where={where} title={title} />}
+        {s.agent && <Doing s={s} waits={!s.open && where !== 'write'} />}
+      </div>
+      <p className="only-said" role="status">
+        {title}
+      </p>
+    </section>
+  )
+}
+
+/** The four steps: the ones behind on one line each, and the one they are in open. */
+function Steps({ s, where, title }: Pick<SetUpNow, 's' | 'where'> & { title: string }) {
+  const at = rowOf(where)
+  return (
+    <ol className="su-steps">
+      {steps(s).map((name, n) => (
+        <li key={n} className={n < at ? 'done' : n === at ? 'su-now' : ''} aria-current={n === at ? 'step' : undefined}>
+          <i>{n < at ? <Icon name="check" /> : n + 1}</i>
+          {n === at ? (
+            <div className="su-body" key={title}>
+              <h2 tabIndex={-1}>{title}</h2>
+              <Screen s={s} where={where} />
+            </div>
+          ) : (
+            <span className="su-step-name">
+              {name}
+              {n === 0 && at > 0 && <small>{nameOf(s)}</small>}
+            </span>
+          )}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** What the agent does, from what it did on the board. */
+function Doing({ s, waits }: { s: SetUp; waits: boolean }) {
+  const { now, before } = doing(s)
+  return (
+    <div className="su-doing">
+      <div className="su-who">
+        <Av member={s.agent} size="s28" />
+        <span>
+          <b>{nameOf(s)}</b>
+          <small role="status">{now}</small>
+        </span>
+        {waits && <span className="pulse" />}
+      </div>
+      <ul>
+        {before.slice(-LOG_LINES).map((text, n) => (
+          <li key={n}>
+            <Icon name="check" />
+            {text}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}

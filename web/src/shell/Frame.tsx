@@ -11,6 +11,7 @@ import { BarSlotsContext } from './barSlots'
 import { BarWorkspaces } from './BarWorkspaces'
 import { HistoryButtons } from './HistoryButtons'
 import { OfflineSign } from './OfflineSign'
+import { useIsPicture } from './setup/useSetUp'
 import { useSidebarPlace } from './useSidebarPlace'
 import { inBar, useWorkspaces } from './workspaces'
 
@@ -53,23 +54,29 @@ export function WindowStrip() {
 /** `children` is what belongs to the workspace on screen: without it there is no sidebar to fold and nowhere to go back to. */
 function Bar({ workspaces, children }: { workspaces: ReactNode; children: ReactNode }) {
   const { state, style } = useSidebarPlace()
+  // Of the bar, the workspaces are still there for the person, and the window.
+  const picture = useIsPicture()
   return (
     <header className={'bar' + state} style={style} {...windowHandle}>
       <div className="bar-lead">
-        {children && <FoldButton />}
-        {children && inDesktopApp() && <HistoryButtons />}
+        {children && <FoldButton inert={picture} />}
+        {children && !picture && inDesktopApp() && <HistoryButtons />}
         {workspaces}
       </div>
-      {children}
+      {children && (
+        <div className="bar-page" inert={picture}>
+          {children}
+        </div>
+      )}
     </header>
   )
 }
 
-function FoldButton() {
+function FoldButton({ inert }: { inert: boolean }) {
   const rail = useUi((s) => s.sideRail)
   const fold = rail ? 'Expand sidebar' : 'Collapse sidebar'
   return (
-    <button className="b-btn" aria-label={fold} aria-expanded={!rail} data-tip={fold} data-tip-key="[" onClick={useUi.getState().toggleSideRail}>
+    <button className="b-btn" inert={inert} aria-label={fold} aria-expanded={!rail} data-tip={fold} data-tip-key="[" onClick={useUi.getState().toggleSideRail}>
       <Icon name="panel-left" />
     </button>
   )
@@ -80,7 +87,7 @@ type Slot = (el: HTMLElement | null) => void
 /** The page's title, the search and the page's buttons. The place of "Offline" is always kept, so nothing moves for it. */
 function PagePart({ name, titleRef, actionsRef }: { name: string; titleRef: Slot; actionsRef: Slot }) {
   return (
-    <div className="bar-page">
+    <>
       <div className="bar-title" ref={titleRef} />
       <div className="bar-offline">
         <OfflineSign at="bar" />
@@ -91,6 +98,6 @@ function PagePart({ name, titleRef, actionsRef }: { name: string; titleRef: Slot
         <kbd aria-hidden>{onMac() ? '⌘K' : 'Ctrl+K'}</kbd>
       </button>
       <div className="bar-acts" ref={actionsRef} />
-    </div>
+    </>
   )
 }

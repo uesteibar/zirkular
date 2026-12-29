@@ -31,6 +31,8 @@ type ReplicaStore = {
   live: boolean
   /** Whether what the server had on connect is in: until then an unknown id may just not be here yet. */
   caughtUp: boolean
+  /** Whether this workspace opened with what the server has, and not with what was kept here. */
+  fresh: boolean
   error: string | null
 }
 
@@ -42,6 +44,7 @@ export const useReplica = create<ReplicaStore>(() => ({
   overlays: [],
   live: false,
   caughtUp: false,
+  fresh: false,
   error: null,
 }))
 
@@ -233,6 +236,7 @@ export async function startReplica(memberId: string, workspaceId: string, onSess
       const base = fromSnapshot(await api.snapshot())
       if (mine !== run) return true
       open(base)
+      set({ fresh: true })
       scheduleSave()
       follow()
       return true
@@ -253,7 +257,7 @@ export function stopReplica() {
   clearTimeout(reloadTimer)
   sinceReload = null
   workspace = ''
-  set({ phase: 'cold', base: EMPTY_REPLICA, held: [], view: EMPTY_REPLICA, overlays: [], live: false, caughtUp: false })
+  set({ phase: 'cold', base: EMPTY_REPLICA, held: [], view: EMPTY_REPLICA, overlays: [], live: false, caughtUp: false, fresh: false })
 }
 
 /** Forget every workspace on this device (sign out). */

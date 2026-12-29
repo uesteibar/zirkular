@@ -18,6 +18,36 @@ function setMark(key: string, mark: string) {
   useMarks.setState((s) => ({ marks: { ...s.marks, [key]: mark } }))
 }
 
+const markAt = (key: string) => useMarks.getState().marks[key] ?? stored(key, '')
+
+/** What this device keeps of the steps, for whoever is in the workspace on screen. */
+export function useMark(): string {
+  const me = useSession((s) => s.member?.id ?? '')
+  const key = markKey(useWorkspace()?.id ?? '', me)
+  return useMarks((s) => s.marks[key]) ?? stored(key, '')
+}
+
+function hereKey(): string | null {
+  const workspace = workspaceNow()
+  const me = useSession.getState().member?.id
+  return workspace && me ? markKey(workspace.id, me) : null
+}
+
+export function markNow(): string {
+  const key = hereKey()
+  return key ? markAt(key) : ''
+}
+
+function markSteps(mark: string) {
+  const key = hereKey()
+  if (key) setMark(key, mark)
+}
+
+export const hideSteps = () => markSteps(HIDDEN)
+export const finishSteps = () => markSteps(FINISHED)
+/** Takes back `hideSteps`. */
+export const bringBackSteps = () => markSteps('')
+
 type Workspace = ReturnType<typeof workspaceNow>
 
 export const personIn = (workspace: Workspace, me: string): Person => ({ me, owner: workspace?.role === OWNER })
@@ -35,7 +65,7 @@ export function getStartedNow(): Step[] | null {
   if (!workspace || !me) return null
   const { view, caughtUp } = useReplica.getState()
   const key = markKey(workspace.id, me)
-  return shown(view, personIn(workspace, me), useMarks.getState().marks[key] ?? stored(key, ''), caughtUp)
+  return shown(view, personIn(workspace, me), markAt(key), caughtUp)
 }
 
 export function useGetStarted(): Step[] | null {
@@ -54,12 +84,6 @@ export function useGetStarted(): Step[] | null {
     if (finished && !mark) setMark(key, FINISHED)
   }, [finished, mark, key])
   return ready ? shown(view, personIn(workspace, me), mark, caughtUp) : null
-}
-
-export function hideSteps() {
-  const workspace = workspaceNow()
-  const me = useSession.getState().member?.id
-  if (workspace && me) setMark(markKey(workspace.id, me), HIDDEN)
 }
 
 export function openStep(id: StepId) {

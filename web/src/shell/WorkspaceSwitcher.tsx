@@ -7,6 +7,9 @@ import { goTo } from './navigator'
 import { ROLE_NAMES } from './roles'
 import { path, samePageIn } from './routes'
 import { elsewhere, useWaiting } from './waiting'
+import { GET_STARTED } from './getStarted'
+import { hasHiddenSteps } from './setup/useSetUp'
+import { bringBackSteps } from './useGetStarted'
 import { WorkspaceChip } from './WorkspaceChip'
 import { placeKeys } from './workspaceKeys'
 import { inBar, shownInBar, useWorkspace, useWorkspaces, workspaceNow } from './workspaces'
@@ -18,6 +21,7 @@ const INVITE = 'invite'
 const CONNECT = 'connect'
 const NEW_PROJECT = 'new-project'
 const CREATE = 'create'
+const STEPS = 'get-started'
 
 const icon = (name: string) => <Icon name={name} size="sm" />
 
@@ -32,6 +36,7 @@ const actionItems = (name: string, divided: boolean): MenuItem[] => [
   { id: INVITE, label: 'Invite a human', lead: icon('plus') },
   { id: CONNECT, label: 'Connect an agent', lead: icon('plug') },
   { id: NEW_PROJECT, label: 'New project', lead: icon('box') },
+  ...(hasHiddenSteps() ? [{ id: STEPS, label: GET_STARTED, lead: icon('list-checks') }] : []),
 ]
 
 function act(id: string) {
@@ -41,6 +46,7 @@ function act(id: string) {
   else if (id === INVITE) ui.setInvite(true)
   else if (id === CONNECT) ui.setConnect(true)
   else if (id === NEW_PROJECT) ui.setNewProject(true)
+  else if (id === STEPS) bringBackSteps()
   else ui.setNewWorkspace(true)
 }
 

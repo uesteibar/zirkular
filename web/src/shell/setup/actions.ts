@@ -1,0 +1,78 @@
+import { api } from '../../api'
+import { createIssue, moveIssue, updateIssue } from '../../replica/actions'
+import { byRank, issuesOf } from '../../replica/select'
+import { receiveAnswer, useReplica } from '../../replica/store'
+import { copyText } from '../../ui/clipboard'
+import { showToast } from '../../ui/toast'
+import { goTo } from '../navigator'
+import { suggestKey, validKey } from '../projectKey'
+import { path } from '../routes'
+import { endSteps, keep } from './device'
+import { WAY, type Opens, type SetUp, type Way } from './rules'
+import type { SetUpNow } from './useSetUp'
+import { finishSteps } from '../useGetStarted'
+
+const FALLBACK_KEYS = ['WORK', 'FIRST', 'MAIN']
+
+export const openBoard = (s: SetUp) => goTo(s.project ? path.project(s.project.id) : path.projects)
+
+/** What a click on a row of the steps does. */
+export function openRow({ s }: SetUpNow, opens: Opens) {
+  if (opens.what === 'panel') keep({ folded: false })
+  else if (opens.what === 'board') openBoard(s)
+  else if (opens.what === 'issue') goTo(path.issue(opens.id))
+  else goTo(path.decisions(opens.id))
+}
+
+/** The line that brings an agent in, for its chat. */
+export const lineFor = (code: string, way: Way | null) =>
+  `Set me up on Zirkular: read ${window.location.origin}/start/${code}${way === WAY.self ? '/self' : ''} and do what it says.`
+
+export async function copyLine(line: string): Promise<boolean> {
+  const ok = await copyText(line)
+  if (!ok) showToast('Copy failed', 'x')
+  return ok
+}
+
+/** Letters for the keys of its issues. The person is not asked: a name of one letter or of another script gets a plain word. */
+function keyFor(name: string): string {
+  const taken = new Set(Object.values(useReplica.getState().view.projects).map((p) => p.key))
+  const suggested = suggestKey(name.normalize('NFD').replace(/\p{M}/gu, ''))
+  return [suggested, ...FALLBACK_KEYS].find((key) => validKey(key) && !taken.has(key)) ?? suggested
+}
+
+/** The first project, and its board behind the panel. False when the server did not take it. */
+export async function nameProject(name: string): Promise<boolean> {
+  try {
+    const { project, events } = await api.createProject({ name, key: keyFor(name) })
+    receiveAnswer(events)
+    goTo(path.project(project.id))
+    return true
+  } catch {
+    return false
+  }
+}
+
+let adding: Promise<unknown> = Promise.resolve()
+
+/** Adds one issue under the ones before it, in the order they were written. False when it was not made. */
+export function addIssue(project: string, title: string): Promise<boolean> {
+  const added = adding.then(async () => {
+    const last = issuesOf(useReplica.getState().view).filter((i) => i.project_id === project && i.status === 'backlog').sort(byRank).at(-1)
+    const key = await createIssue({ project_id: project, title, status: 'backlog' })
+    if (key && last) await moveIssue(key, { status: 'backlog', after: last.key })
+    return !!key
+  })
+  adding = added.catch(() => {})
+  return added
+}
+
+export async function giveIssues({ written, agent }: SetUp): Promise<void> {
+  for (const { key } of written) if (!(await updateIssue(key, { assignee_id: agent!.id }))) return
+}
+
+/** The four steps are done and read. */
+export function closeSteps() {
+  finishSteps()
+  endSteps()
+}

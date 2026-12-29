@@ -34,6 +34,8 @@ const DIALOG = '[aria-modal="true"]:not(.palette)'
 const MOVE_KEYS: Partial<Record<string, BoardMove>> = { j: 'down', k: 'up', ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' }
 /** What answers Enter by itself. */
 const CONTROL = 'a[href], button, summary, [role="button"], [role="link"]'
+/** The app behind the first steps (Shell). Only the keys that change the workspace are still there. */
+const PICTURE = '.app[inert]'
 const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"]'
 
 /** Moves the focus from the card that has it, and returns the card now focused. */
@@ -97,6 +99,7 @@ export function useGlobalKeys() {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
       const ui = useUi.getState()
+      if (document.querySelector(PICTURE) && chordPlace(e) === null) return
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         ui.setPalette(!ui.palette)

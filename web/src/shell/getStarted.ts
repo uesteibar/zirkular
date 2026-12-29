@@ -14,6 +14,9 @@ export type Step = { id: StepId; done: boolean }
 /** Who the steps are for, and whether they own this workspace. */
 export type Person = { me: string; owner: boolean }
 
+export const GET_STARTED = 'Get started'
+export const HIDE_STEPS = 'Hide these steps'
+
 /** What is kept on this device, per person and workspace: none of these is the first visit. */
 export const HIDDEN = 'hidden'
 export const FINISHED = 'finished'

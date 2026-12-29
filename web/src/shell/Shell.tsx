@@ -32,13 +32,16 @@ import { Sidebar, Tabbar } from './Sidebar'
 import { CloseHost } from '../views/issue/CloseConfirm'
 import { WaitingHost } from '../views/issue/WaitingPrompt'
 import { useInboxFeed } from '../views/inbox/store'
+import { SetUpHost } from './setup/SetUp'
+import { useIsPicture } from './setup/useSetUp'
 import { useSidebarPlace } from './useSidebarPlace'
 
 /** The place of the sidebar and the white panel beside it. */
 function Panels({ children }: { children: ReactNode }) {
   const { state, style } = useSidebarPlace()
+  const picture = useIsPicture()
   return (
-    <div className={'app' + state} style={style}>
+    <div className={'app' + state} style={style} inert={picture}>
       {children}
     </div>
   )
@@ -90,6 +93,7 @@ export function Shell() {
   if (phase !== 'ready') return <EmptyPanels />
   return (
     <>
+      <SetUpHost />
       <Panels>
         <Sidebar />
         <main className="main" id="main">
