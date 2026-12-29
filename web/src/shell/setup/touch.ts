@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useLocation } from 'react-router'
 import type { Status } from '../../replica/types'
-import { reducedMotion } from '../../ui/state'
+import { isMobile, reducedMotion } from '../../ui/state'
 import { path } from '../routes'
 import { first, type SetUp } from './rules'
 import { useFirstLook } from './useFirstLook'
@@ -23,7 +23,8 @@ function changed(s: SetUp, before: Columns): string | undefined {
 }
 
 function outline(card: HTMLElement) {
-  card.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' })
+  // A phone shows one column, which they chose: it stays.
+  if (!isMobile()) card.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' })
   card.animate([{ boxShadow: OUTLINE }, { boxShadow: OUTLINE, offset: 0.6 }, {}], OUTLINE_MS)
 }
 
@@ -45,7 +46,7 @@ export function useTouch(now: SetUpNow | null) {
     const before = seen.current
     seen.current = now && Object.fromEntries(now.s.theirs.map((i) => [i.key, i.status]))
     const isFirst = isFirstLook()
-    if (!now || !before || isFirst || now.place === 'hidden' || now.where === 'end') return
+    if (!now || !before || isFirst || now.place === 'hidden' || now.place === 'page' || now.where === 'end') return
     const key = changed(now.s, before)
     const board = now.s.project && path.project(now.s.project.id)
     if (key) showCard(key, () => page.current === board, Date.now() + DRAWN_WITHIN_MS)

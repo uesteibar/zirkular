@@ -3,20 +3,23 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../../api'
 import { closeMenu, useMenu, type MenuConfig } from '../../ui/menu'
 import { HIDDEN } from '../getStarted'
-import { NavigatorBridge } from '../navigator'
+import { NavigatorBridge, goTo } from '../navigator'
 import { Tabbar } from '../Sidebar'
 import { markKey } from '../useGetStarted'
+import { useToast } from '../../ui/toast'
 import { useWorkspaces } from '../workspaces'
 import { SetUpHost } from './SetUp'
-import { IN, NEW, board, sees, stage, useHome, wait } from './stage'
+import { ADDED, ASKED, CODE_MS, DONE, IN, NEW, SENT, TOO_LONG_MS, YES, board, sees, stage, useHome, wait } from './stage'
 
 vi.mock('../../ui/state', async (original) => ({ ...(await original<object>()), reducedMotion: () => true }))
 
 const PHONE_WINDOW = 390
 const DESKTOP_WINDOW = 1400
 const WELCOME = 'Welcome, Nora. Who sets up your workspace?'
+const BOARD = '/home/project/p1'
 
 let root: Root
 let host: HTMLElement
@@ -78,6 +81,8 @@ const click = (name: string) => act(async () => button(name)!.click())
 const moreTab = () => host.querySelector<HTMLButtonElement>('nav.tabbar button')!
 const rowsOf = (menu: MenuConfig) => menu.itemsNow?.('') ?? menu.items
 const openMore = async () => {
+  // The clock of a test stands still, and a menu that just closed does not open again at once.
+  useMenu.setState({ lastClosed: null })
   await act(async () => moreTab().click())
   return rowsOf(useMenu.getState().menu!)
 }
@@ -98,7 +103,34 @@ afterEach(async () => {
   widthListeners.clear()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  Reflect.deleteProperty(navigator, 'share')
+  document.querySelectorAll('[data-status]').forEach((el) => el.remove())
 })
+
+/** The phone's sheet: it sends, or they close it without sending. */
+const shares = (end: 'sends' | 'closed') => {
+  const share = vi.fn(async (_: ShareData) => {
+    if (end === 'closed') throw new DOMException('closed', 'AbortError')
+  })
+  Object.defineProperty(navigator, 'share', { configurable: true, value: share })
+  return share
+}
+const type = (text: string) =>
+  act(async () => {
+    const input = page()!.querySelector('input')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+const enter = () => act(async () => page()!.querySelector('form')!.requestSubmit())
+const go = (to: string) => act(async () => goTo(to))
+const text = () => page()!.textContent
+/** The row of More: the step that is next and how many are done. Picking it opens the page. */
+const moreRow = async () => {
+  const { sub, note } = (await openMore())[0]!
+  await pick('Get started')
+  return { sub, note }
+}
+const hasDot = () => !!moreTab().querySelector('.ws-dot')
 
 describe('who gets the page on a phone', () => {
   it('is the owner of an empty workspace, at once, with what is under it out of reach', async () => {
@@ -195,5 +227,210 @@ describe('one device, two sizes', () => {
     await resize(PHONE_WINDOW)
     await wait(0)
     expect(page()).toBeNull()
+  })
+})
+
+describe('the line', () => {
+  const toLine = async () => {
+    await mount()
+    await click('Let your agent do it')
+    await wait(0)
+  }
+
+  it('goes through the sheet of the phone, as text only, and then waits', async () => {
+    const share = shares('sends')
+    await toLine()
+    await click('Share')
+    expect(share).toHaveBeenCalledWith({ text: expect.stringContaining('/start/CODE-1 and do') })
+    expect(text()).toContain('Waiting for your agent')
+    expect(text()).toContain('You can close this page')
+  })
+
+  it('is as before when the sheet closes without sending', async () => {
+    shares('closed')
+    await toLine()
+    await click('Share')
+    expect(text()).not.toContain('Waiting for your agent')
+    expect(button('Back')).toBeDefined()
+    expect(useToast.getState().toasts).toEqual([])
+  })
+
+  it('is copied by the main button where the browser has no sheet', async () => {
+    await toLine()
+    expect(button('Share')).toBeUndefined()
+    expect(button('Copy')!.classList).toContain('primary')
+    await click('Copy')
+    expect(copied[0]).toContain('/start/CODE-1 and do')
+    expect(text()).toContain('Waiting for your agent')
+  })
+
+  it('is new when the first one ran out, and says to send it again', async () => {
+    shares('sends')
+    await toLine()
+    await click('Share')
+    await wait(CODE_MS + 1_000)
+    expect(text()).toContain('The first line ran out.')
+    expect(text()).toContain('CODE-2')
+  })
+
+  it('says that none could be made, and tries again', async () => {
+    vi.mocked(api.createConnectCode).mockRejectedValueOnce(new Error('offline'))
+    await toLine()
+    expect(button('Copy')).toBeUndefined()
+    await click('Try again')
+    await wait(0)
+    expect(text()).toContain('CODE-1')
+  })
+})
+
+describe('the steps, to the end', () => {
+  it('brings an agent from the first question to the first issue done', async () => {
+    shares('sends')
+    await mount()
+    await click('Let your agent do it')
+    await wait(0)
+    await click('Share')
+    await sees(['personal', 'lark'])
+    expect(text()).toContain('Lark is here.')
+    await sees(ASKED)
+    expect(heading()).toBe('Pick your first issues')
+    await click('Open Inbox')
+    expect(page()).toBeNull()
+
+    await go('/home/decisions/r1')
+    await sees(SENT, { before: ASKED })
+    expect(at).toBe('/home/decisions/r1')
+    await sees(SENT)
+    await go('/home/decisions')
+    expect(at).toBe(BOARD)
+
+    await sees([...ADDED, 'rule'])
+    expect(hasDot()).toBe(true)
+    expect(await moreRow()).toEqual({ sub: 'Should Lark pick up issues on its own?', note: '2 of 4' })
+    expect(heading()).toBe('Should Lark pick up issues on its own?')
+    await click('Open the question')
+    expect(at).toBe('/home/decisions/r2')
+    expect(page()).toBeNull()
+
+    await sees([...YES, 'setup_done', 'two_auto'])
+    await sees([...YES, 'setup_done', 'two_review', 'check'])
+    expect(await moreRow()).toMatchObject({ note: '3 of 4' })
+    await click('Open the question')
+    expect(at).toBe('/home/decisions/r3')
+
+    await sees(DONE)
+    expect(await moreRow()).toEqual({ sub: 'You are set up', note: '4 of 4' })
+    expect(heading()).toBe('You are set up')
+    expect(text()).toContain('put it in Todo')
+    await click('Done')
+    expect(page()).toBeNull()
+    expect((await openMore()).map((item) => item.label)).not.toContain('Get started')
+  })
+
+  it('gives a line to start the first one to whom starts it from the chat', async () => {
+    const share = shares('sends')
+    board([...ADDED, 'rule_no', 'rule_heard'])
+    await mount()
+    expect(heading()).toBe('Get the first one done')
+    await click('Share')
+    expect(share).toHaveBeenCalledWith({ text: 'Work on BIKE-2 in Zirkular' })
+  })
+
+  it('takes the name of a project and the issues from somebody who writes them', async () => {
+    const created = vi.spyOn(api, 'createProject').mockResolvedValue({ project: { id: 'p1' }, events: [] } as never)
+    shares('sends')
+    await mount()
+    await click('Set it up yourself')
+    expect(heading()).toBe('What are you working on?')
+    await type('Ortega Bikes')
+    await enter()
+    expect(created).toHaveBeenCalledWith({ name: 'Ortega Bikes', key: 'OB' })
+    await sees([...NEW, 'bike_first'])
+    expect(heading()).toBe('Send this to your agent')
+    await click('Share')
+
+    await sees([...NEW, 'bike_first', 'lark', 'setup'])
+    expect(heading()).toBe('What needs doing?')
+    expect(button('Give them to Lark')!.disabled).toBe(true)
+    const issue = vi.spyOn(api, 'createIssue').mockResolvedValue({ issue: { key: 'BIKE-2' }, events: [] } as never)
+    await type('Fix the install steps')
+    await enter()
+    expect(issue.mock.calls[0]![0]).toMatchObject({ project_id: 'p1', title: 'Fix the install steps', status: 'backlog' })
+
+    await sees([...NEW, 'bike_first', 'lark', 'setup', 'written'])
+    expect(page()!.querySelectorAll('ul li').length).toBe(2)
+    const give = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] } as never)
+    await click('Give them to Lark')
+    expect(give.mock.calls.length).toBe(2)
+    await sees([...NEW, 'bike_first', 'lark', 'setup', 'given'])
+    expect(heading()).toBe('Should Lark pick up issues on its own?')
+  })
+
+  it('gives a line to go on when the agent does not react', async () => {
+    const share = shares('sends')
+    board(SENT)
+    await mount()
+    await wait(TOO_LONG_MS)
+    expect(text()).toContain('Lark has not reacted to your answer yet')
+    await click('Share')
+    expect(share).toHaveBeenCalledWith({ text: 'I answered in Zirkular. Go on.' })
+  })
+
+  it.each([
+    ['the fork', NEW, undefined, WELCOME],
+    ['the line', NEW, 'Let your agent do it', 'Send this to your agent'],
+    ['the name', NEW, 'Set it up yourself', 'What are you working on?'],
+    ['the first question', ASKED, undefined, 'Pick your first issues'],
+    ['the second question', [...ADDED, 'rule'], undefined, 'Should Lark pick up issues on its own?'],
+  ] as const)('is at %s again after a reload', async (_, names, press, title) => {
+    board([...names])
+    await mount()
+    if (press) await click(press)
+    await reload()
+    expect(heading()).toBe(title)
+  })
+})
+
+describe('the board of a phone', () => {
+  const column = (status: string) => {
+    const cell = document.body.appendChild(document.createElement('div'))
+    cell.className = 'kcell'
+    cell.dataset.status = status
+    return (cell.scrollIntoView = vi.fn())
+  }
+
+  it('opens on the column of the first issue, once', async () => {
+    board(ASKED)
+    await mount()
+    await click('Open Inbox')
+    const backlog = column('backlog')
+    await sees(ADDED)
+    await wait(100)
+    expect(at).toBe(BOARD)
+    expect(backlog).toHaveBeenCalledTimes(1)
+    expect(backlog).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' })
+  })
+
+  it('outlines the card that changed without moving the column they look at', async () => {
+    board(ADDED)
+    await mount(BOARD)
+    await click('Close')
+    const card = document.body.appendChild(document.createElement('div'))
+    card.className = 'kcard'
+    card.dataset.key = 'BIKE-2'
+    card.scrollIntoView = vi.fn()
+    card.animate = vi.fn()
+    await sees([...YES, 'setup_done', 'two_todo'])
+    await wait(100)
+    expect(card.animate).toHaveBeenCalled()
+    expect(card.scrollIntoView).not.toHaveBeenCalled()
+    card.remove()
+  })
+
+  it('does not open while they read the page', async () => {
+    board(ASKED)
+    await mount()
+    await sees(ADDED)
+    expect(at).toBe('/home/decisions')
   })
 })
