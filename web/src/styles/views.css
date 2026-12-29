@@ -31,6 +31,7 @@
 .vform{display:grid;grid-template:"name acts" "filters filters" / minmax(0,1fr) auto}
 .vform-name{grid-area:name;min-width:0;padding:10px 6px 6px 14px;border:0;outline:0;background:none;font:600 15px/1.4 var(--font);color:var(--t1)}
 .vform-name::placeholder{color:var(--t4)}
+@media (pointer:coarse){.vform-name{font-size:16px}}
 .vform-acts{grid-area:acts;display:flex;gap:6px;padding:10px 10px 6px 0}
 .vform-filters{grid-area:filters;display:flex;align-items:center;gap:10px;min-width:0;padding:4px 10px 10px 12px}
 .vform-count{flex:none;font-size:var(--fs-sm);color:var(--t3);font-variant-numeric:tabular-nums}

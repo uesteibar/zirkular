@@ -35,6 +35,11 @@ body{font:var(--fs-md)/1.45 var(--font);color:var(--t1);background:var(--bg);-we
 main:focus-visible,[data-quiet-focus]:focus-visible{outline:none}
 a{color:inherit}
 button{font:inherit;color:inherit}
+/* A touch screen zooms into a field under 16px when it gets focus. Every field that raises a keyboard is at least 16px,
+   whatever its own rule sets, so a field added later has it too. The fields designed larger keep their size: see below. */
+@media (pointer:coarse){
+  :is(input:is(:not([type]),[type=text],[type=search],[type=email],[type=url],[type=tel],[type=number],[type=password],[type=date],[type=time],[type=datetime-local],[type=month],[type=week]),textarea,select,[contenteditable]:not([contenteditable=false])):not(.title-in,.rq-num-field input,.issue-title textarea,.vform-name){font-size:16px!important}
+}
 kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:2px 4px;min-width:18px;display:inline-block;text-align:center}
 .num{font-variant-numeric:tabular-nums}
 .i{width:16px;height:16px;flex:none}
@@ -868,7 +873,6 @@ body.dragging .lgroup.vacant .lrows{min-height:40px}
 .move-facts li.move-sub{display:block;padding:0 0 0 23px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wait-in{display:block;width:100%;height:34px;margin-top:12px;border:1px solid var(--line2);border-radius:7px;padding:0 10px;font:var(--fs-lg) var(--font);color:var(--t1);background:#fff}
 .wait-in:focus-visible{outline:none;border-color:var(--t4)}
-@media (pointer:coarse){.wait-in{font-size:16px}}
 .btn.danger{border-color:transparent;background:none;color:#b42318}
 .btn.danger:hover{background:#fef3f2}
 
