@@ -3498,6 +3498,36 @@ def turn(call, sid):
         self.turn_over(named("ZIR-1"))
         self.assertEqual(len(self.calls("run")), 1)
 
+    def test_a_slow_pass_does_not_start_what_another_pass_started_and_finished(self):
+        looks, over = self.root / "looks", self.root / "over"
+        looks.mkdir()
+        # A pass asks for the sessions after it read the board. Two that get there together go on one after
+        # the other: the second when the turn of the first is over, and its run lock free.
+        self.adapter(f"""
+_sessions = sessions
+
+
+def sessions(call):
+    if "prefix" in call:
+        look = Path({str(looks)!r}) / str(time.time_ns())
+        look.touch()
+        end = time.time() + 2
+        while len(list(look.parent.iterdir())) < 2 and time.time() < end:
+            time.sleep(0.02)
+        while look != min(look.parent.iterdir()) and not Path({str(over)!r}).exists():
+            time.sleep(0.02)
+        time.sleep(0.5 if look != min(look.parent.iterdir()) else 0)
+    return _sessions(call)
+
+
+def turn(call, sid):
+    Path({str(over)!r}).touch()
+    return {{"outcome": "ended"}}
+""")
+        self.board.add_issue("ZIR-1")
+        self.passes(2)
+        self.assertEqual(len(self.spawned), 1)
+
     def test_passes_at_the_same_moment_deliver_a_wake_once(self):
         self.held_issue("ZIR-1")
         self.once()  # the first pass only records the end of the feed
