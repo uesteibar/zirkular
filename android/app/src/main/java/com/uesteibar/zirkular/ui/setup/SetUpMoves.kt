@@ -34,17 +34,25 @@ enum class Move { None, Project, End }
 /** When the project opens by itself (`step`), and the end of the steps. They never take away what the person reads. */
 class SetUpMoves {
     private var last: String? = null
+    private var lastAt: At? = null
     private var hasHeard = false
     private var projectWaits = false
     private var endWaits = false
+
+    /** Whether the last [look] saw the steps turn to the end while the app was in use. */
+    var turnedToEnd = false
+        private set
 
     /** Looks at the steps again. [asks]: a question to the person is open. */
     fun look(now: Steps.On, caughtUp: Boolean, asks: Boolean, screen: Screen): Move {
         // What was on the board before this visit still comes in: that is no news.
         val before = last.takeIf { hasHeard }
+        val beforeAt = lastAt.takeIf { hasHeard }
         hasHeard = hasHeard || caughtUp
         val move = step(now.s, Seen(before, folded = screen.route != Place.GetStarted.route))
         last = move.seen
+        lastAt = now.where
+        turnedToEnd = beforeAt != null && beforeAt != At.End && now.where == At.End
         val turn = if (move.board || projectWaits) turnFor(screen, now.s.last?.id, asks) else Turn.Never
         projectWaits = turn == Turn.Later
         endWaits = screen.route != Place.GetStarted.route && now.where == At.End && (endWaits || (before != null && before != move.seen))

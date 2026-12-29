@@ -2,6 +2,8 @@ package com.uesteibar.zirkular.ui.setup
 
 import com.uesteibar.zirkular.ui.shell.Place
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val INBOX = "inbox"
@@ -85,5 +87,29 @@ class SetUpMovesTest {
         assertEquals(Move.None, watching.look(on(*done), caughtUp = true, asks = false, Screen(Place.GetStarted.route)))
         assertEquals(Move.None, watching.look(on(*done), caughtUp = true, asks = false, project))
         assertEquals(Move.None, SetUpMoves().look(on(*done), caughtUp = true, asks = false, project))
+    }
+
+    @Test
+    fun `the end that comes while the app is in use turns, once`() {
+        val moves = moves()
+        moves.look(on(*done), caughtUp = true, asks = false, project)
+        assertTrue("the end came", moves.turnedToEnd)
+        moves.look(on(*done), caughtUp = true, asks = false, project)
+        assertFalse("not again", moves.turnedToEnd)
+    }
+
+    @Test
+    fun `the end turns whatever is on the screen, the page of the steps included`() {
+        val moves = moves()
+        moves.look(on(*done), caughtUp = true, asks = false, Screen(Place.GetStarted.route))
+        assertTrue(moves.turnedToEnd)
+    }
+
+    @Test
+    fun `the end that is there when the phone catches up is no turn`() {
+        val moves = SetUpMoves()
+        moves.look(on(*done), caughtUp = false, asks = false, project)
+        moves.look(on(*done), caughtUp = true, asks = false, project)
+        assertFalse(moves.turnedToEnd)
     }
 }

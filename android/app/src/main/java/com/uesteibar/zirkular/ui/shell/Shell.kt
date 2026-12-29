@@ -361,7 +361,7 @@ fun Shell(
     val person = Person(session.member.id, owner = session.workspace?.isOwned == true)
     val marks by savedGetStarted.collectAsStateWithLifecycle()
     val firstSteps = rememberFirstSteps(replica, replicaState, session.replicaKey, person, marks, keptSteps, pushCard, onPersistGetStarted)
-    val setUpGo = remember(nav, inboxUi) { SetUpGo(nav, inboxUi) }
+    val setUpGo = remember(nav, inboxUi, listsUi) { SetUpGo(nav, inboxUi, listsUi) }
     SetUpEffects(firstSteps, replicaState, entry, menuOpen, linked = openLink != null, setUpGo)
     val getStarted = rememberGetStarted(replicaState, session.replicaKey, person, marks, onPersistGetStarted).takeIf { firstSteps.on == null }
     val projectActions = remember(writes, toastState, scope) { ProjectActions(writes, toastState, scope) }

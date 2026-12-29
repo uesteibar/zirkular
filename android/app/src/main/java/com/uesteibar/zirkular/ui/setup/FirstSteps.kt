@@ -157,7 +157,9 @@ private fun MoveEffect(first: FirstSteps, state: ReplicaState, screen: Screen, g
     val on = first.on ?: return
     val asks = pendingRequestCount(state.view.requests.values.toList(), first.phone.person.me) > 0
     LaunchedEffect(on, state.caughtUp, asks, screen) {
-        when (moves.look(on, state.caughtUp, asks, screen)) {
+        val move = moves.look(on, state.caughtUp, asks, screen)
+        if (moves.turnedToEnd) go.showDoneOnBoard(on.s.project)
+        when (move) {
             Move.Project -> go.project(on.s.project)
             Move.End -> go.page()
             Move.None -> Unit
