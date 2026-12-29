@@ -12,6 +12,8 @@ import com.uesteibar.zirkular.ui.components.ZkMenuLabel
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
 import com.uesteibar.zirkular.ui.components.ZkMenuStepRow
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.setup.FirstSteps
+import com.uesteibar.zirkular.ui.setup.SetUpRow
 
 private const val TITLE = "Get started"
 private const val HIDE = "Hide these steps"
@@ -55,9 +57,20 @@ private val Step.icon
         Step.Issue -> ZkIcons.SquarePen
     }
 
+/** Whether the pill's menu has a step for the person to take. On the page of the first steps they see it. */
+fun hasStepsToTake(first: FirstSteps, getStarted: List<GetStartedStep>?, place: Place): Boolean =
+    getStarted != null || (first.on?.isTurn == true && place != Place.GetStarted)
+
+/** The steps at the top of the pill's menu: the way to the page of the first ones, or for everybody else the three. */
+@Composable
+fun ColumnScope.StepsMenu(first: FirstSteps, getStarted: List<GetStartedStep>?, onPage: () -> Unit, onStep: (Step) -> Unit, onHide: () -> Unit) {
+    first.on?.let { SetUpRow(it, onPage) }
+    getStarted?.let { GetStartedMenu(it, onStep, onHide) }
+}
+
 /** The group at the top of the pill's menu, closed off by a line. */
 @Composable
-fun ColumnScope.GetStartedMenu(steps: List<GetStartedStep>, onOpen: (Step) -> Unit, onHide: () -> Unit) {
+private fun ColumnScope.GetStartedMenu(steps: List<GetStartedStep>, onOpen: (Step) -> Unit, onHide: () -> Unit) {
     ZkMenuLabel(TITLE)
     steps.forEach { step -> ZkMenuStepRow(step.id.icon, step.id.label, step.done, onClick = { onOpen(step.id) }) }
     ZkMenuRow(ZkIcons.X, HIDE, onClick = onHide)
