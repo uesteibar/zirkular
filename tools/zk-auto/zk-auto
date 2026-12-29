@@ -80,13 +80,13 @@ of model, provider, reasoning. A missing key means the --model option or the pro
 (10 s), failing or unreadable router is logged and the session starts with the defaults. A model at
 its usage limit is left out (see Usage limit). `status`
 runs it too, so it must have no side effects. The default of --router is $ZK_AUTO_ROUTER; `install
---router` writes it for that profile only, as a systemd drop-in.
+--router` writes it for that profile only: a systemd drop-in, on a Mac a variable in the LaunchAgent.
 
 Commands:
   zk-auto watch                  poll every --interval seconds (default 120)
   zk-auto once                   one pass, then exit
   zk-auto status                 show what a pass would start; change nothing
-  zk-auto install --profile P    one systemd user service per profile
+  zk-auto install --profile P    one service per profile: a systemd user unit, on a Mac a LaunchAgent
   zk-auto uninstall --profile P  stop and remove it
 
 Board and token come from the profile's environment: ZIRKULAR_URL and
@@ -103,6 +103,7 @@ import contextlib
 import fcntl
 import json
 import os
+import plistlib
 import re
 import select
 import shlex
@@ -124,6 +125,10 @@ HTTP_TIMEOUT = 30
 CLAIM_TTL = 24 * 3600
 EXIT_LOCAL, EXIT_TOKEN, EXIT_API = 1, 3, 4
 SERVICE_TEMPLATE = "zk-auto@.service"
+AGENT_LABEL = "com.uesteibar.zk-auto."  # on a Mac: with the profile after it, the service and its file
+RESTART_SECONDS = 30
+NO_RESTART = (EXIT_LOCAL, EXIT_TOKEN)  # a missing token or profile will not fix itself
+SYSTEM_PYTHON = "/usr/bin/python3"
 ROUTER_ENV = "ZK_AUTO_ROUTER"
 ROUTER_DROPIN = "router.conf"
 CONTRACT = 1  # the version of the adapter contract, sent on every call
@@ -141,6 +146,7 @@ ENDED, ASKING, USAGE_LIMIT, FAILED = OUTCOMES = ("ended", "asking", "usage_limit
 HARNESS_LOG = "harness.log"  # in an issue folder: what the adapter printed during its turns
 WEB_LINKS = ("https://", "http://", "mailto:")  # what the web app renders as a markdown link
 SERVICE_CMD_TIMEOUT = 60
+BOOTOUT_SECONDS = 40  # launchd gives a service 20 s to end before it kills it
 ROUTER_TIMEOUT = 10
 ROUTE_FIELDS = ("model", "provider", "reasoning")
 ROUTER_REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -2029,9 +2035,8 @@ def unit_python():
     """The interpreter the unit runs on. A virtualenv's own path, and the managed base it
     points to, both change when the tool that owns them updates: the system one does not.
     Python 3.9+ is enough for this stdlib-only script."""
-    system = "/usr/bin/python3"
-    if Path(system).exists() and _python_ok(system):
-        return system
+    if Path(SYSTEM_PYTHON).exists() and _python_ok(SYSTEM_PYTHON):
+        return SYSTEM_PYTHON
     if sys.prefix != sys.base_prefix:
         base = getattr(sys, "_base_executable", None)
         if base and Path(base).exists() and _python_ok(base):
@@ -2043,7 +2048,26 @@ def unit_python():
     return sys.executable
 
 
+def on_a_mac():
+    return sys.platform == "darwin"
+
+
+def system_python_is_a_stub():
+    """On a Mac without Apple's command line tools, SYSTEM_PYTHON is a stub that opens a dialog to
+    install them. With the tools it runs the Python in their folder."""
+    if not on_a_mac():
+        return False
+    try:
+        tools = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True, timeout=15,
+                               stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return tools.returncode != 0 or not (Path(tools.stdout.strip()) / "usr" / "bin" / "python3").exists()
+
+
 def _python_ok(path):
+    if str(path) == SYSTEM_PYTHON and system_python_is_a_stub():
+        return False
     try:
         out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.SubprocessError):
@@ -2069,13 +2093,112 @@ ExecStart={unit_quote(python)} {unit_quote(script)} watch --profile %i
 # Stopping the watcher must never kill the sessions it started.
 KillMode=process
 Restart=on-failure
-RestartSec=30
+RestartSec={RESTART_SECONDS}
 # A missing token or profile will not fix itself: do not retry it.
-RestartPreventExitStatus={EXIT_LOCAL} {EXIT_TOKEN}
+RestartPreventExitStatus={" ".join(map(str, NO_RESTART))}
 
 [Install]
 WantedBy=default.target
 """
+
+
+# On a Mac: one LaunchAgent for each profile.
+
+def launchctl(*argv):
+    return subprocess.run(["launchctl", *argv], capture_output=True, text=True, timeout=SERVICE_CMD_TIMEOUT,
+                          stdin=subprocess.DEVNULL)
+
+
+def launchd_domain():
+    """The login session of this user, on the Mac's own screen: where LaunchAgents run."""
+    return f"gui/{os.getuid()}"
+
+
+def launchd_has(target):
+    """Whether launchd knows ``target``, a domain or a service in one."""
+    try:
+        return launchctl("print", target).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def agent_label(profile):
+    return AGENT_LABEL + profile
+
+
+def agent_path(profile):
+    return Path.home() / "Library" / "LaunchAgents" / f"{agent_label(profile)}.plist"
+
+
+def agent_log(profile):
+    return Path.home() / "Library" / "Logs" / "zk-auto" / f"{profile}.log"
+
+
+def harness_variable(args):
+    """(name, value) of the variable that gives the service its harness; no value for the default one."""
+    return (HARNESS_NAME_ENV, args.harness) if args.harness else (HARNESS_ENV, args.harness_cmd)
+
+
+def agent_plist(args):
+    options = dict([harness_variable(args), (ROUTER_ENV, args.router)])
+    log_path = str(agent_log(args.profile))
+    return plistlib.dumps({
+        "Label": agent_label(args.profile),
+        "ProgramArguments": [unit_python(), os.path.abspath(__file__), "--launchd", "watch", "--profile", args.profile],
+        "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                                 **{name: value for name, value in options.items() if value}},
+        "WorkingDirectory": str(Path.home()),
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},  # start it again unless it exits 0 (see --launchd)
+        "ThrottleInterval": RESTART_SECONDS,
+        "AbandonProcessGroup": True,  # stopping the watcher must never kill the sessions it started
+        "StandardOutPath": log_path,
+        "StandardErrorPath": log_path,
+    })
+
+
+def stop_agent(service):
+    """Take ``service`` out of launchd, and wait until it is gone: `bootout` can return before that."""
+    said = launchctl("bootout", service).stderr.strip()
+    deadline = time.monotonic() + BOOTOUT_SECONDS
+    while launchd_has(service):
+        if time.monotonic() > deadline:
+            raise HarnessError(f"`launchctl bootout {service}` did not stop it: {said[:200]}")
+        time.sleep(0.2)
+
+
+def install_agent(args):
+    path, log_path = agent_path(args.profile), agent_log(args.profile)
+    service = f"{launchd_domain()}/{agent_label(args.profile)}"
+    for folder in (path.parent, log_path.parent):
+        folder.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(agent_plist(args))
+    path.chmod(0o644)  # launchd refuses a file that others can write
+    print(f"wrote {path}")
+    if launchd_has(service):  # it runs with what an earlier install wrote
+        stop_agent(service)
+    for step in (("enable", service), ("bootstrap", launchd_domain(), str(path))):
+        run = launchctl(*step)
+        if run.returncode != 0:
+            raise HarnessError(f"`launchctl {' '.join(step)}` exited {run.returncode}: {run.stderr.strip()[:200]}")
+    print(f"started {agent_label(args.profile)}; it also starts when you log in")
+    print(f"follow the logs: tail -F {shlex.quote(str(log_path))}")
+    print(f"to stop it: {shlex.quote(os.path.abspath(__file__))} uninstall --profile {shlex.quote(args.profile)}")
+    return 0
+
+
+def uninstall_agent(args):
+    path, service = agent_path(args.profile), f"{launchd_domain()}/{agent_label(args.profile)}"
+    runs = launchd_has(service)
+    if not runs and not path.exists():
+        print(f"nothing is installed for profile {args.profile}. Stop a foreground watcher yourself.")
+        return 0
+    if runs:
+        stop_agent(service)
+        print(f"stopped {agent_label(args.profile)}; sessions it started keep running")
+    path.unlink(missing_ok=True)
+    print(f"removed {path}")
+    return 0
 
 
 def foreground_hint(args):
@@ -2130,7 +2253,8 @@ def installed_command(flag, command):
     return shlex.join([program, *words[1:]])
 
 
-def install(args):
+def check_profile(args):
+    """Refuse a profile that a service could not run, before anything is written. Says what it found."""
     for flag, value in (("--url", args.url), ("--state-dir", args.state_dir),
                         ("--title-prefix", args.title_prefix), ("--project", args.project),
                         ("--token-var", None if args.token_var == TOKEN_VAR else args.token_var)):
@@ -2153,16 +2277,27 @@ def install(args):
         raise HarnessError(f"could not check the token against {url}: {e}") from None
     print(f"profile {args.profile}: {harness.name}, {harness.home}")
     print(f"board {url}: token accepted as {me.get('name') or me.get('id') or 'this agent'}")
-    if not systemd_user_available():
-        print("This host has no `systemctl --user`. Run the watcher in the foreground instead:")
-        print(f"  {foreground_hint(args)}")
-        return 0
+
+
+def install(args):
+    check_profile(args)
+    if on_a_mac() and launchd_has(launchd_domain()):
+        return install_agent(args)
+    if systemd_user_available():
+        return install_unit(args)
+    missing = ("`launchctl` finds no login session of yours on the screen of this Mac" if on_a_mac()
+               else "This host has no `systemctl --user`")
+    print(f"{missing}. Run the watcher in the foreground instead:")
+    print(f"  {foreground_hint(args)}")
+    return 0
+
+
+def install_unit(args):
     unit_dir = systemd_unit_dir()
     unit_dir.mkdir(parents=True, exist_ok=True)
     (unit_dir / SERVICE_TEMPLATE).write_text(service_unit())
     print(f"wrote {unit_dir / SERVICE_TEMPLATE}")
-    variable, value = (HARNESS_NAME_ENV, args.harness) if args.harness else (HARNESS_ENV, args.harness_cmd)
-    set_dropin(args.profile, HARNESS_DROPIN, variable, value, "harness adapter", "it runs on the default one")
+    set_dropin(args.profile, HARNESS_DROPIN, *harness_variable(args), "harness adapter", "it runs on the default one")
     set_dropin(args.profile, ROUTER_DROPIN, ROUTER_ENV, args.router, "router",
                "new sessions use the profile's model")
     unit = f"zk-auto@{args.profile}.service"
@@ -2177,6 +2312,8 @@ def install(args):
 
 
 def uninstall(args):
+    if on_a_mac():
+        return uninstall_agent(args)
     if not systemd_user_available():
         print("This host has no `systemctl --user`: nothing installed here. "
               "Stop the foreground watcher yourself.")
@@ -2242,6 +2379,7 @@ def parse(argv):
         common(sub.add_parser(name), argparse.SUPPRESS)
     p.add_argument("--session-name", default=None, help=argparse.SUPPRESS)  # of `_run`: its Issue.name
     p.add_argument("--feed-seen", type=int, default=None, help=argparse.SUPPRESS)  # of `_run`: the feed at its start
+    p.add_argument("--launchd", action="store_true", help=argparse.SUPPRESS)  # of `watch` in a LaunchAgent
     p.add_argument("--lock-fd", type=int, default=None, help=argparse.SUPPRESS)  # of `_run`: its open run lock
     run = sub.add_parser("_run")  # internal: the detached child of one start
     run.add_argument("ref")
@@ -2257,6 +2395,12 @@ def parse(argv):
 
 def main(argv=None):
     args = parse(sys.argv[1:] if argv is None else argv)
+    code = run_command(args)
+    # launchd has no list of exit codes that must not start a service again, only "not after a 0".
+    return 0 if args.launchd and code in NO_RESTART else code
+
+
+def run_command(args):
     if not args.profile:
         print("zk-auto: --profile is required (the harness profile of the agent)", file=sys.stderr)
         return EXIT_LOCAL

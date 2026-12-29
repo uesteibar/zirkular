@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for zk-auto against a fake board (local HTTP server), a fake `hermes` and a fake
-`systemctl` (executables that record their argv). Nothing here touches a real board, a real
-Hermes home or the real systemd user directory: every run gets its own HOME."""
+"""Tests for zk-auto against a fake board (local HTTP server), a fake `hermes` and a fake `systemctl`
+and `launchctl` (executables that record their argv). Nothing here touches a real board, a real Hermes
+home, the real systemd user directory or the real LaunchAgents: every run gets its own HOME. The tests
+of `install` say which system they are on, so those of Linux and of a Mac run on both."""
 
 import contextlib
 import datetime
@@ -10,6 +11,7 @@ import io
 import json
 import os
 import pathlib
+import plistlib
 import re
 import shutil
 import signal
@@ -221,6 +223,62 @@ elif argv[:2] == ["--user", "disable"]:
 '''
 
 
+# As launchctl of macOS: `bootout` returns before the service is gone, and `bootstrap` refuses one that is
+# still there or that was disabled. $FAKE_LAUNCHD_NO_SESSION: nobody is logged in on the screen.
+FAKE_LAUNCHCTL = r'''#!__PYTHON__
+import json, os, plistlib, sys
+
+root = os.environ["FAKE_HERMES_ROOT"]
+argv = sys.argv[1:]
+with open(os.path.join(root, "launchctl.log"), "a") as f:
+    f.write(json.dumps(argv) + "\n")
+store = os.path.join(root, "launchd.json")
+services = json.load(open(store)) if os.path.exists(store) else {}
+domain = f"gui/{os.getuid()}"
+
+
+def leave(code, said=""):
+    json.dump(services, open(store, "w"))
+    print(said, file=sys.stderr)
+    sys.exit(code)
+
+
+if os.environ.get("FAKE_LAUNCHD_NO_SESSION"):
+    leave(125, "Domain does not support specified action")
+if argv == ["print", domain]:
+    leave(0)
+verb, target = argv[0], argv[1]
+label = target.removeprefix(domain + "/")
+state = services.get(label, "gone")
+if verb == "print":
+    if state == "leaving":
+        services[label] = "gone"
+    leave(113 if state in ("gone", "disabled") else 0)
+elif verb == "enable":
+    if state == "disabled":
+        services[label] = "gone"
+    leave(0)
+elif verb == "bootout":
+    if state != "loaded":
+        leave(3, "Boot-out failed: 3: No such process")
+    services[label] = "leaving"
+    leave(36, "Boot-out failed: 36: Operation now in progress")
+elif verb == "bootstrap" and target == domain:
+    label = plistlib.load(open(argv[2], "rb"))["Label"]
+    if services.get(label, "gone") != "gone":
+        leave(5, "Bootstrap failed: 5: Input/output error")
+    if os.environ.get("FAKE_LAUNCHD_REFUSES"):
+        leave(5, "Bootstrap failed: 5: Input/output error")
+    services[label] = "loaded"
+    leave(0)
+leave(64, "unknown command")
+'''
+
+# Run zk-auto as if on the system $1. What reads sys.platform at its import comes first.
+ON_PLATFORM = "import runpy, subprocess, sys, urllib.request; sys.platform = sys.argv[1]; " \
+              "sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+
+
 def split_ref(ref):
     """("home", "T-1") of "home/T-1"; a bare key is in the first workspace."""
     slug, _, key = ref.rpartition("/")
@@ -429,6 +487,8 @@ def ended(pid):
 
 
 class ZkAutoCase(unittest.TestCase):
+    platform = "linux"  # what `install` and `uninstall` find themselves on, wherever the tests run
+
     def setUp(self):
         self.board = FakeBoard()
         self.root = pathlib.Path(tempfile.mkdtemp(prefix="zk-auto-test-")).resolve()
@@ -438,7 +498,7 @@ class ZkAutoCase(unittest.TestCase):
         self.folder = self.root / "zirkular-folder"
         for d in (self.bin, self.home, self.fake_user_home, self.folder):
             d.mkdir()
-        for name, source in (("hermes", FAKE_HERMES), ("systemctl", FAKE_SYSTEMCTL)):
+        for name, source in (("hermes", FAKE_HERMES), ("systemctl", FAKE_SYSTEMCTL), ("launchctl", FAKE_LAUNCHCTL)):
             (self.bin / name).write_text(source.replace("__PYTHON__", sys.executable))
             (self.bin / name).chmod(0o755)
         self.state_dir = self.home / "cache" / "zk-auto"
@@ -463,7 +523,8 @@ class ZkAutoCase(unittest.TestCase):
 
     # -- helpers --
     def zk(self, *args, env=None):
-        return subprocess.run([sys.executable, str(ZK_AUTO), *args], capture_output=True, text=True,
+        on = [] if args[0] not in ("install", "uninstall") else ["-c", ON_PLATFORM, self.platform]
+        return subprocess.run([sys.executable, *on, str(ZK_AUTO), *args], capture_output=True, text=True,
                               env={**self.env, **(env or {})}, timeout=60)
 
     def once(self, *extra, env=None):
@@ -2542,6 +2603,230 @@ class InstallTests(ZkAutoCase):
         self.assertIn("no `systemctl --user`", run.stdout)
         self.assertIn(f"{ZK_AUTO} watch --profile {PROFILE}", run.stdout)
         self.assertFalse(self.unit_dir().exists())
+
+
+class MacInstallTests(ZkAutoCase):
+    """`install` and `uninstall` on a Mac: a LaunchAgent for each profile."""
+
+    platform = "darwin"
+
+    def setUp(self):
+        super().setUp()
+        self.label = f"com.uesteibar.zk-auto.{PROFILE}"
+        self.domain = f"gui/{os.getuid()}"
+        self.plist = self.fake_user_home / "Library" / "LaunchAgents" / f"{self.label}.plist"
+        self.log = self.fake_user_home / "Library" / "Logs" / "zk-auto" / f"{PROFILE}.log"
+        self.router = self.root / "route & go.sh"
+        self.router.write_text("#!/bin/sh\necho '{}'\n")
+        self.router.chmod(0o755)
+
+    def install(self, *extra, env=None):
+        run = self.zk("install", "--profile", PROFILE, *extra, env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run
+
+    def agent(self):
+        return plistlib.loads(self.plist.read_bytes())
+
+    def launchctl_calls(self, *without):
+        return [c for c in complete_records(self.root / "launchctl.log") if c[0] not in without]
+
+    def loaded(self):
+        return [label for label, state in json.loads((self.root / "launchd.json").read_text()).items()
+                if state == "loaded"]
+
+    def test_install_writes_a_launch_agent_and_starts_it(self):
+        run = self.install()
+        agent = self.agent()
+        python, *command = agent.pop("ProgramArguments")
+        self.assertTrue(os.access(python, os.X_OK))
+        self.assertEqual(command, [str(ZK_AUTO), "--launchd", "watch", "--profile", PROFILE])
+        self.assertEqual(agent, {
+            "Label": self.label, "EnvironmentVariables": {"PATH": str(self.bin)},
+            "WorkingDirectory": str(self.fake_user_home), "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False},
+            "ThrottleInterval": 30, "AbandonProcessGroup": True,
+            "StandardOutPath": str(self.log), "StandardErrorPath": str(self.log)})
+        self.assertTrue(self.log.parent.is_dir())  # launchd does not make it
+        self.assertEqual(self.loaded(), [self.label])
+        self.assertIn(f"tail -F {self.log}", run.stdout)
+        self.assertIn(f"{ZK_AUTO} uninstall --profile {PROFILE}", run.stdout)
+        self.assertFalse((self.fake_user_home / ".config" / "systemd").exists())
+        self.assertFalse((self.root / "systemctl.log").exists())
+
+    def test_the_file_is_one_that_launchd_accepts_whatever_the_umask(self):
+        saved = os.umask(0o002)  # launchd refuses a file that the group can write
+        try:
+            self.install()
+        finally:
+            os.umask(saved)
+        self.assertEqual(self.plist.stat().st_mode & 0o777, 0o644)
+
+    def test_no_secret_goes_into_the_file_or_the_output(self):
+        run = self.install()
+        self.assertNotIn(TOKEN, self.plist.read_text() + run.stdout + run.stderr)
+        self.assertNotIn(self.board.url, self.plist.read_text())
+
+    def test_the_router_and_the_harness_go_into_the_file_and_a_shell_variable_does_not(self):
+        env = {"ZK_AUTO_ROUTER": "/shell/router", "ZK_AUTO_HARNESS_CMD": "/shell/adapter"}
+        self.install("--router", f"'{self.router}' --map 'a b'", "--harness", "hermes", env=env)
+        self.assertEqual(self.agent()["EnvironmentVariables"], {
+            "PATH": str(self.bin), "ZK_AUTO_HARNESS": "hermes", "ZK_AUTO_ROUTER": f"'{self.router}' --map 'a b'"})
+
+    def test_an_adapter_of_your_own_goes_into_the_file_by_its_full_path(self):
+        adapter = self.bin / "my-adapter"
+        shutil.copy2(HERMES_ADAPTER, adapter)
+        adapter.write_text(adapter.read_text().replace("/usr/bin/env python3", sys.executable, 1))
+        self.install("--harness-cmd", "my-adapter")
+        self.assertEqual(self.agent()["EnvironmentVariables"]["ZK_AUTO_HARNESS_CMD"], str(adapter))
+
+    def test_installing_again_restarts_it_with_the_new_options(self):
+        self.install("--router", f"'{self.router}'")
+        self.install()
+        self.assertNotIn("ZK_AUTO_ROUTER", self.agent()["EnvironmentVariables"])
+        self.assertEqual(self.loaded(), [self.label])
+        self.assertEqual([c[0] for c in self.launchctl_calls("print")],
+                         ["enable", "bootstrap", "bootout", "enable", "bootstrap"])
+
+    def test_install_starts_one_that_was_disabled(self):
+        (self.root / "launchd.json").write_text(json.dumps({self.label: "disabled"}))
+        self.install()
+        self.assertEqual(self.loaded(), [self.label])
+
+    def test_each_profile_has_its_own(self):
+        self.install()
+        other = self.zk("install", "--profile", "other", env={"FAKE_HERMES_PROFILE": "other"})
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertEqual(len(self.loaded()), 2)
+        self.zk("uninstall", "--profile", "other")
+        self.assertEqual(self.loaded(), [self.label])
+        self.assertEqual([f.name for f in self.plist.parent.iterdir()], [self.plist.name])
+
+    def test_uninstall_stops_it_and_removes_the_file_and_keeps_the_log(self):
+        self.install()
+        self.log.write_text("a line\n")
+        run = self.zk("uninstall", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.loaded(), [])
+        self.assertFalse(self.plist.exists())
+        self.assertTrue(self.log.exists())
+        self.assertIn("sessions it started keep running", run.stdout)
+        again = self.zk("uninstall", "--profile", PROFILE)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn(f"nothing is installed for profile {PROFILE}", again.stdout)
+
+    def test_uninstall_removes_the_file_of_one_that_was_stopped_by_hand(self):
+        self.install()
+        (self.root / "launchd.json").write_text("{}")
+        self.assertEqual(self.zk("uninstall", "--profile", PROFILE).returncode, 0)
+        self.assertFalse(self.plist.exists())
+
+    def test_install_says_why_launchd_did_not_take_it(self):
+        run = self.zk("install", "--profile", PROFILE, env={"FAKE_LAUNCHD_REFUSES": "1"})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("Bootstrap failed: 5", run.stderr)
+
+    def test_install_refuses_the_same_things_as_on_linux(self):
+        for env, extra, why in (({"ZIRKULAR_TOKEN": ""}, (), "ZIRKULAR_TOKEN is not set"),
+                                ({"ZIRKULAR_TOKEN": "zkt_wrong"}, (), "rejected the token"),
+                                ({}, ("--router", "/no/such/router"), "not an executable file"),
+                                ({}, ("--url", "https://other.example"), "drop --url")):
+            with self.subTest(why=why):
+                run = self.zk("install", "--profile", PROFILE, *extra, env=env)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(why, run.stderr)
+                self.assertFalse(self.plist.exists())
+        self.assertEqual(self.launchctl_calls(), [])
+
+    def test_without_a_login_session_install_prints_the_foreground_command(self):
+        run = self.install("--harness", "hermes", env={"FAKE_LAUNCHD_NO_SESSION": "1"})
+        self.assertIn(f"{ZK_AUTO} watch --profile {PROFILE} --harness hermes", run.stdout)
+        self.assertFalse(self.plist.exists())
+
+    def test_without_launchctl_install_prints_the_foreground_command(self):
+        (self.bin / "launchctl").unlink()
+        self.assertIn(f"{ZK_AUTO} watch --profile {PROFILE}", self.install().stdout)
+        self.assertFalse(self.plist.exists())
+
+    # -- what launchd runs: the command and the environment of the file --
+    def start_agent(self, **env):
+        agent = self.agent()
+        watcher = subprocess.Popen(
+            agent["ProgramArguments"], cwd=agent["WorkingDirectory"], start_new_session=True, text=True,
+            env={**self.env, **agent["EnvironmentVariables"], "PYTHONDONTWRITEBYTECODE": "1", **env},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(watcher.stdout.close)
+        self.sleepers.append(watcher)
+        return watcher
+
+    def test_launchd_does_not_try_again_what_a_restart_cannot_fix(self):
+        self.install()
+        for env, why in (({"ZIRKULAR_TOKEN": ""}, "set ZIRKULAR_TOKEN"), ({"ZIRKULAR_TOKEN": "zkt_wrong"}, "401"),
+                         ({"FAKE_HERMES_PROFILE": "renamed"}, "no Hermes profile")):
+            with self.subTest(why=why):
+                watcher = self.start_agent(**env)
+                self.assertIn(why, watcher.communicate(timeout=60)[0])
+                self.assertEqual(watcher.returncode, 0)  # KeepAlive starts again what exits with another code
+
+    def test_launchd_starts_it_again_after_a_crash(self):
+        self.install()
+        self.state_dir.parent.mkdir(parents=True)
+        self.state_dir.write_text("in the way")
+        watcher = self.start_agent()
+        self.assertIn("Traceback", watcher.communicate(timeout=60)[0])
+        self.assertNotEqual(watcher.returncode, 0)
+
+    def test_stopping_the_watcher_leaves_its_session_and_the_next_one_sees_it(self):
+        self.install()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1")
+        go = self.root / "go"
+        watcher = self.start_agent(FAKE_HERMES_CHAT_GO=str(go))
+        self.wait_chats(1)
+        os.killpg(watcher.pid, signal.SIGKILL)  # all that is in its process group
+        said = watcher.communicate(timeout=60)[0]
+        pid = int(re.search(r"\(pid (\d+)", said).group(1))
+        self.spawned.append(pid)
+        self.assertFalse(ended(pid))
+        self.assertRegex(self.zk("status", "--profile", PROFILE).stdout, rf"working +{named('ZIR-1')}")
+        go.touch()
+        self.assertTrue(wait_for(lambda: ended(pid)))
+
+
+class MacPythonTests(ZkAutoCase):
+    """/usr/bin/python3 of a Mac without the command line tools is a stub that opens a dialog."""
+
+    def setUp(self):
+        super().setUp()
+        self.ran, self.tools = self.root / "ran", self.root / "tools"
+        self.system = self.root / "system-python3"
+        self.system.write_text(f"#!/bin/sh\necho x >> {self.ran}\necho 'Python 3.9.6'\n")
+        self.system.chmod(0o755)
+
+    def python(self, xcode_select):
+        """The interpreter of the service on a Mac whose `xcode-select` is the shell script given."""
+        if xcode_select:
+            (self.bin / "xcode-select").write_text(f"#!/bin/sh\n{xcode_select}\n")
+            (self.bin / "xcode-select").chmod(0o755)
+        zk = mod_for_unit_tests()
+        with unittest.mock.patch.object(zk, "SYSTEM_PYTHON", str(self.system)), \
+                unittest.mock.patch.object(zk.sys, "platform", "darwin"), \
+                unittest.mock.patch.dict(os.environ, {"PATH": str(self.bin)}):
+            return zk.unit_python()
+
+    def test_with_the_tools_the_service_runs_on_the_python_of_the_system(self):
+        (self.tools / "usr" / "bin").mkdir(parents=True)
+        (self.tools / "usr" / "bin" / "python3").touch()
+        self.assertEqual(self.python(f'[ "$1" = -p ] && echo {self.tools}'), str(self.system))
+
+    def test_without_them_it_takes_another_one_and_never_runs_the_stub(self):
+        for case, script in (("no tools", "echo 'xcode-select: error: unable to get active developer directory' >&2; exit 2"),
+                             ("a folder that is gone", f"echo {self.tools}"), ("no xcode-select", None)):
+            with self.subTest(case):
+                python = self.python(script)
+                self.assertNotEqual(python, str(self.system))
+                self.assertTrue(os.access(python, os.X_OK))
+                self.assertFalse(self.ran.exists())
+                (self.bin / "xcode-select").unlink(missing_ok=True)
 
 
 class HermesAdapterTests(ZkAutoCase):
