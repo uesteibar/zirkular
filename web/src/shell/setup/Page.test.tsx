@@ -275,11 +275,14 @@ describe('the line', () => {
     expect(text()).toContain('Waiting for your agent')
   })
 
-  it('is new when the first one ran out, and says to send it again', async () => {
+  it('is new when the first one ran out while they were away, and says to send it again', async () => {
     shares('sends')
     await toLine()
     await click('Share')
-    await wait(CODE_MS + 1_000)
+    await act(async () => {
+      vi.setSystemTime(Date.now() + CODE_MS + 1_000)
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
     expect(text()).toContain('The first line ran out.')
     expect(text()).toContain('CODE-2')
   })
