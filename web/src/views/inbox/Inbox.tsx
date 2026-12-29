@@ -237,8 +237,13 @@ function InboxPage({ selKey }: { selKey?: string }) {
           Inbox
         </Link>
         <span className="sep hide-m">/</span>
-        <span className="scope-crumb hide-m">{switcher}</span>
-        <span className="sep hide-m">/</span>
+        {/* It filters the list, which an open issue covers here. The bar needs its room for the issue's key. */}
+        {!narrow && (
+          <>
+            <span className="scope-crumb hide-m">{switcher}</span>
+            <span className="sep hide-m">/</span>
+          </>
+        )}
         <Link className="key" to={path.issue(issue.key)} data-tip="Open the issue page">
           {issue.key}
         </Link>

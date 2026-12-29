@@ -333,7 +333,10 @@ describe('Mentions with room for one column', () => {
     expect([oneColumn(), barBack()]).toEqual([false, null])
     await resize(NARROW)
     expect([at, itemOpen(), !!barBack()]).toEqual(['/acme/inbox/ACM-2', true, true])
+    // The project filter goes with the list: the key gets its room.
+    expect(bar.querySelector('.scope-crumb')).toBeNull()
     await resize(WIDE)
+    expect(bar.querySelector('.scope-crumb')).not.toBeNull()
     expect([at, oneColumn()]).toEqual(['/acme/inbox/ACM-2', false])
   })
 
