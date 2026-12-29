@@ -15,6 +15,11 @@ import com.uesteibar.zirkular.pulse.PulsePicksStore
 import com.uesteibar.zirkular.pulse.PulseStore
 import com.uesteibar.zirkular.pulse.pulseFiles
 import com.uesteibar.zirkular.push.PushHub
+import com.uesteibar.zirkular.releases.AppUpdates
+import com.uesteibar.zirkular.releases.readChangelog
+import com.uesteibar.zirkular.releases.UpdateDebug
+import com.uesteibar.zirkular.releases.UpdateSource
+import com.uesteibar.zirkular.releases.WhatsNew
 import com.uesteibar.zirkular.replica.ApiReplicaBackend
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.FileReplicaCache
@@ -187,6 +192,15 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { getStartedStore.save(key, mark) }
     }
 
+    /** What the last update of the app brought. */
+    val whatsNew: WhatsNew by lazy { WhatsNew(viewPrefs, scope) }
+
+    /** The newer version of the app, if there is one. */
+    val updates: AppUpdates by lazy {
+        val source = UpdateDebug.source(this) ?: UpdateSource.ofBuild(BuildConfig.VERSION_NAME, BuildConfig.DEBUG)
+        AppUpdates(source, viewPrefs, http, File(cacheDir, UPDATES_DIR), scope)
+    }
+
     /** The Pulse page's data. */
     val pulse: PulseStore by lazy {
         PulseStore(
@@ -218,6 +232,8 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
         scope.launch { savedGetStarted.value = getStartedStore.loadAll() }
         scope.launch { savedViews.value = latestViewStore.loadAll() + savedViews.value }
+        scope.launch { whatsNew.start(readChangelog(assets.open(CHANGELOG_ASSET).bufferedReader().use { it.readText() })) }
+        scope.launch { updates.start() }
         push.initFirebase()
         scope.launch { sessions.start() }
         scope.launch { for (change in accountChanges) sessions.refresh() }
@@ -257,6 +273,8 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { todayWidgets.followReplica() }
         scope.launch {
             sessions.paired.collect {
+                // Nothing before a sign-in is news to the person who signs in.
+                whatsNew.markAllSeen()
                 if (push.config.available && !push.store.cardShown()) pushCardOpen.value = true
             }
         }
@@ -271,7 +289,9 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
                 val enteredForeground = started == 0 && !changingConfig
                 changingConfig = false
                 started++
-                if (enteredForeground) replica.setForeground(true)
+                if (!enteredForeground) return
+                replica.setForeground(true)
+                scope.launch { updates.askIfDue() }
             }
 
             override fun onActivityStopped(activity: Activity) {
@@ -301,6 +321,10 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         const val KEY_ALIAS = "zirkular.session"
         const val REPLICA_DIR = "replica"
         const val PULSE_DIR = "pulse"
+        /** In the cache folder; res/xml/update_paths.xml names it too. */
+        const val UPDATES_DIR = "updates"
+        /** android/changelog.json (build.gradle.kts). */
+        const val CHANGELOG_ASSET = "changelog.json"
         const val DRAFTS_FILE = "drafts.json"
         const val DRAFT_BOXES_PREFS = "draft_boxes"
         const val NOTICE_BUFFER = 4

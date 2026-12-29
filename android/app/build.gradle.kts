@@ -133,6 +133,28 @@ android {
     }
 }
 
+/** The app's changelog, as an asset: the APK carries what its releases bring. */
+abstract class CopyChangelog : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val changelog: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        changelog.get().asFile.copyTo(assets.file("changelog.json").get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val copy = tasks.register<CopyChangelog>("copy${variant.name.replaceFirstChar(Char::uppercase)}Changelog") {
+        changelog = rootProject.layout.projectDirectory.file("changelog.json")
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(copy, CopyChangelog::assets)
+}
+
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.foundation)

@@ -23,5 +23,6 @@ class GetStartedMenuTest {
         assertEquals("Menu, new in another workspace", menuSlotLabel(newElsewhere = true, getStarted = false))
         assertEquals("Menu, steps to get started", menuSlotLabel(newElsewhere = false, getStarted = true))
         assertEquals("Menu, new in another workspace, steps to get started", menuSlotLabel(newElsewhere = true, getStarted = true))
+        assertEquals("Menu, update to 0.15.0", menuSlotLabel(newElsewhere = false, getStarted = false, update = "0.15.0"))
     }
 }

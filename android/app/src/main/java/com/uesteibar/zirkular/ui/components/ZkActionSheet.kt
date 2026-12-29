@@ -40,7 +40,7 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
 /**
  * A floating bottom action sheet used when an anchored [ZkPopoverMenu] does not have room
  * above or below its anchor. Shows an optional single-line header ([kicker] + [title]) and
- * a scrollable list of [ZkPopoverItem] / [ZkPopoverDivider] rows.
+ * a scrollable list of [ZkPopoverItem] / [ZkPopoverDivider] rows. A [footer] stays in view under it.
  */
 @Composable
 fun ZkActionSheet(
@@ -49,15 +49,18 @@ fun ZkActionSheet(
     modifier: Modifier = Modifier,
     kicker: String? = null,
     title: String? = null,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) = BottomCard(visible, onDismiss, modifier, kicker, title) {
     Column(
         Modifier
+            .weight(1f, fill = false)
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(vertical = 6.dp),
         content = content,
     )
+    footer?.invoke(this)
 }
 
 /** The same card for a list that can be long: only the rows on screen are drawn. */
@@ -79,7 +82,7 @@ private fun BottomCard(
     modifier: Modifier,
     kicker: String?,
     title: String?,
-    body: @Composable () -> Unit,
+    body: @Composable ColumnScope.() -> Unit,
 ) {
     ZkOverlay(visible, onDismiss) { transition ->
         val c = Zk.colors

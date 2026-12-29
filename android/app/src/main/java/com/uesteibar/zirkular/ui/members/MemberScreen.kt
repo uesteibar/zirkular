@@ -74,6 +74,7 @@ import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.releases.UpdatesSection
 import com.uesteibar.zirkular.ui.shell.PillClearance
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
@@ -417,6 +418,8 @@ fun MemberScreen(
                                 }
                             }
                         }
+
+                        item(key = "sec-updates") { UpdatesSection() }
 
                         // Account sign-out zone
                         item(key = "account-zone") {
