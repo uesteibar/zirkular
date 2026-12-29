@@ -1,0 +1,345 @@
+/**
+ * The first steps of a new workspace: who they are for, where the person is, what each row says, and when the app moves.
+ * It all comes from the board. Pure, so that the Android app can follow it line by line: android/parity/set-up.json.
+ */
+import { isPersonal } from '../../replica/personal'
+import { KIND } from '../../replica/reducer'
+import { activeMembers, byRank, issuesOf, sortedProjects } from '../../replica/select'
+import type { AgentRequest, AnswerBlock, Issue, LogEvent, Member, Project, Replica, Status } from '../../replica/types'
+import { FINISHED, myAgents, type Person } from '../getStarted'
+
+export const WAY = { agent: 'agent', self: 'self' } as const
+export type Way = (typeof WAY)[keyof typeof WAY]
+
+/** What the page at /start fixes (docs/start/): the title of the agent's own issue, and the question with its ids. */
+const SET_UP_TITLE = 'set up this workspace'
+const RULE_TITLE = 'should i pick up issues on my own?'
+const YES = 'yes'
+const NO = 'no'
+/** The label of a claim that zk-auto made. Any other claim comes from a chat. */
+const ZK_AUTO = 'zk-auto'
+
+/** An agent looks for its answer every 10 seconds. */
+export const SILENT_MS = 60_000
+export const SETTING_UP_MS = 180_000
+
+export type At =
+  | 'fork' | 'name' | 'paste' | 'look' | 'propose' | 'write' | 'ask1' | 'sent1' | 'adds'
+  | 'board' | 'ask2' | 'sent2' | 'setup' | 'words'
+  | 'todo' | 'tell' | 'work' | 'none' | 'ask3' | 'sent3' | 'end'
+
+/** The row each place belongs to; `end` is past the last one. */
+const ROW_OF: Record<At, number> = {
+  fork: 0, name: 0, paste: 0,
+  look: 1, propose: 1, write: 1, ask1: 1, sent1: 1, adds: 1,
+  board: 2, ask2: 2, sent2: 2, setup: 2, words: 2,
+  todo: 3, tell: 3, work: 3, none: 3, ask3: 3, sent3: 3,
+  end: 4,
+}
+export const rowOf = (where: At) => ROW_OF[where]
+
+const ADD_ROW = 1
+const RULE_ROW = 2
+const FIRST_ROW = 3
+
+/** What the panel explains. Past these it has nothing to say, and the card takes over. */
+const IN_PANEL = new Set<At>(['fork', 'name', 'paste', 'look', 'propose', 'write', 'ask1', 'sent1'])
+/** What there is to see on the board. */
+const ON_BOARD = new Set<At>(['board', 'todo', 'tell', 'end'])
+
+export type SetUp = {
+  now: number
+  way: Way | null
+  /** The first agent this person connected. */
+  agent: Member | undefined
+  project: Project | undefined
+  /** The issue the agent made for itself: the first of its own. */
+  own: Issue | undefined
+  /** The agent's other issues, by number, canceled ones left out. */
+  theirs: Issue[]
+  /** Those the person wrote and nobody has yet, from the top of Backlog. */
+  written: Issue[]
+  /** Whether it ever had an issue besides its own. */
+  added: boolean
+  /** The question to answer now. */
+  open: AgentRequest | undefined
+  /** The last answer, while nothing on the board shows that the agent has it. */
+  unheard: AgentRequest | undefined
+  picks: AgentRequest | undefined
+  rule: AgentRequest | undefined
+  answered: boolean
+  /** The label of its last claim on an issue of theirs; undefined before the first. */
+  claimedAs: string | null | undefined
+}
+
+const byNumber = (a: Issue, b: Issue) => a.number - b.number
+const blockOf = <T extends AnswerBlock['type']>(r: AgentRequest, type: T) => r.blocks.find((b): b is Extract<AnswerBlock, { type: T }> => b.type === type)
+const titled = (x: { title: string } | undefined, title: string) => x?.title.trim().toLowerCase() === title
+
+/** "Should I pick up issues on my own?", by the ids of its options or by its title: an agent may change one of them. */
+function isRule(r: AgentRequest) {
+  const ids = blockOf(r, 'choice')?.options.map((o) => o.id) ?? []
+  return titled(r, RULE_TITLE) || (ids.includes(YES) && ids.includes(NO))
+}
+
+/** Whether `agent` did anything on the board after `r` was answered. */
+function heard(r: Replica, agent: Member, answer: AgentRequest): boolean {
+  const since = answer.answer!.at
+  const did = (e: LogEvent) => e.actor === agent.id && e.at > since
+  if (Object.values(r.history).some((events) => events.some(did))) return true
+  if (issuesOf(r).some((i) => (i.creator_id === agent.id && i.created_at > since) || (i.claim?.member === agent.id && i.claim.renewed_at > since))) return true
+  if (Object.values(r.requests).some((q) => q.from === agent.id && q.created_at > since)) return true
+  // A snapshot does not say who changed the issue. Its history does, once it is here.
+  const asked = r.issues[answer.issue_key]
+  return !!asked && !r.history[asked.key] && asked.updated_at > since
+}
+
+function lastClaim(r: Replica, agent: Member, theirs: Issue[]): SetUp['claimedAs'] {
+  const logged = theirs.flatMap((i) => (r.history[i.key] ?? []).filter((e) => e.kind === KIND.issueClaimed && e.payload.member === agent.id).map((e) => ({ at: e.at, label: e.payload.label ?? null })))
+  const now = theirs.flatMap((i) => (i.claim?.member === agent.id ? [{ at: i.claim.renewed_at, label: i.claim.label }] : []))
+  return [...logged, ...now].sort((a, b) => a.at - b.at).at(-1)?.label
+}
+
+export type Reader = { me: string; way: Way | null; now: number }
+
+/** The facts of the board that the steps are about. */
+export function read(r: Replica, { me, way, now }: Reader): SetUp {
+  const agent = myAgents(r, { me, owner: true })[0]
+  const shared = sortedProjects(r).filter((p) => !isPersonal(p))
+  const issues = issuesOf(r).sort(byNumber)
+  const own = issues.filter((i) => !!agent && i.creator_id === agent.id).sort((a, b) => a.created_at - b.created_at)[0]
+  const others = issues.filter((i) => i !== own)
+  const everTheirs = others.filter((i) => !!agent && (i.assignee_id === agent.id || i.creator_id === agent.id))
+  const theirs = everTheirs.filter((i) => i.assignee_id === agent!.id && i.status !== 'canceled')
+  const project = r.projects[own?.project_id ?? ''] ?? shared[0]
+  const asks = Object.values(r.requests).filter((q) => q.from === agent?.id && q.to === me)
+  const answers = asks.filter((q) => q.state === 'answered').sort((a, b) => a.answer!.at - b.answer!.at)
+  const last = answers.at(-1)
+  const facts: SetUp = {
+    now,
+    way: way ?? wayTaken(agent, project),
+    agent,
+    project,
+    own,
+    theirs,
+    written: others.filter((i) => i.project_id === project?.id && i.status === 'backlog' && !i.assignee_id).sort(byRank),
+    added: everTheirs.length > 0,
+    open: undefined,
+    unheard: last && !heard(r, agent!, last) ? last : undefined,
+    picks: answers.find((q) => q.issue_key === own?.key && blockOf(q, 'multi')),
+    rule: answers.filter((q) => q.issue_key === own?.key && isRule(q)).at(-1),
+    answered: answers.length > 0,
+    claimedAs: agent && lastClaim(r, agent, theirs),
+  }
+  facts.open = asks.filter((q) => q.state === 'pending').sort((a, b) => stepOf(facts, a) - stepOf(facts, b) || a.created_at - b.created_at)[0]
+  return facts
+}
+
+/** The way that a device which does not know it can tell: the person made the project before the agent came, or the agent did. */
+const wayTaken = (agent: Member | undefined, project: Project | undefined): Way | null =>
+  !agent ? null : project && project.created_at < agent.created_at ? WAY.self : WAY.agent
+
+type ForWhom = Person & { /** This device keeps something of these steps. */ began: boolean; /** What it keeps of the steps from before. */ mark: string }
+
+/** Whether these steps are for the person: they own a workspace with nothing in it, or are in the middle of them. */
+export function isSetUp(r: Replica, { me, owner, began, mark }: ForWhom): boolean {
+  if (!owner) return false
+  if (began) return true
+  const s = read(r, { me, way: null, now: 0 })
+  if (titled(s.own, SET_UP_TITLE)) return at(s) !== 'end'
+  return mark !== FINISHED && !activeMembers(r, 'agent').length && !sortedProjects(r).some((p) => !isPersonal(p))
+}
+
+/** What the person chose; 'words' for what only the agent can read, and null before they answered. */
+export function chose({ rule }: SetUp): typeof YES | typeof NO | 'words' | null {
+  if (!rule) return null
+  const picked = Object.values(rule.answer?.values ?? {}).find((v) => v.type === 'choice')?.option
+  return picked === YES || picked === NO ? picked : 'words'
+}
+
+/** Whether the agent starts by itself: the answer says so, until its first claim shows how it really started. */
+export const auto = (s: SetUp): boolean => (s.claimedAs === undefined ? chose(s) === YES : s.claimedAs === ZK_AUTO)
+
+/** Whether its own issue is done: it asks nothing more about how it starts. */
+const ready = (s: SetUp) => s.own?.status === 'done'
+const decided = (s: SetUp) => !!chose(s) || ready(s)
+
+const AT_WORK: Status[] = ['in_progress', 'waiting', 'in_review']
+const picked = (s: SetUp) => Object.values(s.picks?.answer?.values ?? {}).some((v) => v.type === 'multi' && v.options.length > 0)
+
+/** The issue of the last step: the first one that was started; before that, the one that is next. */
+export function first(s: SetUp): Issue | undefined {
+  const top = (status: Status) => s.theirs.filter((i) => i.status === status).sort(byRank)[0]
+  const started = s.theirs.find((i) => AT_WORK.includes(i.status) || (i.status !== 'done' && !!i.claim))
+  return started ?? (ready(s) ? top('todo') : undefined) ?? top('backlog') ?? s.theirs[0]
+}
+
+/** The row a question belongs to. What it asks does not matter: an agent asks what it needs. */
+function stepOf(s: SetUp, r: AgentRequest): 1 | 2 | 3 {
+  if (r.issue_key !== s.own?.key) return FIRST_ROW
+  if (isRule(r)) return RULE_ROW
+  if (!s.theirs.length || (!s.picks && blockOf(r, 'multi'))) return ADD_ROW
+  return RULE_ROW
+}
+
+/** Before the agent is in. */
+function atStart(s: SetUp): At | null {
+  if (!s.agent && !s.way) return 'fork'
+  if (s.way === WAY.self && !s.project) return 'name'
+  return s.agent ? null : 'paste'
+}
+
+/** Before it has an issue besides its own. */
+function atIssues(s: SetUp): At {
+  if (s.added) return 'none'
+  if (s.picks) return 'adds'
+  if (s.way === WAY.self) return 'write'
+  return s.project ? 'propose' : 'look'
+}
+
+/** Where the person is. */
+export function at(s: SetUp): At {
+  const start = atStart(s)
+  if (start) return start
+  if (decided(s) && s.theirs.some((i) => i.status === 'done')) return 'end'
+  if (s.open) return `ask${stepOf(s, s.open)}`
+  if (s.unheard) return s.unheard === s.picks ? 'sent1' : `sent${stepOf(s, s.unheard)}`
+  if (!s.theirs.length) return atIssues(s)
+  if (!decided(s)) return 'board'
+  const next = first(s)!
+  if (AT_WORK.includes(next.status)) return 'work'
+  if (chose(s) === 'words' && s.claimedAs === undefined) return 'words'
+  if (!auto(s)) return 'tell'
+  return next.status === 'todo' && ready(s) ? 'todo' : 'setup'
+}
+
+export const GO_ON = 'I answered in Zirkular. Go on.'
+export const nameOf = (s: SetUp) => s.agent?.name ?? 'your agent'
+export const isSilent = (s: SetUp) => !!s.unheard && s.now - s.unheard.answer!.at > SILENT_MS
+
+/** What a click on a row leads to. */
+export type Opens = { what: 'panel' | 'board' } | { what: 'request' | 'issue'; id: string }
+export type Row = {
+  state: 'done' | 'next' | 'busy' | 'todo'
+  text: string
+  /** What happens now. */
+  detail?: string
+  /** A line to paste in the agent's chat. */
+  copy?: string
+  opens?: Opens
+}
+
+const next = (row: Omit<Row, 'state' | 'text'>) => ({ state: 'next', ...row }) as const
+const busy = (detail: string, opens?: Opens) => ({ state: 'busy', detail, ...(opens && { opens }) }) as const
+const PANEL: Opens = { what: 'panel' }
+const BOARD: Opens = { what: 'board' }
+
+function sent(s: SetUp) {
+  if (!isSilent(s)) return busy('Your answer is sent.')
+  return next({ detail: `${nameOf(s)} has not reacted to your answer yet. Paste this in its chat:`, copy: GO_ON })
+}
+
+function settingUp(s: SetUp, startIt: string) {
+  const agent = nameOf(s)
+  if (s.now - s.rule!.answer!.at > SETTING_UP_MS) return next({ detail: `Still not ready? Look at ${agent}’s chat. Or paste this there to start without it:`, copy: startIt })
+  return next({ detail: `Allow the set-up in ${agent}’s chat. It may ask there to run a few commands.` })
+}
+
+/** What the row of `where` says. */
+function now(s: SetUp, where: Exclude<At, 'end'>): Omit<Row, 'text'> {
+  const agent = nameOf(s)
+  const key = first(s)?.key ?? ''
+  const startIt = `Work on ${key} in Zirkular`
+  const inInbox = (detail: string) => next({ detail, opens: { what: 'request', id: s.open!.id } })
+  const issue: Opens = { what: 'issue', id: key }
+  const says: Record<Exclude<At, 'end'>, () => Omit<Row, 'text'>> = {
+    fork: () => next({ opens: PANEL }),
+    name: () => next({ opens: PANEL }),
+    paste: () => next({ opens: PANEL }),
+    write: () => next({ opens: PANEL }),
+    look: () => busy(`${agent} looks at what you are working on.`),
+    propose: () => busy(`${agent} writes its proposals.`),
+    ask1: () => inInbox(`${agent} asks you in your Inbox.`),
+    sent1: () => sent(s),
+    adds: () => busy(picked(s) ? `${agent} puts them on the board.` : `${agent} read your answer. If it needs more, it asks in its chat.`),
+    board: () => busy(`${agent} checks if its computer can do this.`),
+    // With the issues their own, this is the first question they see.
+    ask2: () => inInbox(`${agent} asks you in your Inbox.${s.way === WAY.self ? ' That is the only place you have to watch.' : ''}`),
+    sent2: () => sent(s),
+    setup: () => settingUp(s, startIt),
+    words: () => busy(`${agent} read your answer. Its chat says what it does next.`),
+    todo: () => busy(`${agent} starts ${key} within 2 minutes.`, BOARD),
+    tell: () => next({ detail: `${chose(s) ? '' : `${agent} cannot start issues by itself on its computer. `}To start ${key}, paste this in ${agent}’s chat:`, copy: startIt }),
+    work: () => busy(first(s)?.status === 'waiting' ? `${key} waits for something. The issue says for what.` : `${agent} works on ${key}. If it needs you, it asks in your Inbox.`, issue),
+    none: () => next({ detail: `${agent} has no issue now. Assign one to it.`, opens: BOARD }),
+    ask3: () => inInbox(`${agent} asks: ${s.open!.title}`),
+    sent3: () => (auto(s) ? busy(`${agent} gets your answer within 2 minutes.`) : sent(s)),
+  }
+  return says[where]()
+}
+
+/** The names of the four steps. They are true for any kind of issue; what happens now is in the detail. */
+export const steps = (s: SetUp) => ['Connect your agent', 'Add your first issues', `Should ${nameOf(s)} pick up issues on its own?`, 'Get the first one done']
+
+/** The four rows. A step before the one to do now can be open still, when the agent took another order. */
+export function rows(s: SetUp): Row[] {
+  const where = at(s)
+  const current = rowOf(where)
+  const names = steps(s)
+  const isDone = [!!s.agent, s.added, decided(s), false]
+  if (current !== RULE_ROW && decided(s)) names[RULE_ROW] = auto(s) ? `${nameOf(s)} picks up issues itself` : `You tell ${nameOf(s)} when to start`
+  const waits = where === 'board' && s.theirs.every((i) => i.status === 'backlog')
+  return names.map((text, n) => {
+    if (n === current && where !== 'end') return { text, ...now(s, where) }
+    if (where !== 'end' && !(n < current && isDone[n])) return { text, state: 'todo' }
+    const detail = n === ADD_ROW && waits ? `They wait in Backlog, assigned to ${nameOf(s)}. Nothing starts from there.` : undefined
+    return { text, state: 'done', ...(detail && { detail }) }
+  })
+}
+
+/** What stays true for all work after the first. */
+export const after = (s: SetUp) =>
+  `To give ${nameOf(s)} more work, assign an issue to it and ${auto(s) ? 'put it in Todo' : 'tell it in its chat'}. When it needs you, it asks in your Inbox.`
+
+export type Seen = {
+  /** The step this device saw last, null on its first look: what happened before it moves nothing. */
+  last: string | null
+  folded: boolean
+  /** Whether an answer can still be taken back. */
+  held: (request: string) => boolean
+}
+
+/**
+ * The two moves of the app, each caused by an answer of the person. Once the first one is out, the panel folds into the
+ * card. And after an answer the board opens, if the caller finds an Inbox with nothing open in it. Own words to the first
+ * question wait for the first issue: only the agent can read them.
+ */
+export function step(s: SetUp, { last, folded, held }: Seen): { seen: string; fold: boolean; board: boolean } {
+  const where = at(s)
+  const out = !!s.unheard && !held(s.unheard.id) && (where !== 'sent1' || picked(s))
+  const seen = out ? s.unheard!.id : where
+  return {
+    seen,
+    fold: !folded && (out || !IN_PANEL.has(where)),
+    board: last !== null && seen !== last && s.answered && (out || ON_BOARD.has(where)),
+  }
+}
+
+/** What the agent does now, and what it did before that, for the foot of the panel. */
+export function doing(s: SetUp): { now: string; before: string[] } {
+  const made = s.theirs.filter((i) => i.creator_id === s.agent?.id)
+  const did = [
+    { at: s.agent?.created_at ?? 0, text: 'Joined your workspace' },
+    ...(s.way === WAY.agent && s.project ? [{ at: s.project.created_at, text: `Made the project ${s.project.name}` }] : []),
+    ...(made.length ? [{ at: made[0]!.created_at, text: `Added ${made.length} ${made.length === 1 ? 'issue' : 'issues'} to Backlog` }] : []),
+    ...(s.open || s.answered ? [{ at: (s.open ?? s.picks ?? s.rule)?.created_at ?? 0, text: 'Asked you a question' }] : []),
+  ]
+    .sort((a, b) => a.at - b.at)
+    .map((x) => x.text)
+  const where = at(s)
+  if (where === 'write') return { now: 'Waiting for your issues', before: did }
+  if (s.open) return { now: 'Waiting for your answer', before: did }
+  if (s.unheard) return { now: 'Has not reacted to your answer yet', before: did }
+  if (s.own?.status === 'in_progress') return { now: 'Sets up your workspace', before: did }
+  return { now: did.at(-1)!, before: did.slice(0, -1) }
+}
