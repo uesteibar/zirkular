@@ -13,6 +13,8 @@ export type MenuItem = {
   label: string
   /** A quiet second line under the label. */
   sub?: string
+  /** Its texts take the lines they need, where the others end in an ellipsis. */
+  wraps?: boolean
   lead?: ReactNode
   hint?: string
   group?: string
@@ -365,6 +367,11 @@ function RowEnd({ item, checked, showHint }: { item: MenuItem; checked: boolean;
   return item.hint && showHint ? <span className="mi-hint">{item.hint}</span> : null
 }
 
+const rowClass = (x: MenuItem, active: boolean) =>
+  Object.entries({ mi: true, active, dis: x.disabled, two: x.sub, wraps: x.wraps })
+    .flatMap(([name, on]) => (on ? name : []))
+    .join(' ')
+
 /** One row of a picker: the check or checkbox, the lead, the label, and the hint when nothing is typed. */
 export function MenuRow({
   item: x,
@@ -385,7 +392,7 @@ export function MenuRow({
 }) {
   return (
     <div
-      className={'mi' + (active ? ' active' : '') + (x.disabled ? ' dis' : '') + (x.sub ? ' two' : '')}
+      className={rowClass(x, active)}
       role="option"
       aria-selected={on}
       aria-haspopup={x.opens ? 'listbox' : undefined}

@@ -111,38 +111,52 @@ const ownIssue = (issues: Issue[], agent: Member) =>
 
 export type Reader = { me: string; way: Way | null; now: number; held?: string }
 
-/** The facts of the board that the steps are about. */
-export function read(r: Replica, { me, way, now, held }: Reader): SetUp {
-  const agent = firstAgent(r, me)
-  const shared = sortedProjects(r).filter((p) => !isPersonal(p))
-  const issues = issuesOf(r).sort(byNumber)
-  const own = agent && ownIssue(issues, agent)
-  const others = issues.filter((i) => i !== own)
-  const everTheirs = others.filter((i) => !!agent && (i.assignee_id === agent.id || i.creator_id === agent.id))
-  const theirs = everTheirs.filter((i) => i.assignee_id === agent!.id && i.status !== 'canceled')
-  const project = r.projects[own?.project_id ?? ''] ?? shared[0]
+/** What the agent asked the person: what is open, and what they answered, the oldest answer first. */
+function asked(r: Replica, agent: Member | undefined, { me, held }: Reader) {
   const asks = Object.values(r.requests).filter((q) => q.from === agent?.id && q.to === me)
   const answers = asks.filter((q) => q.state === 'answered').sort((a, b) => a.answer!.at - b.answer!.at)
   // A held answer has the time of this device, which may be behind that of the server.
   const last = answers.find((q) => q.id === held) ?? answers.at(-1)
+  const unheard = last && (last.id === held || !heard(r, agent!, last)) ? last : undefined
+  return { pending: asks.filter((q) => q.state === 'pending'), answers, last, unheard }
+}
+
+/** The issues besides the agent's own: those that are its work now, whether it ever had one, and those of nobody. */
+function workOf(issues: Issue[], own: Issue | undefined, agent: Member | undefined, project: Project | undefined) {
+  const others = issues.filter((i) => i !== own).sort(byNumber)
+  const ever = agent ? others.filter((i) => i.assignee_id === agent.id || i.creator_id === agent.id) : []
+  return {
+    theirs: ever.filter((i) => i.assignee_id === agent?.id && i.status !== 'canceled'),
+    added: ever.length > 0,
+    written: others.filter((i) => i.project_id === project?.id && i.status === 'backlog' && !i.assignee_id).sort(byRank),
+  }
+}
+
+/** The facts of the board that the steps are about. */
+export function read(r: Replica, reader: Reader): SetUp {
+  const agent = firstAgent(r, reader.me)
+  const issues = issuesOf(r)
+  const own = agent && ownIssue(issues, agent)
+  const project = r.projects[own?.project_id ?? ''] ?? sortedProjects(r).find((p) => !isPersonal(p))
+  const work = workOf(issues, own, agent, project)
+  const { pending, answers, last, unheard } = asked(r, agent, reader)
+  const onOwn = answers.filter((q) => q.issue_key === own?.key)
   const facts: SetUp = {
-    now,
-    way: way ?? wayTaken(agent, project),
+    ...work,
+    now: reader.now,
+    way: reader.way ?? wayTaken(agent, project),
     agent,
     project,
     own,
-    theirs,
-    written: others.filter((i) => i.project_id === project?.id && i.status === 'backlog' && !i.assignee_id).sort(byRank),
-    added: everTheirs.length > 0,
     open: undefined,
-    unheard: last && (last.id === held || !heard(r, agent!, last)) ? last : undefined,
-    picks: answers.find((q) => q.issue_key === own?.key && blockOf(q, 'multi')),
-    rule: answers.filter((q) => q.issue_key === own?.key && isRule(q)).at(-1),
     last,
-    held,
-    claimedAs: agent && lastClaim(r, agent, theirs),
+    held: reader.held,
+    unheard,
+    picks: onOwn.find((q) => blockOf(q, 'multi')),
+    rule: onOwn.filter(isRule).at(-1),
+    claimedAs: agent && lastClaim(r, agent, work.theirs),
   }
-  facts.open = asks.filter((q) => q.state === 'pending').sort((a, b) => stepOf(facts, a) - stepOf(facts, b) || a.created_at - b.created_at)[0]
+  facts.open = pending.sort((a, b) => stepOf(facts, a) - stepOf(facts, b) || a.created_at - b.created_at)[0]
   return facts
 }
 
@@ -292,20 +306,20 @@ function now(s: SetUp, where: Exclude<At, 'end'>): Omit<Row, 'text'> {
 /** The names of the four steps. They are true for any kind of issue; what happens now is in the detail. */
 export const steps = (s: SetUp) => ['Connect your agent', 'Add your first issues', `Should ${nameOf(s)} pick up issues on its own?`, 'Get the first one done']
 
+/** The third step by its answer, once it is behind them. */
+const ruleName = (s: SetUp) => (auto(s) ? `${nameOf(s)} picks up issues itself` : `You tell ${nameOf(s)} when to start`)
+
 /** The four rows. A step before the one to do now can be open still, when the agent took another order. */
 export function rows(s: SetUp): Row[] {
   const where = at(s)
-  const current = rowOf(where)
   const names = steps(s)
+  if (where === 'end') return names.map((text, n) => ({ state: 'done', text: n === RULE_ROW ? ruleName(s) : text }))
+  const current = rowOf(where)
   const isDone = [!!s.agent, s.added, decided(s), false]
-  if (current !== RULE_ROW && decided(s)) names[RULE_ROW] = auto(s) ? `${nameOf(s)} picks up issues itself` : `You tell ${nameOf(s)} when to start`
-  const waits = where === 'board' && s.theirs.every((i) => i.status === 'backlog')
-  return names.map((text, n) => {
-    if (n === current && where !== 'end') return { text, ...now(s, where) }
-    if (where !== 'end' && !(n < current && isDone[n])) return { text, state: 'todo' }
-    const detail = n === ADD_ROW && waits ? `They wait in Backlog, assigned to ${nameOf(s)}. Nothing starts from there.` : undefined
-    return { text, state: 'done', ...(detail && { detail }) }
-  })
+  if (current > RULE_ROW && decided(s)) names[RULE_ROW] = ruleName(s)
+  const all = names.map((text, n): Row => (n === current ? { text, ...now(s, where) } : { text, state: n < current && isDone[n] ? 'done' : 'todo' }))
+  if (where === 'board' && s.theirs.every((i) => i.status === 'backlog')) all[ADD_ROW]!.detail = `They wait in Backlog, assigned to ${nameOf(s)}. Nothing starts from there.`
+  return all
 }
 
 /** What stays true for all work after the first. */
@@ -348,7 +362,7 @@ export function doing(s: SetUp): { now: string; before: string[] } {
   const where = at(s)
   if (where === 'write') return { now: 'Waiting for your issues', before: did }
   if (s.open) return { now: 'Waiting for your answer', before: did }
-  if (s.unheard) return { now: 'Has not reacted to your answer yet', before: did }
+  if (isSilent(s)) return { now: 'Has not reacted to your answer yet', before: did }
   if (s.own?.status === 'in_progress') return { now: 'Sets up your workspace', before: did }
   return { now: did.at(-1)!, before: did.slice(0, -1) }
 }

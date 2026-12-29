@@ -66,6 +66,18 @@ function useNarrowSidebar(beside: boolean) {
 
 const nothingAsked = (me: string) => !Object.values(useReplica.getState().view.requests).some((r) => r.to === me && r.state === 'pending')
 
+/** Whether the board may take the place of what is on the screen: an Inbox with nothing open, now or once the receipt of the answer goes. */
+function turnFor(pathname: string, answered: string | undefined, me: string): 'now' | 'later' | 'never' {
+  if (pathname === path.decisions()) return nothingAsked(me) && !layerOpen() ? 'now' : 'later'
+  return pathname === path.decisions(answered) ? 'later' : 'never'
+}
+
+/** On the first look the steps just are in the card. The fold draws that card at once to measure it, so not inside an effect. */
+function foldAfter(isFirstLook: boolean) {
+  if (isFirstLook) keep({ folded: true })
+  else queueMicrotask(() => keptAt(keptKey())?.folded || foldPanel())
+}
+
 /** The two moves of the app (`step`). They never take away what the person reads. */
 function useMoves(now: SetUpNow | null) {
   const { pathname } = useLocation()
@@ -78,21 +90,13 @@ function useMoves(now: SetUpNow | null) {
 
   useLayoutEffect(() => {
     if (!now) return
-    const folded = now.place === 'card' || now.place === 'hidden'
-    const first = !heard.current
+    const isFirstLook = !heard.current
     heard.current ||= caughtUp
-    const does = step(now.s, { last: first ? null : last.current, folded })
+    const does = step(now.s, { last: isFirstLook ? null : last.current, folded: now.place === 'card' || now.place === 'hidden' })
     last.current = does.seen
-    if (does.board) toBoard.current = true
-    if (does.fold && first) return keep({ folded: true })
-    // Not in here: the fold draws the card at once, to measure it.
-    if (does.fold) queueMicrotask(() => keptAt(keptKey())?.folded || foldPanel())
-    if (!toBoard.current) return
-    const inList = pathname === path.decisions()
-    const underReceipt = pathname === path.decisions(now.s.last?.id)
-    if (!inList && !underReceipt) toBoard.current = false
-    if (!inList || !nothingAsked(me) || layerOpen()) return
-    toBoard.current = false
-    openBoard(now.s)
+    if (does.fold) foldAfter(isFirstLook)
+    const turn = does.board || toBoard.current ? turnFor(pathname, now.s.last?.id, me) : 'never'
+    toBoard.current = turn === 'later'
+    if (turn === 'now') openBoard(now.s)
   })
 }

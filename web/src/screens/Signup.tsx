@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router'
 import { api } from '../api'
 import { useSession } from '../session'
 import { outside } from '../shell/routes'
+import { isMobile } from '../ui/state'
 import { AccountForm, useLanding } from './AccountForm'
 import { AuthFrame, Login } from './Login'
 
@@ -41,7 +42,7 @@ export function Signup() {
   }
   return (
     <AuthFrame title="Create an account">
-      <AccountForm action="Create account" busyAction="Creating…" fallback="Could not create the account" onSubmit={async (account) => land(await api.signUp(account))} />
+      <AccountForm action="Create account" busyAction="Creating…" fallback="Could not create the account" onSubmit={async (account) => land(await api.signUp(account), isMobile() ? 'decisions' : 'projects')} />
       <Link className="btn lg" to="/">
         I have an account
       </Link>

@@ -126,7 +126,7 @@ function Paste({ way }: { way: Way | null }) {
 
 const Line = ({ line, copied, onCopy }: { line: string; copied: boolean; onCopy: () => void }) => (
   <div className="su-paste" aria-busy={!line}>
-    <span>{line || 'Making your line…'}</span>
+    <span>{line ? <Unbroken line={line} /> : 'Making your line…'}</span>
     <button className="btn primary" disabled={!line} onClick={onCopy}>
       <Icon name={copied ? 'check' : 'copy'} size="sm" />
       {copied ? 'Copied' : 'Copy'}
@@ -134,8 +134,20 @@ const Line = ({ line, copied, onCopy }: { line: string; copied: boolean; onCopy:
   </div>
 )
 
+/** The line with its address in one piece: a code that breaks at its hyphen reads as two. */
+function Unbroken({ line }: { line: string }) {
+  const [before, address, after] = line.split(/(https?:\/\/\S+)/)
+  return (
+    <>
+      {before}
+      <b>{address}</b>
+      {after}
+    </>
+  )
+}
+
 const NoCode = ({ retry }: { retry: () => void }) => (
-  <div className="su-paste" role="alert">
+  <div className="su-paste failed" role="alert">
     <span>Zirkular could not make your line. Check your connection.</span>
     <button className="btn" onClick={retry}>
       Try again

@@ -49,11 +49,14 @@ export function SetUpCard({ now }: { now: SetUpNow }) {
         <i className="gs-dot" />
       </button>
       <p className="only-said" role="status">
-        {ended ? `${ALL_SET}. ${after(s)}` : [current?.text, current?.detail].filter(Boolean).join('. ')}
+        {ended ? `${ALL_SET}. ${after(s)}` : current && said(current)}
       </p>
     </>
   )
 }
+
+/** A row as sentences, for whoever hears it. */
+const said = ({ text, detail }: Row) => `${text}${text.endsWith('?') ? '' : '.'} ${detail ?? ''}`
 
 function useOver(ended: boolean) {
   const [over, setOver] = useState(false)
@@ -116,10 +119,11 @@ export function rowItems(now: SetUpNow): MenuItem[] {
     id: ROW + n,
     label: row.text,
     sub: row.copy ? `${row.detail} “${row.copy}”` : row.detail,
+    wraps: true,
     lead: <Icon name={LEADS[row.state]} size="sm" />,
     disabled: !row.opens && !row.copy,
   }))
-  if (ended) return [...items, { id: DONE_ROW, label: 'Done', sub: after(now.s), divided: true }]
+  if (ended) return [...items, { id: DONE_ROW, label: 'Done', sub: after(now.s), wraps: true, divided: true }]
   return [...items, { id: HIDE_ROW, label: HIDE_STEPS, lead: <Icon name="x" size="sm" />, divided: true }]
 }
 

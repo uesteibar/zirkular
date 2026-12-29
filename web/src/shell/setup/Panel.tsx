@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { Mark, Icon } from '../../ui/icons'
 import { Av } from '../../ui/people'
@@ -40,25 +41,33 @@ function Steps({ s, where, title }: Pick<SetUpNow, 's' | 'where'> & { title: str
   const at = rowOf(where)
   return (
     <ol className="su-steps">
-      {steps(s).map((name, n) => (
-        <li key={n} className={n < at ? 'done' : n === at ? 'su-now' : ''} aria-current={n === at ? 'step' : undefined}>
-          <i>{n < at ? <Icon name="check" /> : n + 1}</i>
-          {n === at ? (
+      {steps(s).map((name, n) => {
+        if (n < at) return <Closed key={n} done mark={<Icon name="check" />} name={name} note={n === 0 ? nameOf(s) : ''} />
+        if (n > at) return <Closed key={n} mark={n + 1} name={name} />
+        return (
+          <li key={n} className="su-now" aria-current="step">
+            <i>{n + 1}</i>
             <div className="su-body" key={title}>
               <h2 tabIndex={-1}>{title}</h2>
               <Screen s={s} where={where} />
             </div>
-          ) : (
-            <span className="su-step-name">
-              {name}
-              {n === 0 && at > 0 && <small>{nameOf(s)}</small>}
-            </span>
-          )}
-        </li>
-      ))}
+          </li>
+        )
+      })}
     </ol>
   )
 }
+
+/** A step that is behind them, or still to come. */
+const Closed = ({ done, mark, name, note }: { done?: boolean; mark: ReactNode; name: string; note?: string }) => (
+  <li className={done ? 'done' : ''}>
+    <i>{mark}</i>
+    <span className="su-step-name">
+      {name}
+      {note && <small>{note}</small>}
+    </span>
+  </li>
+)
 
 /** What the agent does, from what it did on the board. */
 function Doing({ s, waits }: { s: SetUp; waits: boolean }) {

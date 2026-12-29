@@ -10,12 +10,13 @@ import { useSession } from '../../session'
 import { useMenu, type MenuConfig } from '../../ui/menu'
 import { useUi } from '../../ui/state'
 import { GetStarted } from '../GetStarted'
+import { useGlobalKeys } from '../keys'
 import { NavigatorBridge, goTo } from '../navigator'
 import { setCurrentWorkspace } from '../workspace'
 import { openSwitcher } from '../WorkspaceSwitcher'
 import { useWorkspaces } from '../workspaces'
 import { boardOf } from './parity'
-import { keptAt, keptKey } from './device'
+import { forgetCodes, keptAt, keptKey } from './device'
 import { SetUpHost } from './SetUp'
 
 vi.mock('../../ui/state', async (original) => ({ ...(await original<object>()), reducedMotion: () => true }))
@@ -439,6 +440,47 @@ describe('the card', () => {
     await pick('Get the first one done')
     expect(copied).toEqual(['Work on BIKE-2 in Zirkular'])
   })
+})
+
+function Keys() {
+  useGlobalKeys()
+  return null
+}
+
+describe('the app behind the panel', () => {
+  const press = (key: string) => act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+  const withApp = async (inert: boolean) => {
+    const app = document.body.appendChild(document.createElement('div'))
+    app.className = 'app'
+    app.toggleAttribute('inert', inert)
+    const keys = createRoot(document.body.appendChild(document.createElement('div')))
+    await act(async () => keys.render(<MemoryRouter><Keys /></MemoryRouter>))
+    await press('c')
+    await act(async () => keys.unmount())
+    app.remove()
+  }
+
+  it.each([
+    ['answers no key while it is a picture', true],
+    ['answers its keys again beside the panel', false],
+  ])('%s', async (_, picture) => {
+    await mount()
+    useUi.setState({ newIssue: null })
+    await withApp(picture)
+    expect(useUi.getState().newIssue === null).toBe(picture)
+    useUi.setState({ newIssue: null })
+  })
+})
+
+it('a sign-out takes the code off the device, and keeps where they are', async () => {
+  await mount()
+  await click('Set it up yourself')
+  await sees([...NEW, 'bike_first'])
+  const key = keptKey()
+  expect(localStorage.getItem(key!)).toContain('CODE-1')
+  forgetCodes()
+  expect(localStorage.getItem(key!)).not.toContain('CODE-1')
+  expect(keptAt(key)!.way).toBe('self')
 })
 
 it('a claim that comes with the stream says how the agent started', async () => {

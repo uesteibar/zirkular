@@ -19,8 +19,8 @@
   .bar :is(.b-btn,.bar-page)[inert]{opacity:0}
 }
 .frame:has(> .su-panel:not(.docked)){background:#f0f0f2}
-.frame:has(> .su-panel:not(.docked)) :is(.wn-place,.open-app){display:none}
-.wn-place{left:calc(12px + var(--su-w,0px))}
+/* News for people who know the app: not over the first steps. */
+.frame:has(> .su-panel) .open-app,.frame:has(:is(.su-panel,.su-card)) .wn-place{display:none}
 
 .su-in{flex:1;min-width:0;display:flex;flex-direction:column;padding:24px 46px 24px 60px;overflow:auto;scrollbar-width:none;transition:padding var(--su-glide)}
 .su-in::-webkit-scrollbar{display:none}
@@ -71,8 +71,10 @@
 .su-name:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 .5px var(--ink)}
 .su-panel input::placeholder{color:var(--t4)}
 .su-panel .su-fine{margin-top:14px;font-size:var(--fs-sm);color:var(--t3)}
-.su-paste{margin-top:20px;display:flex;align-items:center;gap:12px;padding:10px 10px 10px 14px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2);background:var(--wash);font:12px/1.6 var(--mono);color:var(--t2)}
-.su-paste span{flex:1;min-width:0;overflow-wrap:anywhere}
+.su-paste{margin-top:20px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;padding:12px 12px 12px 14px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2);background:var(--wash);font:12px/1.6 var(--mono);color:var(--t2)}
+.su-paste span{flex:1 0 100%;min-width:0;overflow-wrap:anywhere}
+.su-paste.failed{font:var(--fs-md)/1.5 var(--font)}
+.su-paste b{display:inline-block;max-width:100%;font-weight:400}
 .su-paste .btn{flex:none;font:500 var(--fs-md)/1 var(--font)}
 .su-wait{margin-top:14px;display:flex;align-items:flex-start;gap:10px;line-height:1.5;color:var(--t2)}
 .su-wait .pulse{margin-top:7px}
@@ -126,6 +128,11 @@
 @keyframes su-fade{from{opacity:0}}
 .su-end p{margin:0;font-size:var(--fs-sm);line-height:1.45;color:var(--t2);text-wrap:pretty}
 .su-end .btn{height:28px;margin-top:9px;font-size:var(--fs-sm)}
+
+/* The same rows in the menu of the folded sidebar. */
+.menu .mi.wraps{height:auto;min-height:32px;align-items:flex-start;padding-block:7px}
+.menu .mi.wraps .mi-l{white-space:normal;line-height:18px;text-box:normal;padding:0;margin:0;text-wrap:pretty}
+.menu .mi.wraps .mi-lead{width:16px;height:18px}
 
 /* The panel on its way to the card (fold.ts). */
 .su-paper{position:fixed;z-index:50;background:#fff;overflow:hidden;box-shadow:0 0 0 1px rgba(24,24,27,.07),0 14px 40px -14px rgba(24,24,27,.28);pointer-events:none}

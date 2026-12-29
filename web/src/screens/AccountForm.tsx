@@ -9,10 +9,11 @@ import { settleSignOut } from '../signOutMark'
 export function useLanding() {
   const navigate = useNavigate()
   const [landed, setLanded] = useState(false)
-  const land = (me: Landed) => {
+  const land = (me: Landed, page: 'decisions' | 'projects' = 'decisions') => {
+    const to = pathIn(me.workspace)
     setLanded(true)
     useSession.getState().adopt(me)
-    void navigate(pathIn(me.workspace).decisions(), { replace: true })
+    void navigate(page === 'projects' ? to.projects : to.decisions(), { replace: true })
   }
   return { landed, land }
 }
