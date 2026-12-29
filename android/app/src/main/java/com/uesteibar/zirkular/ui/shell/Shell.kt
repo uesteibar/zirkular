@@ -135,6 +135,7 @@ import com.uesteibar.zirkular.ui.pulse.PulseScreen
 import com.uesteibar.zirkular.ui.search.RecentItemsStore
 import com.uesteibar.zirkular.ui.search.SearchContext
 import com.uesteibar.zirkular.ui.search.SearchScreen
+import com.uesteibar.zirkular.ui.search.Waiting
 import com.uesteibar.zirkular.ui.issue.issueRoute
 import com.uesteibar.zirkular.ui.issue.ISSUE_ROUTE_PATTERN
 import com.uesteibar.zirkular.ui.issue.IssueNavTargets
@@ -651,7 +652,13 @@ fun Shell(
                                     writeScope = scope,
                                     recentStore = recentItems,
                                     context = searchContext,
+                                    waiting = Waiting(openDecisionCount, mentionsState.unreadCount),
                                     onClose = { nav.popBackStack() },
+                                    onOpenInbox = { segment ->
+                                        nav.popBackStack()
+                                        inboxUi.segment = segment
+                                        showPlace(Place.Inbox)
+                                    },
                                     onGo = ::openFromSearch,
                                     onOpenIssue = { key -> nav.popBackStack(); nav.navigate("issue/$key") },
                                     onOpenProject = { id -> nav.popBackStack(); nav.navigate("project/$id") },

@@ -4,7 +4,9 @@ import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.ui.inbox.InboxSegment
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -200,5 +202,38 @@ class SearchResultsTest {
         assertTrue(resolved[0] is ResolvedRecent.IssueEntry)
         assertTrue(resolved[1] is ResolvedRecent.MemberEntry)
         assertTrue(resolved[2] is ResolvedRecent.ProjectEntry)
+    }
+
+    private fun waitingLabels(query: String, waiting: Waiting) =
+        searchResults(Replica(), "u1", query, waiting = waiting).waiting.map { it.label }
+
+    @Test
+    fun waitingRowsCountWhatTheInboxSegmentsCountAndShowOnlyAboveZero() {
+        assertEquals(emptyList<String>(), waitingLabels("", Waiting(0, 0)))
+        assertEquals(listOf("1 open decision"), waitingLabels("", Waiting(decisions = 1)))
+        assertEquals(listOf("2 open decisions"), waitingLabels("", Waiting(decisions = 2)))
+        assertEquals(listOf("1 unread mention"), waitingLabels("", Waiting(mentions = 1)))
+        assertEquals(listOf("3 unread mentions"), waitingLabels("", Waiting(mentions = 3)))
+        assertEquals(listOf("2 open decisions", "1 unread mention"), waitingLabels("", Waiting(2, 1)))
+    }
+
+    @Test
+    fun waitingRowsOpenTheInboxSegmentTheyCount() {
+        val rows = searchResults(Replica(), "u1", "", waiting = Waiting(1, 1)).waiting
+        assertEquals(listOf(InboxSegment.Decisions, InboxSegment.Mentions), rows.map { it.segment })
+    }
+
+    @Test
+    fun aWaitingRowStaysOnlyWhileTheQueryMatchesItsLabel() {
+        val waiting = Waiting(decisions = 2, mentions = 3)
+        assertEquals(listOf("2 open decisions"), waitingLabels("OPEN", waiting))
+        assertEquals(listOf("3 unread mentions"), waitingLabels("mention", waiting))
+        assertEquals(emptyList<String>(), waitingLabels("zzz", waiting))
+    }
+
+    @Test
+    fun aQueryMatchingOnlyAWaitingRowIsNotNoMatches() {
+        assertFalse(searchResults(Replica(), "u1", "open", waiting = Waiting(decisions = 2)).isEmpty)
+        assertTrue(searchResults(Replica(), "u1", "open").isEmpty)
     }
 }
