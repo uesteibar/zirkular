@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.ui.components.ZkButton
 import com.uesteibar.zirkular.ui.components.ZkText
@@ -90,7 +91,7 @@ private fun Chip(label: String, onClick: () -> Unit) = Box(
 
 @Composable
 private fun Hello(title: String, text: String, strong: String? = null) {
-    ZkText(title, Modifier.semantics { heading() }, style = Zk.type.title, maxLines = Int.MAX_VALUE)
+    ZkText(title, Modifier.semantics { heading() }, style = Zk.type.title.copy(lineBreak = LineBreak.Heading), maxLines = Int.MAX_VALUE)
     Words(text, Modifier.padding(top = 8.dp, bottom = 22.dp), strong = strong, color = Zk.colors.t3)
 }
 

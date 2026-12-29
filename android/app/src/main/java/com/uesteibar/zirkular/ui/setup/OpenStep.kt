@@ -84,7 +84,7 @@ internal fun OpenStep(on: Steps.On, row: Row, first: FirstSteps, tools: SetUpToo
             Words("$agent has a question for you. When an agent needs you, it asks in your Inbox. That is the only place you have to watch.", body, strong = "Inbox")
             Do("Open Inbox", go::inbox)
         }
-        At.Setup -> if (row.copy != null) Now(on, row, tools, go) else Words("Allow the set-up in $agent’s chat, on your computer. It may ask there to run a few commands.", body)
+        At.Setup -> if (row.copy != null) Now(on, row, tools, go) else Words("Allow the set-up in $agent’s chat, on your computer. It may ask there to run a few commands.", body.padding(bottom = 16.dp))
         At.Tell -> Now(on, row.copy(detail = "${cannotStart(on.s)}To start ${first(on.s)?.key}, write this in $agent’s chat:"), tools, go)
         else -> Now(on, row, tools, go)
     }

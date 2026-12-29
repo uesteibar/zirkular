@@ -1,8 +1,7 @@
 package com.uesteibar.zirkular.ui.setup
 
 import com.uesteibar.zirkular.ui.shell.Place
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 private const val INBOX = "inbox"
@@ -20,14 +19,14 @@ class SetUpMovesTest {
     private val issue = Screen("issue/{key}")
 
     /** One phone that is caught up, on its Inbox, with the first question open. */
-    private fun moves() = SetUpMoves().apply { assertFalse(look(on(*asked), caughtUp = true, asks = true, inbox)) }
+    private fun moves() = SetUpMoves().apply { assertEquals(Move.None, look(on(*asked), caughtUp = true, asks = true, inbox)) }
 
     @Test
     fun `the project opens once the first answer cannot be taken back`() {
         val moves = moves()
-        assertFalse("Undo is on", moves.look(on(*answered, held = "r1"), caughtUp = true, asks = false, inbox))
-        assertTrue(moves.look(on(*answered), caughtUp = true, asks = false, inbox))
-        assertFalse("once", moves.look(on(*answered), caughtUp = true, asks = false, inbox))
+        assertEquals("Undo is on", Move.None, moves.look(on(*answered, held = "r1"), caughtUp = true, asks = false, inbox))
+        assertEquals(Move.Project, moves.look(on(*answered), caughtUp = true, asks = false, inbox))
+        assertEquals("once", Move.None, moves.look(on(*answered), caughtUp = true, asks = false, inbox))
     }
 
     @Test
@@ -38,8 +37,8 @@ class SetUpMovesTest {
             Triple("another question", inbox, true),
         )) {
             val moves = moves()
-            assertFalse(name, moves.look(on(*answered), caughtUp = true, asks = asks, screen))
-            assertTrue("after $name", moves.look(on(*answered), caughtUp = true, asks = false, inbox))
+            assertEquals(name, Move.None, moves.look(on(*answered), caughtUp = true, asks = asks, screen))
+            assertEquals("after $name", Move.Project, moves.look(on(*answered), caughtUp = true, asks = false, inbox))
         }
     }
 
@@ -47,16 +46,44 @@ class SetUpMovesTest {
     fun `it never takes the place of an issue or of the steps, not even later`() {
         for (screen in listOf(issue, Screen(Place.GetStarted.route), Screen(REQUEST, request = "r9"), Screen("project/{id}"))) {
             val moves = moves()
-            assertFalse(moves.look(on(*answered), caughtUp = true, asks = false, screen))
-            assertFalse(moves.look(on(*answered), caughtUp = true, asks = false, inbox))
+            assertEquals(Move.None, moves.look(on(*answered), caughtUp = true, asks = false, screen))
+            assertEquals(Move.None, moves.look(on(*answered), caughtUp = true, asks = false, inbox))
         }
     }
 
     @Test
     fun `what was on the board before the phone caught up moves nothing`() {
         val moves = SetUpMoves()
-        assertFalse(moves.look(on(*asked), caughtUp = false, asks = true, inbox))
-        assertFalse(moves.look(on(*answered), caughtUp = true, asks = false, inbox))
-        assertTrue("the next one is news", moves.look(on(*heard, "rule_yes"), caughtUp = true, asks = false, inbox))
+        assertEquals(Move.None, moves.look(on(*asked), caughtUp = false, asks = true, inbox))
+        assertEquals(Move.None, moves.look(on(*answered), caughtUp = true, asks = false, inbox))
+        assertEquals("the next one is news", Move.Project, moves.look(on(*heard, "rule_yes"), caughtUp = true, asks = false, inbox))
+    }
+
+    private val done = heard + arrayOf("rule_yes", "rule_heard", "setup_done", "two_done")
+    private val project = Screen("project/{id}")
+
+    @Test
+    fun `the end shows over the project, once`() {
+        val moves = moves()
+        assertEquals("first the project", Move.Project, moves.look(on(*done), caughtUp = true, asks = false, inbox))
+        assertEquals(Move.End, moves.look(on(*done), caughtUp = true, asks = false, project))
+        assertEquals(Move.None, moves.look(on(*done), caughtUp = true, asks = false, project))
+    }
+
+    @Test
+    fun `the end waits while something is read`() {
+        for (screen in listOf(issue, Screen(REQUEST, request = "r9"), project.copy(isCovered = true))) {
+            val moves = moves()
+            assertEquals(Move.None, moves.look(on(*done), caughtUp = true, asks = false, screen))
+            assertEquals(Move.End, moves.look(on(*done), caughtUp = true, asks = false, project))
+        }
+    }
+
+    @Test
+    fun `the end does not open for who saw it come on the page, nor on a first look`() {
+        val watching = moves()
+        assertEquals(Move.None, watching.look(on(*done), caughtUp = true, asks = false, Screen(Place.GetStarted.route)))
+        assertEquals(Move.None, watching.look(on(*done), caughtUp = true, asks = false, project))
+        assertEquals(Move.None, SetUpMoves().look(on(*done), caughtUp = true, asks = false, project))
     }
 }

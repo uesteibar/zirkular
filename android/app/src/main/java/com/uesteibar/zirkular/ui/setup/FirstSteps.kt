@@ -83,11 +83,11 @@ fun SetUpEffects(first: FirstSteps, state: ReplicaState, entry: NavBackStackEntr
         // A popover takes the focus of the window.
         isCovered = menuOpen || sheets || !LocalWindowInfo.current.isWindowFocused,
     )
-    val isFree = Place.of(screen.route)?.slot == Place.Slot.Tab && !menuOpen && !sheets && !linked
+    val isFree = screen.isList && !menuOpen && !sheets && !linked
     BeginEffect(first, opensByItself(first.steps, first.phone.mine, first.phone.mark, isFree), go)
     WhoActedEffect(first, state.connection)
     CardEffect(first)
-    LeaveEffect(first, screen.route == Place.GetStarted.route, go)
+    LeaveEffect(first, screen, go)
     MoveEffect(first, state, screen, go)
 }
 
@@ -131,7 +131,8 @@ private fun CardEffect(first: FirstSteps) {
 
 /** What leaving the page does, whichever way they leave it. */
 @Composable
-private fun LeaveEffect(first: FirstSteps, isOnPage: Boolean, go: SetUpGo) {
+private fun LeaveEffect(first: FirstSteps, screen: Screen, go: SetUpGo) {
+    val isOnPage = screen.route == Place.GetStarted.route
     var wasOnPage by remember { mutableStateOf(false) }
     var hasSeenEnd by remember { mutableStateOf(false) }
     val isEnd = first.on?.where == At.End
@@ -141,7 +142,8 @@ private fun LeaveEffect(first: FirstSteps, isOnPage: Boolean, go: SetUpGo) {
             hasSeenEnd = isEnd
         } else if (wasOnPage) {
             wasOnPage = false
-            first.card.offer()
+            // Not over the question or the issue that the page itself opened.
+            if (screen.isList) first.card.offer()
             if (hasSeenEnd) first.finish()
         }
     }
@@ -155,9 +157,10 @@ private fun MoveEffect(first: FirstSteps, state: ReplicaState, screen: Screen, g
     val on = first.on ?: return
     val asks = pendingRequestCount(state.view.requests.values.toList(), first.phone.person.me) > 0
     LaunchedEffect(on, state.caughtUp, asks, screen) {
-        if (!moves.look(on, state.caughtUp, asks, screen)) return@LaunchedEffect
-        go.project(on.s.project)
-        // Over the project, which is there once they have read it.
-        if (on.where == At.End) go.page()
+        when (moves.look(on, state.caughtUp, asks, screen)) {
+            Move.Project -> go.project(on.s.project)
+            Move.End -> go.page()
+            Move.None -> Unit
+        }
     }
 }
