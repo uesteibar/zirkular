@@ -11,7 +11,7 @@ import { showUndo } from '../../ui/toast'
 import { keyGuard } from '../keyGuard'
 import type { SentAnswer } from '../inboxReceipt'
 import { answeredCount, askers, type InboxEntry } from '../requestGroups'
-import { typing } from '../decision/flow'
+import { pictureOpen, typing } from '../decision/flow'
 import { sendAnswer } from '../decision/send'
 import { appName } from '../decision/kind'
 import { AppLogo } from '../decision/parts'
@@ -243,14 +243,14 @@ export type KeyHandlers = {
 /**
  * The keys of the agenda. Held keys are ignored, and so are answer keys for a moment after
  * focus moved on by itself, so a second press cannot answer the next question. Esc is the
- * shell's: it closes the group.
+ * shell's: it closes the group. Over a picture of an answer opened larger none counts.
  */
 export function useGroupKeys(h: KeyHandlers) {
   const ref = useRef(h)
   ref.current = h
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || pictureOpen()) return
       const t = e.target as HTMLElement
       if (typing(t)) return
       const k = e.key.toLowerCase()

@@ -36,11 +36,13 @@ enum class MediaKind { Image, Video }
  * A picture or a video, by the type the server decided from the bytes. A file still on this device
  * has no such type: the extension says what to expect.
  */
-fun mediaKind(file: IssueFile): MediaKind? {
-    if (file.type in IMAGE_TYPES) return MediaKind.Image
-    if (file.type in VIDEO_TYPES) return MediaKind.Video
-    if (file.type.isNotEmpty()) return null
-    val extension = file.name.substringAfterLast('.', "").lowercase()
+fun mediaKind(file: IssueFile): MediaKind? = mediaKind(file.type, file.name)
+
+fun mediaKind(type: String, name: String): MediaKind? {
+    if (type in IMAGE_TYPES) return MediaKind.Image
+    if (type in VIDEO_TYPES) return MediaKind.Video
+    if (type.isNotEmpty()) return null
+    val extension = name.substringAfterLast('.', "").lowercase()
     return when (extension) {
         in IMAGE_EXTENSIONS -> MediaKind.Image
         in VIDEO_EXTENSIONS -> MediaKind.Video

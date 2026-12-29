@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.PickedFile
+import com.uesteibar.zirkular.ui.inbox.AnswerField
 import com.uesteibar.zirkular.ui.issue.ReplyTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -78,14 +79,22 @@ data class SavedComment(
     internal fun sendAs(): SentAs = sendAs(send, listOf(text.trim(), reply?.commentId.orEmpty()) + owned.sorted())
 }
 
-/** A file the paperclip took that has not arrived yet. */
-class AttachingFile internal constructor() {
+/** A file the paperclip took that has not arrived yet, for the [field] of an answer or for a comment. */
+class AttachingFile internal constructor(val field: AnswerField? = null) {
     /** Null until the file has been read. */
     var name by mutableStateOf<String?>(null)
         internal set
     internal lateinit var job: Job
 
     fun cancel() = job.cancel()
+}
+
+/** Has [file] here for as long as [upload] runs in [scope]: until it ends or is cancelled. */
+internal fun MutableList<AttachingFile>.attach(file: AttachingFile, scope: CoroutineScope, upload: suspend () -> Unit) {
+    file.job = scope.launch(start = CoroutineStart.LAZY) { upload() }
+    add(file)
+    file.job.invokeOnCompletion { remove(file) }
+    file.job.start()
 }
 
 /**
@@ -176,8 +185,8 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
         onRefused: (String) -> Unit,
     ) {
         val file = AttachingFile()
-        file.job = scope.launch(start = CoroutineStart.LAZY) {
-            val picked = read() ?: return@launch
+        attaching.attach(file, scope) {
+            val picked = read() ?: return@attach
             file.name = picked.name
             when (val result = send(picked)) {
                 is WriteResult.Ok -> {
@@ -188,9 +197,6 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
                 is WriteResult.Refused -> onRefused(result.message)
             }
         }
-        attaching += file
-        file.job.invokeOnCompletion { attaching.remove(file) }
-        file.job.start()
     }
 
     /** Takes a chip off the comment. The file is the caller's to delete. */

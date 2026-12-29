@@ -8,6 +8,7 @@ import { layerOpen } from '../../ui/layers'
 import { showToast, showUndo, showWayBack } from '../../ui/toast'
 import { keyGuard } from '../keyGuard'
 import { notSent, sentBy, watchTyping } from '../unsent'
+import { uploadingTo } from './pictures'
 import { answerSending, answerUnsent, forgetSettledDrafts, recalledDraft, rememberDraft, summarize } from './draft'
 
 const TOAST_SUMMARY_MAX = 48
@@ -18,9 +19,10 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
 
 /**
  * Sends an answer now; the toast says what went and offers Undo. `quiet`: the form shows
- * the answer with its own Undo, so no toast.
+ * the answer with its own Undo, so no toast. Nothing goes while a picture for the answer is on its way up.
  */
 export function sendAnswer(r: AgentRequest, body: AnswerDraft, agent: string, opts?: { quiet?: boolean; undone?: () => void }): Undoable | null {
+  if (uploadingTo(r.id)) return null
   const after = whenSettled(r)
   const kept = recalledDraft(r)
   answerSending(r.id)

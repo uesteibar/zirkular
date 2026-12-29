@@ -223,7 +223,7 @@ describe('an answer written in the editor', () => {
 
   it('takes a value from elsewhere as a new start: ⌘Z neither undoes it nor brings back the old text', async () => {
     const changes: string[] = []
-    const answer = (value: string) => <AnswerField value={value} onChange={(m) => changes.push(m)} label="Your answer" placeholder="Your answer…" />
+    const answer = (value: string) => <AnswerField pictures={{ upload: async () => null, append: () => {} }} value={value} onChange={(m) => changes.push(m)} label="Your answer" placeholder="Your answer…" />
     await show(answer(''))
     await focusEditor()
     await type('Old **text**')

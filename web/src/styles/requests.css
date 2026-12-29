@@ -149,7 +149,9 @@
 .rq-field:focus{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink);outline:0}
 .rq-field.big{min-height:96px}
 .rq-field::placeholder{color:var(--t4)}
-.rq-field.ed-answer{display:flex;flex-direction:column;cursor:text}
+.rq-field.ed-answer{display:flex;gap:8px;cursor:text}
+.rq-field.ed-answer .ed-comment{flex:1;min-width:0;display:flex;flex-direction:column}
+.rq-field.ed-answer .attach{align-self:flex-end;margin:-4px -6px -4px 0}
 .rq-field.ed-answer:focus-within{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
 .rq-field.ed-answer .ProseMirror{flex:1;min-height:1.55em}
 .rq-field.ed-answer .ProseMirror p{margin:0 0 6px}

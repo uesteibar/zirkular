@@ -94,10 +94,7 @@ fun CommentBar(
             if (files.isNotEmpty() || attaching.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().heightIn(max = CHIPS_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
                     files.forEach { FileChip(it.name, formatSize(it.size), "Remove ${it.name}") { onRemoveFile(it) } }
-                    attaching.forEach { file ->
-                        val name = file.name ?: UNREAD_NAME
-                        FileChip(name, UPLOADING, "Cancel upload of $name", file::cancel)
-                    }
+                    UploadChips(attaching)
                 }
             }
             Box(Modifier.fillMaxWidth().heightIn(max = COMMENT_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
@@ -112,6 +109,13 @@ fun CommentBar(
             enabled = canWrite && canSend,
         )
     }
+}
+
+/** The files on their way, each with a way to stop it. */
+@Composable
+internal fun UploadChips(attaching: List<AttachingFile>) = attaching.forEach { file ->
+    val name = file.name ?: UNREAD_NAME
+    FileChip(name, UPLOADING, "Cancel upload of $name", file::cancel)
 }
 
 /** One file of the comment being written, as the web's chip: what it is, how big, and a way to take it off. */

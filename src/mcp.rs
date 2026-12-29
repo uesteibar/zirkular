@@ -885,6 +885,7 @@ struct AskArgs {
     /// `[{"type":"draft","label":"Publish","text":"v2.3 adds…"}]`,
     /// `[{"type":"number","unit":"s","min":5,"max":60,"suggested":30}]`.
     /// A `free_text` may carry `"optional": true`: the human can leave it empty and it gets no value. Say "(optional)" in its label with the flag: a "(optional)" label without it is refused.
+    /// What the human writes comes back as Markdown and may show pictures, `![name](/api/files/…)`: download them from the server with your token.
     // Checked by the REST endpoint, so both teach the same way.
     #[schemars(with = "Vec<Block>")]
     blocks: Vec<Value>,
@@ -1223,7 +1224,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Pull what happened on your issues since your last call: changes, comments, mentions, answers to your requests. Description edits come as a `diff`. Returns `{events, next}`; keep `next` even when `events` is empty.",
+        description = "Pull what happened on your issues since your last call: changes, comments, mentions, answers to your requests (fetch pictures in them with your token). Description edits come as a `diff`. Returns `{events, next}`; keep `next` even with no `events`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_feed(

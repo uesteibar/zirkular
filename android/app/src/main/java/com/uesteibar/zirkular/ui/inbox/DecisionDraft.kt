@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.uesteibar.zirkular.api.AnswerDraft
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Answer
+import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.markdown.plainLines
 import kotlinx.serialization.json.JsonObject
@@ -20,6 +21,15 @@ data class DecisionDraft(
     val values: Map<String, BlockValue> = emptyMap(),
     val words: String = "",
 )
+
+private const val BLOCK_GAP = "\n\n"
+
+/** [markdown] at the end of the free-text block [block], or of the own words when it is null. */
+internal fun DecisionDraft.addingTo(block: String?, markdown: String): DecisionDraft {
+    fun joined(text: String) = listOf(text, markdown).filter { it.isNotBlank() }.joinToString(BLOCK_GAP)
+    if (block == null) return copy(words = joined(words))
+    return copy(values = values + (block to BlockValue.FreeText(joined((values[block] as? BlockValue.FreeText)?.text.orEmpty()))))
+}
 
 /** How long the human who answered may take the answer back: the server's restore window (10 min). */
 const val REOPEN_WINDOW_MS = 10L * 60L * 1000L
@@ -186,8 +196,15 @@ fun blockSummary(b: DecisionBlock.Answer, v: BlockValue): String = when {
     else -> ""
 }
 
-/** Written Markdown in plain words, for a line that shows the first of its lines or clips them. Answers have no mentions, so one keeps its id. */
-fun plainAnswer(markdown: String): String = plainLines(markdown)
+/** What a line says of a picture that has no name. */
+private const val NAMELESS = "Picture"
+
+/**
+ * Written Markdown in plain words, for a line that shows the first of its lines or clips them. A picture is its name.
+ * Answers have no mentions, so one keeps its id.
+ */
+fun plainAnswer(markdown: String): String =
+    plainLines(markdown).ifEmpty { if (referencedFileIds(markdown).isEmpty()) "" else NAMELESS }
 
 /** One-line summary of an answer, in plain words (for list rows, receipts, history). */
 fun summarizeValues(r: AgentRequest, values: Map<String, BlockValue>, words: String?): String {
@@ -221,7 +238,9 @@ fun mayReopen(a: Answer?, me: String?, now: Long): Boolean =
 
 data class LiveSummary(val text: String, val ready: Boolean)
 
-fun liveSummary(r: AgentRequest, d: DecisionDraft): LiveSummary {
+/** [uploading]: a picture is on its way, and nothing can be sent. */
+fun liveSummary(r: AgentRequest, d: DecisionDraft, uploading: Boolean = false): LiveSummary {
+    if (uploading) return LiveSummary("Uploading…", ready = false)
     if (d.words.isNotBlank() && approvalOf(r) == null) return LiveSummary("Your own words", ready = true)
     val missing = blockers(r, d)
     if (missing.isNotEmpty()) {

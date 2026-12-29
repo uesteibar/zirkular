@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
+import { referencedFileIds } from '../../replica/files'
 import type { AgentRequest, Answer, AnswerBlock, AnswerDraft, BlockValue, ChoiceOption } from '../../replica/types'
 import { settledRequest, useReplica } from '../../replica/store'
 import { plainLines } from '../../ui/plainText'
@@ -70,6 +71,24 @@ export function forgetDrafts() {
 export const rememberDraft = (id: string, d: Draft) => void remembered.set(id, d)
 /** What was remembered for the request, else its starting draft. */
 export const recalledDraft = (r: AgentRequest): Draft => remembered.get(r.id) ?? initialDraft(r)
+
+type Change = (d: Draft) => Draft
+/** The drafts on screen, by request: each takes in what changes from outside it. */
+const shown = new Map<string, (change: Change) => void>()
+
+export function showsDraft(id: string, take: (change: Change) => void): () => void {
+  shown.set(id, take)
+  return () => {
+    if (shown.get(id) === take) shown.delete(id)
+  }
+}
+
+/** Changes the draft of a request, on screen or not: a picture can arrive after its request was left. */
+export function changeDraft(r: AgentRequest, change: Change) {
+  const take = shown.get(r.id)
+  if (take) take(change)
+  else rememberDraft(r.id, change(recalledDraft(r)))
+}
 
 /**
  * A draft outlives its send, for the Undo. It goes once the server says its request no longer waits, however it was
@@ -176,11 +195,14 @@ export function blockSummary(b: AnswerBlock, v: BlockValue): string {
   return ''
 }
 
-/** Written Markdown in plain words, for a line that shows the first of its lines or clips them. */
+/** What a line says of a picture that has no name. */
+const NAMELESS = 'Picture'
+
+/** Written Markdown in plain words, for a line that shows the first of its lines or clips them. A picture is its name. */
 export function plainAnswer(markdown: string): string {
   const { members, projects } = useReplica.getState().view
   const nameOf = (id: string) => members[id]?.short ?? projects[id]?.name
-  return plainLines(markdown, nameOf)
+  return plainLines(markdown, nameOf) || (referencedFileIds(markdown).size ? NAMELESS : '')
 }
 
 /** The answer in one line, in plain words: for the inbox, the toast and the issue history. */

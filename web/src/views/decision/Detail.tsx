@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import type { AgentRequest, AnswerDraft } from '../../replica/types'
 import { Icon } from '../../ui/icons'
 import { useMember } from '../../ui/people'
+import { UploadChips } from '../UploadChips'
 import { AnsweredView } from './answered'
 import { approvalOf, keyedBlock, sendsOnPick, viewBlocks, type Keyed } from './blocks'
 import { Controls, liveSummary, OwnWords, Primary, type OpenOption } from './controls'
@@ -158,6 +159,30 @@ export function keyHints(r: AgentRequest, hasMedia: boolean, current?: Keyed): R
   return out
 }
 
+/** Pictures on their way up into the answer. */
+function Uploads({ flow }: { flow: Flow }) {
+  if (!flow.uploads.length) return null
+  return (
+    <ul className="composer-files" aria-label="Pictures for this answer">
+      <UploadChips uploads={flow.uploads} />
+    </ul>
+  )
+}
+
+/** What is about to go, beside the button that sends it. A decision says only that a note goes with it. */
+function AboutToGo({ flow }: { flow: Flow }) {
+  const s = liveSummary(flow)
+  const decision = !!approvalOf(flow.r) && !flow.uploads.length
+  if (decision && !flow.draft.words.trim()) return <span className="sp" />
+  const icon = decision ? 'message-square' : s.ready ? 'check' : null
+  return (
+    <span className={'rq-sum' + (decision || s.ready ? '' : ' muted')}>
+      {icon && <Icon name={icon} size="sm" />}
+      <span className="rq-sum-text">{decision ? 'With your note' : s.text}</span>
+    </span>
+  )
+}
+
 /** The answer, carried into the viewer: the decision next to the thing it is about. */
 function Dock({ flow, onOpenOption }: { flow: Flow; onOpenOption?: OpenOption }) {
   const s = liveSummary(flow)
@@ -167,6 +192,7 @@ function Dock({ flow, onOpenOption }: { flow: Flow; onOpenOption?: OpenOption })
         <div className="rq-dock-title">{flow.r.title}</div>
         <Controls flow={flow} onOpenOption={onOpenOption} variantLayout="list" />
         <OwnWords flow={flow} />
+        <Uploads flow={flow} />
       </div>
       <div className="rq-dock-foot">
         {!approvalOf(flow.r) && (
@@ -216,11 +242,9 @@ export function DecisionBody({ r, deliver, onSent, phone, keys = true, done, rea
   const openOption: OpenOption = (block, option) => open(optionKey(block, option))
   const pending = r.state === 'pending' && !readOnly
   useFlowKeys(flow, { enabled: pending && keys, onView: media.length ? () => setView((v) => v ?? 0) : undefined })
-  const s = liveSummary(flow)
-  const words = !!flow.draft.words.trim()
   const decision = approvalOf(r)
   // A one-tap choice is its own action: the options send, so there is no button row to show.
-  const actions = !sendsOnPick(r) || words
+  const actions = flow.showsSend
   const showKeys = keys && !phone
   const hints = showKeys && <div className="rq-hints rq-d-hints">{keyHints(r, media.length > 0, flow.keyed)}</div>
   return (
@@ -236,22 +260,11 @@ export function DecisionBody({ r, deliver, onSent, phone, keys = true, done, rea
         <>
           <Controls flow={flow} onOpenOption={openOption} variantLayout="grid" keys={showKeys} />
           <OwnWords flow={flow} keys={showKeys} />
+          <Uploads flow={flow} />
           {actions && (
             <div className={'rq-d-actions' + (decision ? ' decide' : '')}>
               <div className="rq-d-actions-row">
-                {decision && !words ? (
-                  <span className="sp" />
-                ) : decision ? (
-                  <span className="rq-sum">
-                    <Icon name="message-square" size="sm" />
-                    <span className="rq-sum-text">With your note</span>
-                  </span>
-                ) : (
-                  <span className={'rq-sum' + (s.ready ? '' : ' muted')}>
-                    {s.ready && <Icon name="check" size="sm" />}
-                    <span className="rq-sum-text">{s.text}</span>
-                  </span>
-                )}
+                <AboutToGo flow={flow} />
                 <Primary flow={flow} />
               </div>
               {hints}

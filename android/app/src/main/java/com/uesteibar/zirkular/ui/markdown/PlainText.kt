@@ -26,7 +26,7 @@ private class PlainWords(private val nameOf: (String) -> String) {
             is Inline.Link -> inline(p.children)
             is Inline.Mention -> nameOf(p.id)
             is Inline.IssueRef -> p.key
-            is Inline.File -> p.alt
+            is Inline.File -> " ${p.alt} "
         }
     }
 

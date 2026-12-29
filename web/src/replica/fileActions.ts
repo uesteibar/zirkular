@@ -55,10 +55,11 @@ async function run<T>(scope: string, file: File, hold: boolean, send: (opts: Upl
 /**
  * Upload one file to an issue. Resolves to the file once the server has it and the replica shows it,
  * or to null after a toast saying why (nothing is left behind). `hold`: it is for a comment still being written.
+ * `scope`: what the upload is listed under while it goes, when that is not the issue.
  */
-export function uploadFile(issueKey: string, file: File, opts: { hold?: boolean } = {}) {
+export function uploadFile(issueKey: string, file: File, opts: { hold?: boolean; scope?: string } = {}) {
   return run(
-    issueKey,
+    opts.scope ?? issueKey,
     file,
     !!opts.hold,
     (o) => api.uploadFile(issueKey, file, o),

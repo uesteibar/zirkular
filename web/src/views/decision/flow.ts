@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentRequest, AnswerDraft, BlockValue } from '../../replica/types'
 import { keyGuard } from '../keyGuard'
-import type { Focusable } from './answerField'
+import { useUploads, type Uploading } from '../../replica/fileActions'
+import { fileMarkdown } from '../../replica/files'
+import { BLOCK_GAP, type FieldPictures, type Focusable } from './answerField'
 import { answerBlocks, approvalOf, keyTarget, ordered, sendsOnPick, type Keyed } from './blocks'
-import { blockers, payloadOf, recalledDraft, rememberDraft, useUnsentAnswers, type Draft } from './draft'
+import { blockers, changeDraft, payloadOf, recalledDraft, rememberDraft, showsDraft, useUnsentAnswers, type Draft } from './draft'
+import { uploadingTo, uploadPicture, uploadsOf } from './pictures'
 
 export type Flow = {
   r: AgentRequest
   draft: Draft
   set: (id: string, v: BlockValue | undefined) => void
   setWords: (words: string) => void
+  /** The pictures of the field of this block, or of the own words. */
+  pictures: (block?: string) => FieldPictures
+  /** Pictures on their way up: nothing is sent meanwhile. */
+  uploads: Uploading[]
+  /** The answer has a Send of its own: a lone choice goes on its pick, unless words replace it. */
+  showsSend: boolean
   /** Ids of the blocks still missing a value. */
   missing: string[]
   send: (override?: Record<string, BlockValue>) => void
@@ -31,6 +40,27 @@ export type Flow = {
   sent: { approved?: boolean; values: AnswerDraft['values'] } | null
 }
 
+/** The draft with `more` as the last block of what is written in this block, or in the own words. */
+function withMore(d: Draft, more: string, block?: string): Draft {
+  const add = (text: string) => [text, more].filter(Boolean).join(BLOCK_GAP)
+  if (block === undefined) return { ...d, words: add(d.words) }
+  const v = d.values[block]
+  return { ...d, values: { ...d.values, [block]: { type: 'free_text', text: add(v?.type === 'free_text' ? v.text : '') } } }
+}
+
+/** The pictures of the draft that `take` changes. With `remember` they stay with it past the component. */
+function useDraftPictures(r: AgentRequest, take: (change: (d: Draft) => Draft) => void, remember: boolean) {
+  useEffect(() => {
+    if (remember) return showsDraft(r.id, take)
+  }, [remember, r.id, take])
+  const uploads = uploadsOf(useUploads((s) => s.items), r.id)
+  const pictures = (block?: string): FieldPictures => ({
+    upload: (file, inline) => uploadPicture(r, file, inline),
+    append: (file) => changeDraft(r, (d) => withMore(d, fileMarkdown(file), block)),
+  })
+  return { pictures, uploads }
+}
+
 /** The picks of a multi with option `id` put in or taken out, or null when it takes no more. */
 function toggled(b: Extract<Keyed, { type: 'multi' }>, v: BlockValue | undefined, id: string): BlockValue | null {
   const ids = v?.type === 'multi' ? v.options : []
@@ -47,6 +77,8 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
   useEffect(() => {
     if (remember) rememberDraft(r.id, draft)
   }, [remember, r.id, draft])
+  const { pictures, uploads } = useDraftPictures(r, setDraft, remember)
+  const showsSend = !sendsOnPick(r) || !!draft.words.trim() || uploads.length > 0
   const [sent, setSent] = useState<Flow['sent']>(null)
   // It did not go, or it was taken back: the controls take input again, with the answer in them.
   const unsent = useUnsentAnswers((s) => !!s[r.id])
@@ -58,8 +90,9 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
   }
   useEffect(() => takeUp(unsent), [unsent]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => takeUp(pending), [pending]) // eslint-disable-line react-hooks/exhaustive-deps
-  /** `from` is the draft that goes: it is kept until the log has it. */
+  /** `from` is the draft that goes: it is kept until the log has it. Nothing goes while a picture is on its way. */
   const deliver = (req: AgentRequest, from: Draft, body: AnswerDraft, approved?: boolean) => {
+    if (uploadingTo(req.id)) return
     rememberDraft(req.id, from)
     setDraft(from)
     setSent({ approved, values: body.values })
@@ -99,7 +132,7 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
     if (b.type === 'multi') {
       const next = toggled(b, draft.values[b.id], o.id)
       if (next) set(b.id, next)
-    } else if (b.type === 'choice' && sendsOnPick(r) && !draft.words.trim()) {
+    } else if (b.type === 'choice' && !showsSend) {
       send({ [b.id]: { type: 'choice', option: o.id } })
     } else {
       set(b.id, b.type === 'variants' ? { type: 'variants', option: o.id } : { type: 'choice', option: o.id })
@@ -119,8 +152,11 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
     requestAnimationFrame(() => wordsRef.current?.focus())
   }
 
-  return { r, draft, set, setWords, missing, send, decide, keyed, touch, pick, pickIn, wordsRef, openWords, wordsOpen: wordsOpen || !!draft.words, sent }
+  return { r, draft, set, setWords, pictures, uploads, showsSend, missing, send, decide, keyed, touch, pick, pickIn, wordsRef, openWords, wordsOpen: wordsOpen || !!draft.words, sent }
 }
+
+/** Whether one picture is open larger, over the answer. The viewer of what the request shows has the answer beside it, and the keys with it. */
+export const pictureOpen = () => !!document.querySelector('.rq-viewer:not(.has-dock)')
 
 export const typing = (t: EventTarget | null) => {
   const el = t as HTMLElement | null
@@ -144,7 +180,7 @@ function keyAction(f: Flow, k: string, onView?: () => void): (() => void) | unde
 /**
  * 1–9 pick in the block in front of you, ⌘↵ sends (or approves, with the own words as the note),
  * W opens own words, F opens the viewer, A approves and X rejects a plain approval.
- * Inside a field only ⌘↵ and Esc count.
+ * Inside a field only ⌘↵ and Esc count, and over a picture of the answer opened larger none does.
  */
 export function useFlowKeys(flow: Flow, opts: { enabled?: boolean; onView?: () => void }) {
   const ref = useRef({ flow, opts })
@@ -153,6 +189,7 @@ export function useFlowKeys(flow: Flow, opts: { enabled?: boolean; onView?: () =
     if (opts.enabled === false) return
     const onKey = (e: KeyboardEvent) => {
       const { flow: f, opts: o } = ref.current
+      if (pictureOpen()) return
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
         if (e.repeat) return
         e.preventDefault()

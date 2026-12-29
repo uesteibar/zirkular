@@ -100,6 +100,10 @@ export const setMarkdown = (editor: Editor, text: string, { undoable = true }: {
 /** Puts `text` before what is in the editor. The caret stays where it was. */
 export const prependMarkdown = (editor: Editor, text: string) => editor.commands.insertContentAt(0, read(text).content!, { updateSelection: false })
 
+/** Puts `text` after what is in the editor, as blocks of its own. The caret stays where it was. */
+export const appendMarkdown = (editor: Editor, text: string) =>
+  editor.commands.insertContentAt(editor.state.doc.content.size, read(text).content!, { updateSelection: false })
+
 export type RichEditorOptions = {
   content: string
   label: string

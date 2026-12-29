@@ -260,6 +260,7 @@ export function TextCtl({ b, flow }: { b: B<'free_text'>; flow: Flow }) {
       value={text}
       placeholder={b.placeholder ?? 'Your answer…'}
       onChange={(t) => flow.set(b.id, { type: 'free_text', text: t })}
+      pictures={flow.pictures(b.id)}
       label={b.label ?? 'Your answer'}
     />
   )
@@ -351,11 +352,11 @@ export function Decide({ flow, compact }: { flow: Flow; compact?: boolean }) {
       : 'Approve'
   return (
     <div className="rq-decide">
-      <button className={'btn' + (flow.sent?.approved === false ? ' sent' : '')} onClick={() => flow.decide(false)} title={b.type === 'approval' ? 'Reject · X' : 'Reject'}>
+      <button className={'btn' + (flow.sent?.approved === false ? ' sent' : '')} disabled={flow.uploads.length > 0} onClick={() => flow.decide(false)} title={b.type === 'approval' ? 'Reject · X' : 'Reject'}>
         <Icon name="x" size="sm" />
         Reject
       </button>
-      <button className={'btn primary' + (flow.sent?.approved ? ' sent' : '')} onClick={() => flow.decide(true)} title="Approve · ⌘↵">
+      <button className={'btn primary' + (flow.sent?.approved ? ' sent' : '')} disabled={flow.uploads.length > 0} onClick={() => flow.decide(true)} title="Approve · ⌘↵">
         <Icon name="check" size="sm" />
         {approve}
       </button>
@@ -384,6 +385,7 @@ export function OwnWords({ flow, keys = true }: { flow: Flow; keys?: boolean }) 
         placeholder={approval ? `A note for ${agent?.short ?? 'the agent'}…` : `Tell ${agent?.short ?? 'the agent'} in your own words…`}
         value={flow.draft.words}
         onChange={flow.setWords}
+        pictures={flow.pictures()}
         label={approval ? 'Note' : 'Your own words'}
       />
       <div className="rq-words-hint">
@@ -395,6 +397,7 @@ export function OwnWords({ flow, keys = true }: { flow: Flow; keys?: boolean }) 
 
 /** The current answer in a few words, or what is still missing. */
 export function liveSummary(flow: Flow): { text: string; ready: boolean } {
+  if (flow.uploads.length) return { text: 'Uploading…', ready: false }
   if (flow.draft.words.trim() && !approvalOf(flow.r)) return { text: 'Your own words', ready: true }
   if (flow.missing.length) {
     const b = answerBlocks(flow.r).find((x) => x.id === flow.missing[0])!
@@ -420,7 +423,7 @@ export function SendButton({ flow }: { flow: Flow }) {
 /** The primary action at the end of a request: Send, Approve/Reject, or nothing for a lone choice. */
 export function Primary({ flow, compact }: { flow: Flow; compact?: boolean }) {
   if (approvalOf(flow.r)) return <Decide flow={flow} compact={compact} />
-  if (sendsOnPick(flow.r) && !flow.draft.words.trim()) return null
+  if (!flow.showsSend) return null
   return <SendButton flow={flow} />
 }
 

@@ -27,7 +27,7 @@ export function plainLines(src: string, nameOf: NameOf): string {
           case 'issue':
             return p.key
           case 'file':
-            return p.alt
+            return ` ${p.alt} `
         }
       })
       .join('')

@@ -466,7 +466,7 @@ async fn requests(
 }
 
 /// A value per answer block id, or the human's own words. Words, `free_text`
-/// and notes are Markdown.
+/// and notes are Markdown; a picture is `![name](/api/files/…)`, a file of the issue.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Answering {

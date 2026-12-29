@@ -341,7 +341,7 @@ private fun DemoBlockCard(
 
 /**
  * Answer controls for a pending request (all 8 answer block types + own words / note). [onWriting] gets the editor
- * that has the caret, or null once none has.
+ * that has the caret, or null once none has. While a picture is [uploading], a lone choice is picked and not sent.
  */
 @Composable
 fun AnswerControlsColumn(
@@ -354,10 +354,12 @@ fun AnswerControlsColumn(
     api: ZirkularApi,
     ticketCache: DemoTicketCache,
     justSentOptionId: String?,
-    onDraftChange: (DecisionDraft) -> Unit,
+    onDraftChange: ((DecisionDraft) -> DecisionDraft) -> Unit,
     onDirectPickChoice: (blockId: String, optionId: String) -> Unit,
     onOpenOptionMedia: (OptionRef) -> Unit,
     onWriting: (EditorState?) -> Unit,
+    uploading: Boolean,
+    pictures: (block: String?) -> FieldPictures,
     modifier: Modifier = Modifier,
 ) {
     val c = Zk.colors
@@ -366,13 +368,10 @@ fun AnswerControlsColumn(
     val onlyFreeText = remember(blocks) { blocks.isNotEmpty() && blocks.all { it is DecisionBlock.FreeText } }
     val hasWords = draft.words.isNotBlank()
     val dimControls = hasWords && decision == null
+    val directSend = sendsOnPick(request) && !hasWords && !uploading
     var wordsOpen by rememberSaveable(request.id) { mutableStateOf(draft.words.isNotEmpty()) }
 
-    fun setBlockValue(id: String, value: BlockValue?) {
-        val next = LinkedHashMap(draft.values)
-        if (value == null) next.remove(id) else next[id] = value
-        onDraftChange(draft.copy(values = next))
-    }
+    fun setBlockValue(id: String, value: BlockValue) = onDraftChange { it.copy(values = it.values + (id to value)) }
 
     Column(modifier.fillMaxWidth()) {
         ZkDivider()
@@ -407,10 +406,10 @@ fun AnswerControlsColumn(
                             block = block,
                             selectedOptionId = (draft.values[block.id] as? BlockValue.Choice)?.option ?: justSentOptionId,
                             justSent = justSentOptionId != null,
-                            directSend = sendsOnPick(request) && !hasWords,
+                            directSend = directSend,
                             enabled = enabled,
                             onSelect = { optId ->
-                                if (sendsOnPick(request) && !hasWords) {
+                                if (directSend) {
                                     onDirectPickChoice(block.id, optId)
                                 } else {
                                     setBlockValue(block.id, BlockValue.Choice(optId))
@@ -459,6 +458,7 @@ fun AnswerControlsColumn(
                             minHeight = 96.dp,
                             replica = replica,
                             credentials = credentials,
+                            pictures = pictures(block.id),
                         )
                         is DecisionBlock.Approval -> ApprovalCard(block)
                         is DecisionBlock.Draft -> DraftDocControl(
@@ -502,8 +502,9 @@ fun AnswerControlsColumn(
                     enabled = enabled,
                     replica = replica,
                     credentials = credentials,
-                    onChange = { onDraftChange(draft.copy(words = it)) },
+                    onChange = { words -> onDraftChange { it.copy(words = words) } },
                     onWriting = onWriting,
+                    pictures = pictures(null),
                 )
             }
         }
@@ -522,6 +523,7 @@ private fun OwnWordsField(
     credentials: Credentials?,
     onChange: (String) -> Unit,
     onWriting: (EditorState?) -> Unit,
+    pictures: FieldPictures,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AnswerEditorField(
@@ -534,6 +536,7 @@ private fun OwnWordsField(
             minHeight = 72.dp,
             replica = replica,
             credentials = credentials,
+            pictures = pictures,
         )
         ZkText(
             when {
@@ -1554,12 +1557,13 @@ fun RequestFloatingActionBar(
     draft: DecisionDraft,
     canWrite: Boolean,
     sending: Boolean,
+    uploading: Boolean,
     onSend: () -> Unit,
     onDecide: (approved: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val decision = remember(request.blocks) { approvalOf(request) }
-    if (decision == null && sendsOnPick(request) && draft.words.isBlank()) return
+    if (decision == null && sendsOnPick(request) && draft.words.isBlank() && !uploading) return
 
     val c = Zk.colors
     val shape = ACTION_BAR_SHAPE
@@ -1580,7 +1584,7 @@ fun RequestFloatingActionBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ActionBarInner(request, draft, decision, canWrite, sending, compact = false, onSend = onSend, onDecide = onDecide)
+        ActionBarInner(request, draft, decision, canWrite, sending, uploading, compact = false, onSend = onSend, onDecide = onDecide)
     }
 }
 
@@ -1591,12 +1595,13 @@ fun InlineRequestActionBar(
     draft: DecisionDraft,
     canWrite: Boolean,
     sending: Boolean,
+    uploading: Boolean,
     onSend: () -> Unit,
     onDecide: (approved: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val decision = remember(request.blocks) { approvalOf(request) }
-    if (decision == null && sendsOnPick(request) && draft.words.isBlank()) return
+    if (decision == null && sendsOnPick(request) && draft.words.isBlank() && !uploading) return
 
     val c = Zk.colors
     Row(
@@ -1614,7 +1619,7 @@ fun InlineRequestActionBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ActionBarInner(request, draft, decision, canWrite, sending, compact = true, onSend = onSend, onDecide = onDecide)
+        ActionBarInner(request, draft, decision, canWrite, sending, uploading, compact = true, onSend = onSend, onDecide = onDecide)
     }
 }
 
@@ -1625,12 +1630,14 @@ private fun androidx.compose.foundation.layout.RowScope.ActionBarInner(
     decision: DecisionBlock.Answer?,
     canWrite: Boolean,
     sending: Boolean,
+    uploading: Boolean,
     compact: Boolean,
     onSend: () -> Unit,
     onDecide: (approved: Boolean) -> Unit,
 ) {
     val c = Zk.colors
     if (decision != null) {
+        val canDecide = canWrite && !sending && !uploading
         val changes = if (decision is DecisionBlock.Draft) {
             val text = (draft.values[decision.id] as? BlockValue.Draft)?.text ?: decision.text
             changeCount(decision.text, text)
@@ -1646,10 +1653,10 @@ private fun androidx.compose.foundation.layout.RowScope.ActionBarInner(
             Modifier
                 .weight(1f)
                 .height(48.dp)
-                .alpha(if (canWrite && !sending) 1f else 0.45f)
+                .alpha(if (canDecide) 1f else 0.45f)
                 .clip(CircleShape)
                 .background(c.hover)
-                .clickable(enabled = canWrite && !sending, role = Role.Button) { onDecide(false) }
+                .clickable(enabled = canDecide, role = Role.Button) { onDecide(false) }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -1661,10 +1668,10 @@ private fun androidx.compose.foundation.layout.RowScope.ActionBarInner(
             Modifier
                 .weight(1.6f)
                 .height(48.dp)
-                .alpha(if (canWrite && !sending) 1f else 0.45f)
+                .alpha(if (canDecide) 1f else 0.45f)
                 .clip(CircleShape)
                 .background(c.ink)
-                .clickable(enabled = canWrite && !sending, role = Role.Button) { onDecide(true) }
+                .clickable(enabled = canDecide, role = Role.Button) { onDecide(true) }
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -1677,7 +1684,7 @@ private fun androidx.compose.foundation.layout.RowScope.ActionBarInner(
             ZkText(approveLabel, style = Zk.type.label.copy(fontWeight = FontWeight.SemiBold), color = c.onInk)
         }
     } else {
-        val summary = remember(request.blocks, draft) { liveSummary(request, draft) }
+        val summary = remember(request.blocks, draft, uploading) { liveSummary(request, draft, uploading) }
         Row(
             Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,

@@ -1,9 +1,10 @@
-/** Opens the system file picker and resolves to what was chosen (nothing, when it was dismissed). */
-export function pickFiles(): Promise<File[]> {
+/** Opens the system file picker and resolves to what was chosen (nothing, when it was dismissed). `accept`: the types it offers. */
+export function pickFiles(accept = ''): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
     input.multiple = true
+    input.accept = accept
     input.hidden = true
     const done = (files: File[]) => {
       input.remove()

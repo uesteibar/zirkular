@@ -10,7 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val UNKNOWN_FILE_TYPE = "application/octet-stream"
+/** The type of a file whose app does not say it. */
+const val UNKNOWN_FILE_TYPE = "application/octet-stream"
 private const val DEFAULT_NAME = "file"
 
 /** A file the person picked or pasted, read into memory. */
