@@ -1628,6 +1628,46 @@ async fn an_optional_free_text_can_be_left_out_of_an_answer() {
 }
 
 #[tokio::test]
+async fn a_free_text_that_says_optional_without_the_flag_is_refused_and_nothing_is_asked() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+    let created = server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": project, "title": "Ship"}),
+        )
+        .await;
+    let key = created["issue"]["key"].as_str().unwrap().to_string();
+    let ana_id = my_id(&server, &ana).await;
+    let refused = server
+        .tool(
+            &forge,
+            "ask_human",
+            json!({
+                "key": key,
+                "to": ana_id,
+                "title": "Merge now?",
+                "blocks": [
+                    {"type": "choice", "id": "pick", "options": [
+                        {"label": "Merge now", "recommended": true}, {"label": "Wait"}]},
+                    {"type": "free_text", "id": "note", "label": "Anything else you see (optional)"}
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(refused.code(), "invalid", "{}", refused.json);
+    assert_eq!(
+        refused.json["error"]["message"].as_str().unwrap(),
+        "blocks[1] (free_text \"note\"): it says \"(optional)\" but the person must write in it before they can send. Add \"optional\": true, or take \"(optional)\" out if the answer is required"
+    );
+    let issue = server.ok(&forge, "get_issue", json!({"key": key})).await;
+    assert_eq!(issue["requests"], json!([]));
+}
+
+#[tokio::test]
 async fn a_signed_in_human_can_use_the_tools_with_the_session_cookie() {
     let server = Server::new();
     let ana = server.human("Ana", "ana@example.test").await;

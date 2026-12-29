@@ -29,6 +29,8 @@ const MAX_DOMAIN_CHARS: usize = 253;
 /// How far a number may sit off its step and still count as on it.
 const STEP_TOLERANCE: f64 = 1e-9;
 const WWW: &str = "www.";
+/// Words that say a free_text may be left empty. Without `optional: true` the person must write in it to send.
+const OPTIONAL_WORDS: [&str; 2] = ["(optional)", "(opcional)"];
 
 /// The external app a request is about. Its icon is shown beside the request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -423,6 +425,14 @@ fn required_short(value: &str, field: &str, max: usize, at: &str) -> Result<Stri
         .ok_or_else(|| invalid(format!("{at}: {field} is required")))
 }
 
+/// The word that says a free_text may be left empty, when its label or placeholder has one.
+fn optional_word(label: Option<&str>, placeholder: Option<&str>) -> Option<&'static str> {
+    [label, placeholder].into_iter().flatten().find_map(|text| {
+        let text = text.to_lowercase();
+        OPTIONAL_WORDS.into_iter().find(|word| text.contains(*word))
+    })
+}
+
 fn id_field(id: &str, fallback: &str, at: &str) -> Result<String> {
     let id = id.trim();
     let id = if id.is_empty() { fallback } else { id };
@@ -742,12 +752,21 @@ fn checked_block(i: usize, block: Block) -> Result<Block> {
             label,
             placeholder,
             optional,
-        } => Block::FreeText {
-            id: id_field(&id, fallback, at)?,
-            label: short(&label, "label", MAX_LABEL_CHARS, at)?,
-            placeholder: short(&placeholder, "placeholder", MAX_LABEL_CHARS, at)?,
-            optional,
-        },
+        } => {
+            if !optional {
+                if let Some(word) = optional_word(label.as_deref(), placeholder.as_deref()) {
+                    return Err(invalid(format!(
+                        "{at}: it says \"{word}\" but the person must write in it before they can send. Add \"optional\": true, or take \"{word}\" out if the answer is required"
+                    )));
+                }
+            }
+            Block::FreeText {
+                id: id_field(&id, fallback, at)?,
+                label: short(&label, "label", MAX_LABEL_CHARS, at)?,
+                placeholder: short(&placeholder, "placeholder", MAX_LABEL_CHARS, at)?,
+                optional,
+            }
+        }
         Block::Approval { id, label } => Block::Approval {
             id: id_field(&id, fallback, at)?,
             label: short(&label, "label", MAX_LABEL_CHARS, at)?,

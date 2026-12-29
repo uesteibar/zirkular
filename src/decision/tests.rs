@@ -299,6 +299,60 @@ fn a_request_needs_at_least_one_required_answer_block() {
     .is_ok());
 }
 
+#[test]
+fn a_free_text_that_says_optional_without_the_flag_is_refused_with_both_ways_out() {
+    assert_eq!(
+        refusal(json!([
+            {"type": "choice", "options": [{"label": "A"}, {"label": "B"}]},
+            {"type": "free_text", "id": "note", "label": "Anything else (optional)"}
+        ])),
+        "blocks[1] (free_text \"note\"): it says \"(optional)\" but the person must write in it before they can send. Add \"optional\": true, or take \"(optional)\" out if the answer is required"
+    );
+}
+
+#[test]
+fn the_optional_words_in_a_placeholder_or_any_letter_case_or_spanish_need_the_flag() {
+    let choice = json!({"type": "choice", "options": [{"label": "A"}, {"label": "B"}]});
+    for (free_text, word) in [
+        (
+            json!({"type": "free_text", "id": "note", "placeholder": "Anything else (optional)"}),
+            "(optional)",
+        ),
+        (
+            json!({"type": "free_text", "id": "note", "label": "Anything else (OPTIONAL)"}),
+            "(optional)",
+        ),
+        (
+            json!({"type": "free_text", "id": "note", "label": "Algo más (Opcional)"}),
+            "(opcional)",
+        ),
+    ] {
+        let refused = refusal(json!([choice.clone(), free_text]));
+        assert!(
+            refused.starts_with("blocks[1] (free_text \"note\")"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains(&format!("it says \"{word}\"")),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn the_flag_makes_an_optional_label_fine_and_optional_without_parentheses_is_not_matched() {
+    assert!(checked(json!([
+        {"type": "choice", "options": [{"label": "A"}, {"label": "B"}]},
+        {"type": "free_text", "id": "note", "label": "Anything else (optional)", "optional": true}
+    ]))
+    .is_ok());
+    assert!(checked(json!([
+        {"type": "choice", "options": [{"label": "A"}, {"label": "B"}]},
+        {"type": "free_text", "id": "features", "label": "Which optional features do you want?"}
+    ]))
+    .is_ok());
+}
+
 fn optional_with_choice() -> Value {
     json!([
         {"type": "choice", "id": "pick", "options": [{"label": "A"}, {"label": "B"}]},
