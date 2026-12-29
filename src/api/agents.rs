@@ -272,13 +272,18 @@ async fn connect(
         field.ok_or_else(|| Error::Invalid(format!("a new agent needs `{name}`")))
     };
     let (name, avatar) = (needed(name, "name")?, needed(avatar, "avatar")?);
-    let (token, member) = as_system(&state, move |store| {
+    let access::Connected {
+        token,
+        member,
+        workspace_id,
+    } = as_system(&state, move |store| {
         access::connect(store, &code, &name, &avatar, avatar_image.as_deref())
     })
     .await?;
+    let workspace = mine(&state, &member, &workspace_id).await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "token": token, "member": member })),
+        Json(json!({ "token": token, "member": member, "workspace": workspace })),
     ))
 }
 

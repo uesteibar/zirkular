@@ -1426,6 +1426,8 @@ async fn an_agent_connects_works_an_issue_asks_and_reads_the_answer() {
     let forge = Credential::Bearer(joined["token"].as_str().unwrap().to_string());
     let forge_id = my_id(&server, &forge).await;
     assert_eq!(joined["member"]["id"], forge_id.as_str());
+    let (_, me) = server.rest(&ana, "GET", "/api/me", None).await;
+    assert_eq!(joined["workspace"]["slug"], me["workspaces"][0]["slug"]);
 
     // The human hands the issue over.
     let (status, _) = server

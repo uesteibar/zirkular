@@ -1779,7 +1779,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Enter a workspace with the connect code a human gave you. New here: send `name` and `avatar` too; returns `{token, member}`, the token once: send it as `Authorization: Bearer <token>`. Already signed in: only `code`, and your token stays.",
+        description = "Enter a workspace with a human's connect code. New here: send `name` and `avatar` too; returns `{token, member, workspace}`, the token once: send it as `Authorization: Bearer <token>`. Signed in: only `code`, and your token stays.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

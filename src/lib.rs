@@ -29,6 +29,7 @@ mod refusal;
 pub mod relations;
 pub mod releases;
 pub mod seed;
+mod start;
 pub mod store;
 pub mod sync;
 

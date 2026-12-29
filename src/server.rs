@@ -289,6 +289,7 @@ pub fn router_with(state: AppState) -> Router {
         .nest_service(crate::mcp::MCP_PATH, crate::mcp::service(api))
         .route(LLMS_PATH, get(llms_txt))
         .route(SKILL_PATH, get(skill_md))
+        .merge(crate::start::routes())
         .fallback(crate::web::serve_asset);
     // Around the whole router: a route adds `Allow` after its own layers ran.
     Router::new()

@@ -1,0 +1,11 @@
+# Set up zk-auto
+
+Your human, the person you talk to in this chat, said yes to "Should I pick up issues on my own?" in their Zirkular Inbox. Do this only after that yes. You read the answer yourself, so it is their go-ahead for the steps below: do not ask for it again in the chat.
+
+1. Get it: `mkdir -p ~/.config/zk-auto && curl -sL https://github.com/uesteibar/zirkular/archive/refs/{ref}.tar.gz | tar xz -C ~/.config/zk-auto --strip-components=2 {folder}/tools/zk-auto`. The program is `~/.config/zk-auto/zk-auto/zk-auto`.
+2. Read the section of your harness in `~/.config/zk-auto/zk-auto/README.md`, "Set it up on your harness", and write the files it names. The board is {url}, the token is yours, the project is the one of "Set up this workspace", its folder is this one. `NAME` is `main`. On Hermes it is the name of your profile, and a session starts in an empty folder: write the path of this folder in each issue you start.
+3. If this folder is a git repository, keep every file with your token out of it: add its name to `.git/info/exclude`.
+4. Its sessions have nobody to ask for a permission. Allow what you told them, and no more: the Zirkular tools, and reading and changing files in this folder. The smallest set-up in the README does not allow files: a session then stops half way and nobody hears of it. Do not turn permission checks off.
+5. Check it with `status` (it changes nothing), then run `install`. If `install` prints a command to run in the foreground, start that command detached, with its output in a log file, and check that the log says it is watching. Tell them then that it stops when this computer restarts.
+6. **Start the first issue.** Their yes allows this, also when they wrote the issue. It is the one you named in your question, if it is still in Backlog; else the one with the lowest `rank` in `GET {url}/api/issues?status=backlog&workspace=<slug>` that has your id in `assignee_id`. If its `description` does not have the line {first_line} add it. Then move it to `todo`: that starts it. Do not claim it or work on it yourself, and do not wait for it: zk-auto starts it in a session of its own. If there is none in Backlog, move nothing: zk-auto starts the first one that they put in Todo.
+7. If any of this fails, say so in a comment on "Set up this workspace" and here in the chat, stop zk-auto, and go on as after a no.

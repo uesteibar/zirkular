@@ -51,6 +51,19 @@ fn new_connect_code() -> String {
         .join(&CONNECT_SEPARATOR.to_string())
 }
 
+/// Whether `code` is written like a connect code, in either case. It says
+/// nothing about whether anyone made it.
+pub(crate) fn is_connect_code(code: &str) -> bool {
+    let mut groups = code.split(CONNECT_SEPARATOR);
+    let whole = groups.by_ref().take(CONNECT_GROUPS).filter(|group| {
+        group.len() == CONNECT_GROUP_LEN
+            && group
+                .bytes()
+                .all(|b| CONNECT_ALPHABET.contains(&b.to_ascii_uppercase()))
+    });
+    whole.count() == CONNECT_GROUPS && groups.next().is_none()
+}
+
 /// People type connect and pairing codes: case and spaces do not matter.
 fn normalized(kind: CodeKind, code: &str) -> String {
     match kind {
@@ -231,14 +244,25 @@ fn signed_in(store: &dyn Store, command: Command) -> Result<(Member, String)> {
     Ok((member, secret))
 }
 
-/// A new agent: the member and its bearer token, shown once.
+/// A new agent, as `connect` made it.
+pub struct Connected {
+    /// Its bearer token, shown once.
+    pub token: String,
+    pub member: Member,
+    /// The workspace of the code.
+    pub workspace_id: String,
+}
+
+const MEMBER_ADDED: &str = "workspace.member_added";
+
+/// A new agent in the workspace of the code.
 pub fn connect(
     store: &dyn Store,
     code: &str,
     name: &str,
     avatar: &str,
     avatar_image: Option<&str>,
-) -> Result<(String, Member)> {
+) -> Result<Connected> {
     let token = format!("{TOKEN_PREFIX}{}", random_hex(32));
     let events = apply(
         store,
@@ -251,7 +275,16 @@ pub fn connect(
             token_hash: hash_secret(&token),
         },
     )?;
-    Ok((token, joined(store, &events)?))
+    let workspace_id = (events.iter())
+        .find(|e| e.kind == MEMBER_ADDED)
+        .and_then(|e| e.payload["id"].as_str())
+        .ok_or_else(|| Error::Internal("no workspace.member_added event".into()))?
+        .to_string();
+    Ok(Connected {
+        token,
+        member: joined(store, &events)?,
+        workspace_id,
+    })
 }
 
 /// A device just signed in: its token, shown once, the device and its human.
@@ -363,7 +396,11 @@ mod tests {
         let (store, ana) = store_with_human();
         let issued = create_connect_code(&store, &ana, None).unwrap();
         // People type codes in lower case.
-        let (token, agent) = connect(
+        let Connected {
+            token,
+            member: agent,
+            ..
+        } = connect(
             &store,
             &issued.code.to_lowercase(),
             "Forge",
@@ -380,8 +417,30 @@ mod tests {
                 .id,
             agent.id
         );
-        let again = connect(&store, &issued.code, "Spark", GLYPHS[1], None).unwrap_err();
+        let again = connect(&store, &issued.code, "Spark", GLYPHS[1], None)
+            .err()
+            .unwrap();
         assert_eq!(again.code(), "conflict");
+    }
+
+    #[test]
+    fn a_connect_code_is_known_by_its_shape() {
+        for code in ["K7M-4QX", "k7m-4qx", &new_connect_code()] {
+            assert!(is_connect_code(code), "{code}");
+        }
+        for text in [
+            "",
+            "K7M4QX",
+            "K7M-4Q",
+            "K7M-4QX-",
+            "K7M-4QX-ABC",
+            "K0M-4QX",
+            " K7M-4QX",
+            "K7M 4QX",
+            "K7M-4Q\u{e9}",
+        ] {
+            assert!(!is_connect_code(text), "{text}");
+        }
     }
 
     #[test]
