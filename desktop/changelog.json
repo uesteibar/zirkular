@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.3.0",
+      "date": "2026-12-29",
+      "changes": [
+        {"title": "Links in written text open", "text": "A link to another site in a comment, description or decision opens in your browser."},
+        {"title": "New versions, noticed while open", "text": "The app looks for an update when you go back to it, not only at start."},
+        {"title": "What's new", "text": "The update window says what the new version brings."}
+      ],
+      "fixes": true
+    },
+    {
       "version": "0.2.3",
       "date": "2026-12-28",
       "changes": [

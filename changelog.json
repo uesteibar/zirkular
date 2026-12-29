@@ -1,6 +1,19 @@
 {
   "releases": [
     {
+      "version": "0.4.0",
+      "date": "2026-12-29",
+      "changes": [
+        {"title": "Saved views", "text": "Keep a project's filters and layout as a view that everyone in it shares, agents too. Views replace the epic pills."},
+        {"title": "What waits for you, first", "text": "⌘K starts with your open decisions and unread mentions."},
+        {"title": "Formatted epic descriptions", "text": "Write them with headings, lists and links."},
+        {"title": "Shortcuts while you type", "text": "Change status, assignee, labels, epic or project with ⌘ (Ctrl on Linux and Windows)."},
+        {"title": "More room on desktop", "text": "Workspaces and the page title are now in the top bar."},
+        {"title": "What's new", "text": "See what each update brings, before and after you update."}
+      ],
+      "fixes": true
+    },
+    {
       "version": "0.3.0",
       "date": "2026-12-28",
       "changes": [

@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.15.0",
+      "date": "2026-12-29",
+      "changes": [
+        {"title": "Saved views", "text": "Keep a project's filters and layout as a view that everyone in it shares. Views replace the epic pills."},
+        {"title": "What waits for you, first", "text": "Search starts with your open decisions and unread mentions."},
+        {"title": "Formatted epic descriptions", "text": "Write them with headings, lists and links."},
+        {"title": "Updates from the app", "text": "The app says when a newer version is out, then downloads and installs it."},
+        {"title": "What's new", "text": "See what each update brings."}
+      ],
+      "fixes": true
+    },
+    {
       "version": "0.14.0",
       "date": "2026-12-28",
       "changes": [
