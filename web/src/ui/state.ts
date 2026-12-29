@@ -20,7 +20,7 @@ const subscribePhone = (notify: () => void) => {
   return () => q.removeEventListener('change', notify)
 }
 /** True on a phone-sized window, and follows it when the window is resized. */
-export const usePhone = () => useSyncExternalStore(subscribePhone, isMobile)
+export const usePhone = () => useSyncExternalStore(subscribePhone, isMobile, isMobile)
 
 export const TL_ORDER_KEY = 'zk-tl'
 export type TimelineOrder = 'newest' | 'oldest'

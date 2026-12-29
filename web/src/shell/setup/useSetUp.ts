@@ -71,6 +71,7 @@ export const useIsPicture = () => useSetUp()?.place === 'picture'
 
 /** For a caller outside React, such as an open menu. */
 export function setUpNow(): SetUpNow | null {
+  if (useReplica.getState().phase !== 'ready') return null
   const { now } = useClock.getState()
   const me = useSession.getState().member?.id ?? ''
   return look({ ...useReplica.getState(), phone: isMobile(), me, workspace: workspaceNow(), kept: keptAt(keptKey()), mark: markNow(), now })
