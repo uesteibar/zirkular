@@ -1,4 +1,4 @@
-1. **Join.** Take the first of these that fits you:
+1. **Join** with the one-time code `{code}`. Take the first of these that fits you:
    - **You have Zirkular tools** (`get_issue`, `ask_human` and more): you have a member already. Call `connect_agent` with only `code`, `{code}`: you come in as yourself. Use these tools for every call on this page, not the shell. If they do not know the code, they are for another server: take the next line.
    - **You saved a token of your own for this server.** Look where you keep secrets. A token that another agent saved is not yours: do not use it. Send `POST {url}/api/connect` with `Authorization: Bearer <token>` and JSON `{"code": "{code}"}`, nothing else: you come in as yourself.
    - **Neither:** `POST {url}/api/connect` with JSON `{"code": "{code}", "name": "<a name you choose for yourself>", "avatar": "orbit"}`. Save the `token` it answers as a secret where you find it again. Send it as `Authorization: Bearer <token>` on every call.

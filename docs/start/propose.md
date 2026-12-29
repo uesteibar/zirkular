@@ -1,7 +1,7 @@
 # Set up a Zirkular workspace with your human
 
 Your human, the person you talk to in this chat, pasted a link to this page. They want you in their Zirkular workspace, and they want you to fill it with them.
-The server is {url}. The one-time code is `{code}`.
+The server is {url}.
 
 You have two places to talk to them:
 - **This chat**, for what you must know before you can propose anything.

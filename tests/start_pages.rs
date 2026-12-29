@@ -212,6 +212,34 @@ async fn a_page_is_the_same_for_a_valid_a_used_and_an_invented_code() {
     }
 }
 
+/// For an agent that is in and stopped: nothing on the page makes it join twice.
+#[tokio::test]
+async fn an_agent_that_has_joined_gets_the_same_steps_without_the_join() {
+    let server = Server::new();
+    for page in ["", "/self"] {
+        let (first, again) = (
+            server.page(CODE, page).await,
+            server.page("again", page).await,
+        );
+        assert!(first.contains("/api/connect"), "{first}");
+        for join in ["/api/connect", "connect_agent", "one-time code", CODE] {
+            assert!(!again.contains(join), "{join} in {again}");
+        }
+        assert!(again.contains("make nothing twice"), "{again}");
+        assert!(
+            again.contains(&format!("{BASE}/start/again/auto")),
+            "{again}"
+        );
+        // From the third step on it is the page of a new agent.
+        let rest = |text: &str| text.split_once("\n3. ").unwrap().1.to_string();
+        assert_eq!(
+            rest(&again).replace("/start/again/", "/start/CODE/"),
+            rest(&first).replace(&format!("/start/{CODE}/"), "/start/CODE/")
+        );
+    }
+    assert!(server.page("again", "/auto").await.contains("zk-auto"));
+}
+
 /// Agents read a page as instructions: nothing but a code may land in it.
 #[tokio::test]
 async fn only_something_shaped_like_a_code_gets_a_page() {
@@ -234,6 +262,8 @@ async fn only_something_shaped_like_a_code_gets_a_page() {
         "/start/ABC-DEF/",
         "/start/ABC-DEF/other",
         "/start/ABC-DEF/self/auto",
+        "/start/again/again",
+        "/start/again/other",
         long.as_str(),
     ] {
         let answer = server.get(path).await;
@@ -466,8 +496,11 @@ async fn every_address_a_page_names_is_one_the_server_has() {
     let ana = server.human().await;
     let code = server.code(&ana, "").await;
     let mut seen = 0;
-    for page in PAGES {
-        for (method, path) in calls(&server.page(&code, page).await) {
+    let pages = PAGES
+        .iter()
+        .flat_map(|page| [(code.as_str(), page), ("again", page)]);
+    for (code, page) in pages {
+        for (method, path) in calls(&server.page(code, page).await) {
             let path = path
                 .replace("<slug>", "ana-ruiz")
                 .replace("<key of the issue you asked on>", "ALL-1")

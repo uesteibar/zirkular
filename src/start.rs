@@ -4,6 +4,9 @@
 //! An agent reads a page as instructions, and a page says nothing about a
 //! workspace or a code: the server does not look the code up. The only values
 //! in it are this server's address and a code of the right shape.
+//!
+//! `/start/again` is for an agent that joined and then stopped: the same pages
+//! with another first step.
 
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -19,9 +22,13 @@ const PROPOSE: &str = include_str!("../docs/start/propose.md");
 const SELF: &str = include_str!("../docs/start/self.md");
 const AUTO: &str = include_str!("../docs/start/auto.md");
 
+/// Stands where the code goes, for an agent that needs none any more.
+const AGAIN: &str = "again";
+const JOIN: &str = include_str!("../docs/start/join.md");
+const GO_ON: &str = include_str!("../docs/start/again.md");
+
 /// The parts more than one page has, by the name a page asks for them with.
-const PARTS: [(&str, &str); 5] = [
-    ("{join}", include_str!("../docs/start/join.md")),
+const PARTS: [(&str, &str); 4] = [
     ("{question}", include_str!("../docs/start/question.md")),
     ("{working}", include_str!("../docs/start/working.md")),
     ("{waiting}", include_str!("../docs/start/waiting.md")),
@@ -62,7 +69,7 @@ fn page_at(asked: &str) -> Option<(&'static str, &str)> {
         Some((code, "auto")) => (code, AUTO),
         Some(_) => return None,
     };
-    is_connect_code(code).then_some((template, code))
+    (code == AGAIN || is_connect_code(code)).then_some((template, code))
 }
 
 /// Never kept, since the address holds a code, and always shown as text.
@@ -82,11 +89,13 @@ fn answer(status: StatusCode, text: String) -> Response {
 
 fn filled(template: &str, base: &str, code: &str) -> String {
     let (git_ref, folder) = zk_auto_source(env!("ZIRKULAR_CHANNEL"), VERSION);
+    let join = if code == AGAIN { GO_ON } else { JOIN };
     PARTS
         .iter()
-        .fold(template.to_string(), |text, (name, part)| {
-            text.replace(name, part.trim_end())
-        })
+        .fold(
+            template.replace("{join}", join.trim_end()),
+            |text, (name, part)| text.replace(name, part.trim_end()),
+        )
         .replace("{ref}", &git_ref)
         .replace("{folder}", &folder)
         .replace("{code}", code)
