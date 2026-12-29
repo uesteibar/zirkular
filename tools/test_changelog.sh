@@ -26,8 +26,11 @@ check() {
 }
 
 entry() { # entry <version> [changes] [fixes]
+    local changes="${2:-}"
+    # Not a ${2:-...} default: bash 3.2 keeps the backslashes of its quotes.
+    [ -n "$changes" ] || changes="[{\"title\": \"T $1\", \"text\": \"Text $1.\"}]"
     printf '{"version": "%s", "date": "2026-05-01", "changes": %s, "fixes": %s}' \
-        "$1" "${2:-[{\"title\": \"T $1\", \"text\": \"Text $1.\"\}]}" "${3:-false}"
+        "$1" "$changes" "${3:-false}"
 }
 list() { # list <file> <entry>...
     local file="$1" joined
@@ -91,10 +94,12 @@ list "$work/long.json" "${entries[@]}"
     || failed 'recent keeps the newest ten'
 big=$(printf 'é%.0s' $(seq 1 6000)) # 12 kB each, and half as many characters
 entries=()
-for n in 3 2 1; do entries+=("$(entry "1.$n.0" "[{\"title\": \"T\", \"text\": \"$big\"}]")"); done
+long_change="[{\"title\": \"T\", \"text\": \"$big\"}]"
+for n in 3 2 1; do entries+=("$(entry "1.$n.0" "$long_change")"); done
 list "$work/big.json" "${entries[@]}"
 [ "$(versions "$work/big.json" 1.3.0)" = "1.3.0 1.2.0" ] || failed 'recent stays within its size, counted in bytes'
-entries=("$(entry 1.0.0 "[{\"title\": \"T\", \"text\": \"$big$big$big\"}]")")
+huge_change="[{\"title\": \"T\", \"text\": \"$big$big$big\"}]"
+entries=("$(entry 1.0.0 "$huge_change")")
 list "$work/huge.json" "${entries[@]}"
 [ "$(versions "$work/huge.json" 1.0.0)" = "" ] || failed 'recent leaves out one entry that is too large by itself'
 

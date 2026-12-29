@@ -1,7 +1,7 @@
 {
   "releases": [
     {
-      "version": "0.3.0",
+      "version": "0.3.1",
       "date": "2026-12-29",
       "changes": [
         {"title": "Links in written text open", "text": "A link to another site in a comment, description or decision opens in your browser."},
