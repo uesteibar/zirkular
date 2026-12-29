@@ -178,6 +178,15 @@ describe('Skip, Close and the row in More', () => {
     expect(heading()).toBe(WELCOME)
   })
 
+  it('takes the focus to its heading when it comes, and leaves it on the More tab when it goes', async () => {
+    await mount()
+    await click('Skip')
+    expect(document.activeElement).toBe(moreTab())
+    await openMore()
+    await pick('Get started')
+    expect(document.activeElement).toBe(page()!.querySelector('h2'))
+  })
+
   it('stays closed after a reload', async () => {
     await mount()
     await click('Skip')
