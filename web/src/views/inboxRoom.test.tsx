@@ -357,3 +357,33 @@ describe('Mentions with room for one column', () => {
     expect(list().scrollTop).toBe(120)
   })
 })
+
+describe('the keys that move through the list', () => {
+  const type = (key: string, init: KeyboardEventInit = {}, on: Element = document.body) =>
+    act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })))
+
+  it('include the arrows', async () => {
+    await mount('/acme/decisions/r1')
+    await type('ArrowDown')
+    expect(at).toBe('/acme/decisions/r2')
+    await type('ArrowUp')
+    expect(at).toBe('/acme/decisions/r1')
+  })
+
+  it('are left alone with a modifier, held down, while typing or under the viewer', async () => {
+    await mount('/acme/decisions/r1')
+    for (const modifier of ['metaKey', 'ctrlKey', 'altKey', 'repeat'] as const) await type('j', { [modifier]: true })
+    await type('j', {}, host.appendChild(document.createElement('input')))
+    const viewer = host.appendChild(document.createElement('div'))
+    viewer.className = 'rq-viewer'
+    await type('j')
+    expect(at).toBe('/acme/decisions/r1')
+  })
+
+  it('do nothing with nothing to move through', async () => {
+    ask()
+    await mount('/acme/decisions')
+    await type('j')
+    expect(at).toBe('/acme/decisions')
+  })
+})
