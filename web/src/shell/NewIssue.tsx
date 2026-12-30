@@ -70,6 +70,21 @@ function useOrigin() {
   return view.projects[project] ? project : first
 }
 
+/** ⌘↵ or Ctrl+↵ creates the issue from anywhere in the dialog. An Enter that an editor already prevented is left alone. */
+function useSubmitShortcut(create: { current: () => unknown }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented) {
+        // Taken already: the Enter that answered the Waiting prompt.
+        e.preventDefault()
+        void create.current()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [create])
+}
+
 export function NewIssue() {
   const opener = useUi((s) => s.newIssue)
   if (!opener) return null
@@ -120,7 +135,7 @@ function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /
     label: 'Description',
     placeholder: 'Add a description',
     onChange: setDescription,
-    // The editor prevents the default of every Enter, so the document listener below never sees ⌘↵ or Ctrl+↵ typed here.
+    // The editor prevents the default of every Enter, so the document shortcut never sees ⌘↵ or Ctrl+↵ typed here.
     onSubmit: () => void createRef.current(),
     uploader: (file, inline) => uploadPending(scope, file, inline),
     extensions,
@@ -280,17 +295,7 @@ function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /
   createRef.current = create
 
   useEscape(close)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented) {
-        // Taken already: the Enter that answered the Waiting prompt.
-        e.preventDefault()
-        void createRef.current()
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  useSubmitShortcut(createRef)
 
   const set = (patch: Partial<Picks>) => setDraft((d) => ({ ...d, ...patch }))
   /** The dialog as it opens with no draft. */
