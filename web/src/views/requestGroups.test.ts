@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
 import { answerNote, answerSummary, answeredCount, askers, bundlesOf, entryFor, groupId, groupInbox, groupIssueKey, pendingRequestCount, pendingRequests, splitAnswered, waitingBanners } from './requestGroups'
@@ -75,6 +77,19 @@ describe('groupInbox', () => {
     const { answered: done } = groupInbox([answered('a', 'ZIR-1', 1, 10), answered('b', 'ZIR-1', 11, 12)], ME)
     expect(done.map((e) => e.id)).toEqual(['b', 'a'])
   })
+})
+
+/** The order of the pending rows, held to the same cases as the Android app (`android/parity/inbox-order.json`). */
+type InboxOrderCases = { cases: { name: string; requests: { id: string; issue_key: string; created_at: number }[]; order: string[] }[] }
+const orderCases = (JSON.parse(readFileSync(fileURLToPath(new URL('../../../android/parity/inbox-order.json', import.meta.url)), 'utf8')) as InboxOrderCases).cases
+
+describe('the order of the pending rows, shared with Android', () => {
+  for (const c of orderCases) {
+    it(c.name, () => {
+      const { pending } = groupInbox(c.requests.map((r) => req(r.id, r.issue_key, { created_at: r.created_at })), ME)
+      expect(pending.map((e) => e.id)).toEqual(c.order)
+    })
+  }
 })
 
 describe('splitAnswered', () => {

@@ -63,7 +63,7 @@ const BLOCKS = [{ type: 'choice', id: 'plan', options: [{ id: '1', label: 'Alpha
 const asked = (seq: number, id: string, issue_key: string): LogEvent => ({ seq, at: 2_000 + seq, actor: 'a1', kind: 'request.created', issue_key, payload: { id, to: 'u1', title: `Which ${id}?`, blocks: BLOCKS } })
 
 function ask(...requests: [id: string, issue: number][]) {
-  const events = [created(1, 1), created(2, 2), ...requests.map(([id, n], i) => asked(3 + i, id, `ACM-${n}`))]
+  const events = [created(1, 1), created(2, 2), created(3, 3), ...requests.map(([id, n], i) => asked(4 + i, id, `ACM-${n}`))]
   const base = applyEvents(EMPTY_REPLICA, events)
   useReplica.setState({ base, view: base, overlays: [], held: [], phase: 'ready', live: true, caughtUp: true })
 }
@@ -171,9 +171,9 @@ describe('Decisions with room for one column', () => {
     expect([oneColumn(), itemOpen(), title()]).toEqual([true, false, undefined])
   })
 
-  it('shows both columns from 900 px on, with the first request open', async () => {
+  it('shows both columns from 900 px on, with the newest request open', async () => {
     await mount('/acme/decisions')
-    expect([oneColumn(), title()]).toEqual([false, 'Which r1?'])
+    expect([oneColumn(), title()]).toEqual([false, 'Which r2?'])
   })
 
   it('shows an open request alone, with an arrow in the bar back to the list', async () => {
@@ -191,15 +191,15 @@ describe('Decisions with room for one column', () => {
     expect([at, itemOpen()]).toEqual(['/acme/decisions', false])
   })
 
-  it('opens the first with J from the list, then steps with J and K', async () => {
+  it('opens the newest with J from the list, then steps with J and K', async () => {
     room = NARROW
     await mount('/acme/decisions')
     await press('j')
-    expect(at).toBe('/acme/decisions/r1')
-    await press('j')
     expect(at).toBe('/acme/decisions/r2')
-    await press('k')
+    await press('j')
     expect(at).toBe('/acme/decisions/r1')
+    await press('k')
+    expect(at).toBe('/acme/decisions/r2')
   })
 
   it('opens the next request under the receipt after an answer, and Undo brings the answered one back', async () => {
@@ -261,10 +261,26 @@ describe('Decisions with room for one column', () => {
   })
 })
 
+describe('Decisions with room for two columns', () => {
+  it('keeps the request on screen when a newer one arrives', async () => {
+    await mount('/acme/decisions')
+    expect(title()).toBe('Which r2?')
+    await act(async () => ask(['r1', 1], ['r2', 2], ['r3', 3]))
+    expect([at, title()]).toEqual(['/acme/decisions', 'Which r2?'])
+  })
+
+  it('answers the request on screen and opens the next older one, not the newest', async () => {
+    await mount('/acme/decisions')
+    await act(async () => ask(['r1', 1], ['r2', 2], ['r3', 3]))
+    await answer()
+    expect([at, title()]).toEqual(['/acme/decisions/r1', 'Which r1?'])
+  })
+})
+
 describe('a group of requests with room for one column', () => {
   beforeEach(() => {
     room = NARROW
-    ask(['g1', 1], ['g2', 1], ['r2', 2])
+    ask(['r2', 2], ['g1', 1], ['g2', 1])
   })
   const lines = () => host.querySelectorAll('.ag-row').length
 
@@ -366,11 +382,11 @@ describe('the keys that move through the list', () => {
     act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })))
 
   it('include the arrows', async () => {
-    await mount('/acme/decisions/r1')
+    await mount('/acme/decisions/r2')
     await type('ArrowDown')
-    expect(at).toBe('/acme/decisions/r2')
-    await type('ArrowUp')
     expect(at).toBe('/acme/decisions/r1')
+    await type('ArrowUp')
+    expect(at).toBe('/acme/decisions/r2')
   })
 
   it('are left alone with a modifier, held down, while typing or under the viewer', async () => {

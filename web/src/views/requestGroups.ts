@@ -47,9 +47,15 @@ function clusters(rs: AgentRequest[]): AgentRequest[][] {
   })
 }
 
+/** The newest ask in a row: the time a group shows, and what the pending rows are ordered by. */
+const newestAsk = (e: InboxEntry) => (e.kind === 'one' ? e.request.created_at : Math.max(...e.requests.map((r) => r.created_at)))
+/** A tie in the order is broken by id, so the web and Android apps order the rows alike. */
+const byId = (a: InboxEntry, b: InboxEntry) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
 /**
  * The inbox as rows. Requests for me on one issue that were open together form a group. A group
  * with a pending member is a pending row, with every member answered it is one answered row.
+ * Pending rows come newest ask first; answered rows, newest answer first.
  */
 export function groupInbox(all: AgentRequest[], me: string): { pending: InboxEntry[]; answered: InboxEntry[] } {
   const byIssue = new Map<string, AgentRequest[]>()
@@ -69,8 +75,7 @@ export function groupInbox(all: AgentRequest[], me: string): { pending: InboxEnt
       ;(isOpen ? pending : answered).push(entry)
     }
   }
-  const asked = (e: InboxEntry) => (e.kind === 'one' ? e.request.created_at : e.requests[0]!.created_at)
-  return { pending: pending.sort((a, b) => asked(a) - asked(b)), answered: answered.sort((a, b) => entryDoneAt(b) - entryDoneAt(a)) }
+  return { pending: pending.sort((a, b) => newestAsk(b) - newestAsk(a) || byId(a, b)), answered: answered.sort((a, b) => entryDoneAt(b) - entryDoneAt(a)) }
 }
 
 /**
