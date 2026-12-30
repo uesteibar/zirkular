@@ -269,6 +269,14 @@ describe('Decisions with room for two columns', () => {
     expect([at, title()]).toEqual(['/acme/decisions', 'Which r2?'])
   })
 
+  it('opens the newest one that sync delivers over a cached list', async () => {
+    useReplica.setState({ caughtUp: false })
+    await mount('/acme/decisions')
+    expect(title()).toBe('Which r2?')
+    await act(async () => ask(['r1', 1], ['r2', 2], ['r3', 3]))
+    expect(title()).toBe('Which r3?')
+  })
+
   it('answers the request on screen and opens the next older one, not the newest', async () => {
     await mount('/acme/decisions')
     await act(async () => ask(['r1', 1], ['r2', 2], ['r3', 3]))
