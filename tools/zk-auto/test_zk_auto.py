@@ -4065,7 +4065,7 @@ def turn(call, sid):
         self.go.touch()
         self.assertEqual(first.wait(timeout=60), 0)
         self.assertEqual(len(self.calls("run")), 1)
-        self.assertRegex(self.status(), rf"stopped half way: waits 5 minutes, until \S+ +{named('ZIR-1')}")
+        self.assertRegex(self.status(), rf"stopped half way: waits 5 minutes, until {CLOCK} +{named('ZIR-1')}")
 
     def test_looking_at_the_locks_never_stops_a_start(self):
         zk = mod_for_unit_tests()
