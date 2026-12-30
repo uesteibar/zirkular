@@ -120,6 +120,8 @@ function Dialog({ asked, project: lanesProject, repeatFirst }: { asked: Asked; /
     label: 'Description',
     placeholder: 'Add a description',
     onChange: setDescription,
+    // The editor prevents the default of every Enter, so the document listener below never sees ⌘↵ or Ctrl+↵ typed here.
+    onSubmit: () => void createRef.current(),
     uploader: (file, inline) => uploadPending(scope, file, inline),
     extensions,
   })
