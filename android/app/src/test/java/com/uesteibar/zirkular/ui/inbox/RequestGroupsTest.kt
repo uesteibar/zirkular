@@ -3,11 +3,13 @@ package com.uesteibar.zirkular.ui.inbox
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Answer
 import com.uesteibar.zirkular.replica.Withdrawal
+import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -50,6 +52,8 @@ class RequestGroupsTest {
         createdAt = created,
         answer = Answer(words = "Yes", at = at, by = me),
     )
+
+    private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
     @Test
     fun askedSaysWhoTheRequestWasAddressedTo() {
@@ -153,8 +157,22 @@ class RequestGroupsTest {
         assertEquals(listOf("b", "a"), done.map { it.id })
     }
 
+    /** Shared with the web's `requestGroups.test.ts`: both apps order the pending rows by the same cases. */
     @Test
-    fun ordersPendingOldestFirstAndAnsweredNewestFirst() {
+    fun `pending rows keep the order of the shared cases`() {
+        val cases = Json.parseToJsonElement(File("../parity/inbox-order.json").readText()).jsonObject.getValue("cases").jsonArray
+        for (case in cases.map { it.jsonObject }) {
+            val rs = case.getValue("requests").jsonArray.map { it.jsonObject }.map { r ->
+                req(r.text("id"), r.text("issue_key"), createdAt = r.getValue("created_at").jsonPrimitive.content.toLong())
+            }
+            val (pending, _) = groupInbox(rs, me)
+            val expected = case.getValue("order").jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(case.text("name"), expected, pending.map { it.id })
+        }
+    }
+
+    @Test
+    fun ordersPendingNewestAskFirstAndAnsweredNewestFirst() {
         val rs = listOf(
             req("newer", "ZIR-2", createdAt = 200),
             req("older", "ZIR-1", createdAt = 100),
@@ -162,7 +180,7 @@ class RequestGroupsTest {
             answered("doneNew", "ZIR-4", 20, 90),
         )
         val (pending, done) = groupInbox(rs, me)
-        assertEquals(listOf("older", "newer"), pending.map { it.id })
+        assertEquals(listOf("newer", "older"), pending.map { it.id })
         assertEquals(listOf("doneNew", "doneOld"), done.map { it.id })
     }
 

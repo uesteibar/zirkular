@@ -78,7 +78,7 @@ private const val ANSWERED_PAGE_SIZE = 25
 /**
  * The Inbox tab (`Place.Inbox`):
  * - Segmented tabs **Decisions | Mentions**, Decisions first, each with its count.
- * - Decisions: requests addressed to me grouped by issue (`groupInbox`), oldest first, unread dots,
+ * - Decisions: requests addressed to me grouped by issue (`groupInbox`), newest ask first, unread dots,
  *   answered folding into an Answered section.
  * - Mentions: `GET /api/me/inbox`, Today / Earlier, newest first, unread dots, open issue at comment,
  *   archive and mark unread with Undo, bulk actions in `⋯`.

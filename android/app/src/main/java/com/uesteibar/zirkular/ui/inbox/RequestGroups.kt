@@ -76,14 +76,15 @@ private fun entryDoneAt(e: InboxEntry): Long = when (e) {
     is InboxEntry.Group -> e.requests.maxOfOrNull(::answeredAt) ?: 0L
 }
 
-private fun entryAskedAt(e: InboxEntry): Long = when (e) {
+/** The newest ask in a row: the time a group shows, and what the pending rows are ordered by. */
+private fun newestAsk(e: InboxEntry): Long = when (e) {
     is InboxEntry.One -> e.request.createdAt
-    is InboxEntry.Group -> e.requests.first().createdAt
+    is InboxEntry.Group -> e.requests.maxOf { it.createdAt }
 }
 
 /**
  * The Decisions inbox as rows (`web/src/views/requestGroups.ts` `groupInbox`).
- * Pending rows are ordered oldest first; answered rows newest first.
+ * Pending rows come newest ask first, a tie by id; answered rows newest answer first.
  */
 fun groupInbox(all: List<AgentRequest>, me: String): GroupedInbox {
     val byIssue = LinkedHashMap<String, MutableList<AgentRequest>>()
@@ -111,7 +112,7 @@ fun groupInbox(all: List<AgentRequest>, me: String): GroupedInbox {
         }
     }
     return GroupedInbox(
-        pending = pending.sortedBy(::entryAskedAt),
+        pending = pending.sortedWith(compareByDescending<InboxEntry> { newestAsk(it) }.thenBy { it.id }),
         answered = answered.sortedByDescending(::entryDoneAt),
     )
 }
