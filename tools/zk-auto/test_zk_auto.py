@@ -2436,6 +2436,16 @@ class FallbackTests(ZkAutoCase):
         self.end_fallback()
         self.assertNotIn("usage limit", self.zk("status", "--profile", PROFILE, *self.routed).stdout)
 
+    def test_status_says_under_a_mention_that_its_model_is_at_its_limit(self):
+        self.board.add_issue("ZIR-4", status="in_progress", complexity="deep")
+        self.run_pass()  # the first pass only records the end of the feed
+        self.board.add_event("ZIR-4", "comment.created", id="c_1", body="@m_agent?", mentions=[ME])
+        self.run_pass()  # a session on the routed model answers it
+        self.issue("ZIR-1", env=limited("big"))
+        self.board.add_event("ZIR-4", "comment.created", id="c_2", body="@m_agent again?", mentions=[ME])
+        run = self.zk("status", "--profile", PROFILE, *self.routed)
+        self.assertRegex(run.stdout, rf"would answer mention {named('ZIR-4')} \(by Alex\)\n +-> .*default model: acme")
+
 
 class UsageLimitDetectionTests(unittest.TestCase):
     NOW = datetime.datetime(2026, 12, 21, 18, 9).timestamp()
