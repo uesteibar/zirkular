@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
@@ -59,6 +60,9 @@ import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.lists.ActivityGlyph
+import com.uesteibar.zirkular.ui.lists.activityLabel
+import com.uesteibar.zirkular.ui.lists.activityOf
 import com.uesteibar.zirkular.ui.pickers.Property
 import com.uesteibar.zirkular.ui.repeat.RepeatTarget
 import com.uesteibar.zirkular.ui.repeat.repeatOf
@@ -189,7 +193,9 @@ fun PropertyPanel(
             )
             ZkChip({ onOpen(Property.Parent) }, label = parent ?: "Parent", placeholder = parent == null, icon = ZkIcons.CornerDownRight)
         }
-        ClaimRows(issue, ctx, actions)
+        ActivityRow(issue, ctx)
+        ClaimRow(issue, ctx, actions)
+        PausedRow(issue, ctx, actions)
       }
     }
 }
@@ -228,50 +234,51 @@ private fun QuietLine(
     }
 }
 
+/** What the agent does now, for how long, and why it waits. The claim below only says whose the work is. */
+@Composable
+private fun ActivityRow(issue: Issue, ctx: IssueContext) {
+    val activity = activityOf(issue, ctx.now) ?: return
+    val says = if (activity.working) "${ctx.name(activity.member)} is working now" else activityLabel(activity)
+    PanelLine(
+        listOfNotNull(says, activity.reason).joinToString(" · "),
+        fixed = rel(activity.since, ctx.now),
+        color = Zk.colors.t1,
+        labelLines = Int.MAX_VALUE, // the reason in full
+        leading = { Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) { ActivityGlyph(activity, 14.dp, Zk.colors.t1) } },
+    )
+}
+
 /**
- * Who handles the issue now and whether it is paused: the last rows of the chip panel, one line each. The label gives
- * way with an ellipsis before "renewed …" wraps, and Release stays on the right of the same line. Only when "renewed …"
- * would cut the holder's name, as with large text, does it move to a line of its own.
+ * Who holds the issue, on one line of the chip panel. The label gives way with an ellipsis before "renewed …" wraps, and
+ * Release stays on the right of the same line. Only when "renewed …" would cut the holder's name, as with large text,
+ * does it move to a line of its own.
  */
 @Composable
-private fun ClaimRows(issue: Issue, ctx: IssueContext, actions: IssueActions) {
-    val claim = issue.claim
-    val paused = !issue.pausedBy.isNullOrEmpty()
-    val canAct = ctx.iAmHuman && ctx.canWrite
-    if (claim != null) {
-        val stale = isStale(claim, ctx.now)
-        val holder = ctx.r.members[claim.member]
-        val handledBy = "Handled by ${holder?.short ?: "someone"}"
-        val label = listOfNotNull(
-            handledBy,
-            claim.label?.takeIf { it.isNotEmpty() },
-        ).joinToString(" · ")
-        PanelLine(
-            label,
-            keep = handledBy,
-            fixed = "renewed ${relLong(claim.renewedAt, ctx.now)}",
-            muted = stale,
-            tag = if (stale) "Stale" else null,
-            leading = holder?.let { m ->
-                {
-                    ZkAvatar(
-                        m,
-                        modifier = if (stale) Modifier.alpha(0.55f) else Modifier,
-                        size = 16.dp,
-                    )
-                }
-            },
-            action = if (canAct) "Release" to { actions.release(issue.key) } else null,
-        )
-    }
-    if (paused) {
-        val by = if (issue.pausedBy == ctx.me) "you" else ctx.name(issue.pausedBy)
-        PanelLine(
-            "Paused by $by",
-            fixed = issue.pausedAt?.let { relLong(it, ctx.now) },
-            action = if (ctx.canWrite) "Resume" to { actions.resume(issue.key) } else null,
-        )
-    }
+private fun ClaimRow(issue: Issue, ctx: IssueContext, actions: IssueActions) {
+    val claim = issue.claim ?: return
+    val stale = isStale(claim, ctx.now)
+    val holder = ctx.r.members[claim.member]
+    val claimedBy = "Claimed by ${holder?.short ?: "someone"}"
+    PanelLine(
+        listOfNotNull(claimedBy, claim.label?.takeIf { it.isNotEmpty() }).joinToString(" · "),
+        keep = claimedBy,
+        fixed = "renewed ${relLong(claim.renewedAt, ctx.now)}",
+        color = if (stale) Zk.colors.t4 else Zk.colors.t2,
+        tag = if (stale) "Stale" else null,
+        leading = holder?.let { m -> { ZkAvatar(m, modifier = if (stale) Modifier.alpha(0.55f) else Modifier, size = 16.dp) } },
+        action = if (ctx.iAmHuman && ctx.canWrite) "Release" to { actions.release(issue.key) } else null,
+    )
+}
+
+@Composable
+private fun PausedRow(issue: Issue, ctx: IssueContext, actions: IssueActions) {
+    if (issue.pausedBy.isNullOrEmpty()) return
+    val by = if (issue.pausedBy == ctx.me) "you" else ctx.name(issue.pausedBy)
+    PanelLine(
+        "Paused by $by",
+        fixed = issue.pausedAt?.let { relLong(it, ctx.now) },
+        action = if (ctx.canWrite) "Resume" to { actions.resume(issue.key) } else null,
+    )
 }
 
 @Composable
@@ -279,13 +286,13 @@ private fun PanelLine(
     label: String,
     fixed: String?,
     keep: String = label,
-    muted: Boolean = false,
+    color: Color = Zk.colors.t2,
+    labelLines: Int = 2,
     tag: String? = null,
     leading: (@Composable () -> Unit)? = null,
     action: Pair<String, () -> Unit>? = null,
 ) {
     val c = Zk.colors
-    val color = if (muted) c.t4 else c.t2
     Row(Modifier.fillMaxWidth().padding(start = 8.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             if (leading != null) {
@@ -299,7 +306,7 @@ private fun PanelLine(
                 fun width(text: String, style: TextStyle) = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width
                 val rest = (fixed?.let { width(" · $it", secondary) } ?: 0) +
                     (tag?.let { with(LocalDensity.current) { 8.dp.roundToPx() } + width(it, caption) } ?: 0)
-                // The time and the tag share the line until they would cut the holder's name, as large text does.
+                // The time and the tag share the line until they would cut what the line must keep, as large text does.
                 val below = width(keep, secondary) + rest > constraints.maxWidth
                 val after: @Composable (String) -> Unit = { separator ->
                     if (fixed != null) ZkText("$separator$fixed", style = secondary, color = color, maxLines = 1)
@@ -310,7 +317,7 @@ private fun PanelLine(
                 }
                 if (below) {
                     Column {
-                        ZkText(label, style = secondary, color = color, maxLines = 2)
+                        ZkText(label, style = secondary, color = color, maxLines = labelLines)
                         Row(verticalAlignment = Alignment.CenterVertically) { after("") }
                     }
                 } else {

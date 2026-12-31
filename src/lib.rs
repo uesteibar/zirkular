@@ -1,4 +1,5 @@
 pub mod access;
+pub mod activity;
 pub mod api;
 pub mod app_icon;
 pub mod apply;

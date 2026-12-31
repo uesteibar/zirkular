@@ -116,7 +116,6 @@ fun DailyUpcomingRow(
             IssueAvatarWithClaim(
                 member = issue.assigneeId?.let { view.members[it] },
                 hasActiveClaim = false,
-                cutoutColor = c.bg,
                 size = 22.dp,
             )
         }

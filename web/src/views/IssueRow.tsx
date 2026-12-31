@@ -16,6 +16,7 @@ import { abs, shortDate, useNow } from '../ui/time'
 import { LaneHeader } from './board/LaneHeader'
 import { laneData, laneDefs, laneKey, type Lane } from './board/lanes'
 import type { PageDisplay } from './saved/usePage'
+import { ActivityMark } from './AgentActivity'
 import { ClaimDot } from './Claim'
 import { DueChip } from './DueChip'
 import { ParentCrumb, RelationMarks } from './issue/RelationMarks'
@@ -113,6 +114,7 @@ function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean }) {
         <span className="r-text">{issue.title}</span>
         <ParentCrumb issueKey={issue.key} />
         {issue.paused_by && <PausedMark issue={issue} />}
+        <ActivityMark issue={issue} />
         {waiting && <WaitingMark issueKey={issue.key} />}
         <RelationMarks issueKey={issue.key} />
       </span>

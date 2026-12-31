@@ -225,6 +225,14 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .waiting-mark{display:inline-flex;align-items:center;gap:5px;height:var(--h-chip);font-size:var(--fs-sm);color:var(--t2);background:#fff;box-shadow:inset 0 0 0 1px var(--line2);border-radius:6px;padding:0 8px 0 6px;flex:none}
 .waiting-mark.mine{color:#fff;background:var(--ink);box-shadow:none}
 .waiting-mark .i{width:14px;height:14px}
+/* what the agent does now; under reduced motion the rule for all animations keeps the spinner still */
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin 1.6s linear infinite}
+.activity-mark{display:inline-flex;align-items:center;gap:5px;height:var(--h-chip);font-size:var(--fs-sm);border-radius:6px;flex:none}
+.activity-mark .i{width:14px;height:14px}
+.activity-mark.working{color:var(--t1);background:var(--sel);font-weight:500;padding:0 8px 0 6px}
+.activity-mark.working .i{stroke-width:2.4}
+.activity-mark.queued{color:var(--t3);padding:0 8px 0 2px}
 .list-foot{padding:14px 18px;color:var(--t3);font-size:var(--fs-sm)}
 button.list-foot,button.k-foot{all:unset;box-sizing:border-box;cursor:pointer;color:var(--t3);font-size:var(--fs-sm)}
 button.list-foot{display:block;padding:14px 18px}
@@ -327,6 +335,12 @@ body.panning,body.panning *{cursor:grabbing!important}
 .filter-chip.on{background:var(--sel);border-color:var(--t3);color:var(--t1)}
 .filter-chip.on .i{color:var(--t1)}
 .filter-chip:focus-visible{outline:2px solid #8e8e98}
+.activity-line{padding:4px 8px 6px;font-size:var(--fs-sm);line-height:1.5}
+.issue-inner>.activity-line{padding:0 0 4px}
+.al-main{display:flex;align-items:center;gap:8px;color:var(--t1);font-weight:500}
+.al-main .i{width:14px;height:14px;margin:0 1px;flex:none}
+.al-time{color:var(--t3);font-weight:400}
+.al-why{display:block;color:var(--t3);padding-left:24px}
 .claim-line{padding:0 8px 8px;margin-top:-4px;font-size:var(--fs-sm);color:var(--t3);line-height:1.5;text-wrap:balance}
 .issue-inner>.claim-line{padding:0 0 12px;margin-top:0}
 .claim-text em{font-style:normal;margin-left:6px;padding:0 5px;border-radius:4px;background:var(--hover);color:var(--t4);font-size:11px}
@@ -1324,7 +1338,7 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 .row .key .parent-crumb{display:none}
 .r-title .parent-crumb{flex:0 1 auto;max-width:220px}
 /* marks never shrink to an ellipsis */
-.r-title > .rl-mark,.r-title > .paused-mark,.r-title > .waiting-mark{flex:none;overflow:visible}
+.r-title > .rl-mark,.r-title > .paused-mark,.r-title > .activity-mark,.r-title > .waiting-mark{flex:none;overflow:visible}
 
 /* claimed: a dotted ring around the avatar (ZIR-32) */
 .claim-ring{position:absolute;inset:-3px;border:1.5px dotted var(--t2);border-radius:50%;pointer-events:auto}
@@ -1398,7 +1412,7 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 /* ZIR-37: a label beside an icon centres on its cap height, not on the font's line box, so the icon and the
    capitals share a centre on every platform. The padding gives back the room for ascenders and descenders
    that an ellipsis would otherwise clip; the negative margin keeps the size the layout had. */
-:is(.btn,.nav-item,.kh,.kh-toggle,.lane-in,.group-fold,.seg button,.ws-btn,.crumb,.crumb-proj,.mi,.chip,.paused-mark,.waiting-mark) > :is(span,b):not(.end,.count,.n,.av,.dot,.chev,.mi-lead,.mcheck),
+:is(.btn,.nav-item,.kh,.kh-toggle,.lane-in,.group-fold,.seg button,.ws-btn,.crumb,.crumb-proj,.mi,.chip,.paused-mark,.activity-mark,.waiting-mark) > :is(span,b):not(.end,.count,.n,.av,.dot,.chev,.mi-lead,.mcheck),
 .mi-l{text-box:trim-both cap alphabetic;padding-block:5px;margin-block:-5px}
 /* A long epic name or label ends in an ellipsis in its chip instead of being cut. */
 .chip > span:not(.dot,.av){min-width:0;overflow:hidden;text-overflow:ellipsis}

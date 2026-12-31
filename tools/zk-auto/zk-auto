@@ -87,6 +87,12 @@ only when something can deliver them: a mention, or this agent's claim on the is
 when the session is archived. Polled, because the feed leaves out this agent's own moves and the session
 usually moves its issue to Done itself.
 
+Activity: at the end of each pass zk-auto says on the board which issues of the agent are worked on now (a
+turn runs, or background work that holds a slot) and which wait for a free slot, and which limit holds
+them. When a turn ends with nothing left running, its own process clears that at once. A report runs out
+by itself (300 s, longer with a long --interval), so a watcher that stopped leaves nothing behind. State:
+activity.json in the state dir, the issues the last pass spoke for.
+
 Router: `--router CMD` picks the model and effort of each NEW session. It is run once, when the
 session starts (never on a wake), with the issue as JSON on stdin (key, title, description,
 project_key, project_name, labels, status, complexity) and must print a JSON object on stdout with any
@@ -136,6 +142,7 @@ from pathlib import Path
 URL_VAR = "ZIRKULAR_URL"
 TOKEN_VAR = "ZIRKULAR_TOKEN"
 HTTP_TIMEOUT = 30
+ACTIVITY_TIMEOUT = 5  # a run keeps its lock while it clears, and a pass the pass lock while it reports
 CLAIM_TTL = 24 * 3600
 EXIT_LOCAL, EXIT_TOKEN, EXIT_API = 1, 3, 4
 SERVICE_TEMPLATE = "zk-auto@.service"
@@ -161,6 +168,8 @@ HARNESS_LOG = "harness.log"  # in an issue folder: what the adapter printed duri
 WEB_LINKS = ("https://", "http://", "mailto:")  # what the web app renders as a markdown link
 SERVICE_CMD_TIMEOUT = 60
 BOOTOUT_SECONDS = 40  # launchd gives a service 20 s to end before it kills it
+ACTIVITY_FILE = "activity.json"  # in the state dir: the issues whose activity on the board is ours
+ACTIVITY_TTL, ACTIVITY_MAX_TTL = 300, 6 * 3600  # seconds: the server's default and its most
 LIMITS_FILE = "zk-auto-limits.json"  # in the profile's home: the limits that `install` was given
 LIMITS = ("max_running", "max_per_project")
 DEFAULT_MAX_RUNNING = 2
@@ -347,17 +356,20 @@ class Board:
     def __init__(self, url, token):
         self.url, self.token = url.rstrip("/"), token
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, timeout=HTTP_TIMEOUT):
         req = urllib.request.Request(
             self.url + path, method=method,
             data=json.dumps(body).encode() if body is not None else None,
             headers={"content-type": "application/json", "authorization": f"Bearer {self.token}"})
         try:
-            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = r.read().decode()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as e:
-            detail = e.read().decode(errors="replace")[:300]
+            try:
+                detail = e.read().decode(errors="replace")[:300]
+            except OSError as unread:  # the status came, its text did not
+                detail = str(unread)
             raise ApiError(e.code, f"{method} {path}: {e.code} {detail}") from None
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise ApiError(0, f"{method} {path}: {e}") from None
@@ -2083,16 +2095,24 @@ def fall_back(args, board, harness, issue, limited, record, worked):
     return run_replacement(args, board, harness, issue, limited)
 
 
+def run_to_the_end(args, board, harness, issue):
+    """One turn, and then no more "Working" on the board. The run lock is held, so no other turn began."""
+    try:
+        return run_one(args, board, harness, issue)
+    finally:
+        clear_activity(args, board, harness, issue)
+
+
 def run_alone(args, board, harness):
     """The detached child of one start, or a run started by hand: one turn, with the issue's run lock held."""
     workspace, key = split_ref(args.ref)
     workspace = workspace or first_workspace(args, board, save=False)
     issue = Issue(workspace, key, args.session_name or args.ref, "")
     if args.lock_fd is not None:  # held since before this process began, until it ends (spawn)
-        return run_one(args, board, harness, issue)
+        return run_to_the_end(args, board, harness, issue)
     with run_lock(args, issue.ref) as lock:
         if lock:
-            return run_one(args, board, harness, issue)
+            return run_to_the_end(args, board, harness, issue)
     print(f"zk-auto: a session of {issue.ref} runs already", file=sys.stderr)
     return EXIT_LOCAL
 
@@ -2219,7 +2239,7 @@ def stopped_text(stop):
     return "stopped half way: " + ("would wake it" if stop.act else stop.why)
 
 
-Limit = namedtuple("Limit", "name size")
+Limit = namedtuple("Limit", "name size of")  # of: whose limit it is, in the words of the board
 
 
 class Slots:
@@ -2238,9 +2258,9 @@ class Slots:
         are only taken during a pass, so for one that did not get a slot this stays the same."""
         project = project_key(ref)
         if self.per_project and self.taken[project] >= self.per_project:
-            return Limit(f"{project} project limit", self.per_project)
+            return Limit(f"{project} project limit", self.per_project, "Project")
         if sum(self.taken.values()) >= self.total:
-            return Limit("global limit" if self.per_project else "limit", self.total)
+            return Limit("global limit" if self.per_project else "limit", self.total, "Agent")
         return None
 
     def note(self, ref):
@@ -2277,6 +2297,57 @@ def log_queued(args, slots, queued):
         for limit, waits in held.items():
             log(f"waiting for a free slot ({limit.name} {limit.size}): {', '.join(waits)}")
     args._queued = held
+
+
+def send_activity(board, ref, activity=None):
+    """Say on the board what goes on in ``ref``, or with no ``activity`` that nothing does. Nothing to
+    tell, and no error: the issue is closed, gone or no longer ours, or the server is older than this."""
+    workspace, key = split_ref(ref)
+    path = f"/api/issues/{key}/activity?workspace={workspace}"
+    try:
+        board.call("PUT" if activity else "DELETE", path, activity, timeout=ACTIVITY_TIMEOUT)
+    except ApiError as e:
+        if e.status not in (403, 404, 422):
+            raise
+
+
+def held_words(limit):
+    """Why an issue is queued, for a person: `Project limit: 2 sessions at once`."""
+    return f"{limit.of} limit: " + ("1 session at a time" if limit.size == 1 else f"{limit.size} sessions at once")
+
+
+def report_activity(args, board, working, queued, slots, ended):
+    """Say on the board which issues are worked on now and which wait for a slot, and clear what the
+    pass before said of the others. A turn in ``ended`` ended during this pass: its own run cleared
+    it, or left it to the next pass because background work goes on. Never breaks the pass: with no
+    answer from the board, or no room for the note of what to clear later, the rest runs out by itself."""
+    ttl = min(ACTIVITY_MAX_TTL, max(ACTIVITY_TTL, args.interval * 5 // 2))  # one missed pass does not blink
+    told = {ref: {"state": "queued", "reason": held_words(slots.held_by(ref)), "ttl_secs": ttl} for ref in queued}
+    told.update({ref: {"state": "working", "ttl_secs": ttl} for ref in working})
+    path = args.state_dir / ACTIVITY_FILE
+    before = set(read_json(path, []))
+    ours = set(told) | (before & ended)
+    try:
+        if ours - before:
+            write_json(path, sorted(before | ours))  # until all is sent, the next pass clears any of them
+        for ref in sorted(before - ours):
+            send_activity(board, ref)
+        for ref in sorted(told):
+            send_activity(board, ref, told[ref])
+        if ours != before:
+            write_json(path, sorted(ours))
+    except (ApiError, OSError) as e:
+        log(f"could not say what runs and what waits: {e}")
+
+
+def clear_activity(args, board, harness, issue):
+    """The turn of ``issue`` is over: say so at once, unless its session left work in the background."""
+    try:
+        session = harness.sessions(titles=[title(args, issue)]).get(title(args, issue))
+        if not (session and session.background):
+            send_activity(board, issue.ref)
+    except (HarnessError, ApiError) as e:
+        log(f"{issue.ref}: could not say that the turn is over: {e}")
 
 
 def pass_alone(args, board, harness):
@@ -2465,10 +2536,13 @@ def one_pass(args, board, harness, dry=False):
         started += answer_mention(args, board, issues[ref], mentions[ref])
     archive_done(args, board, harness, sessions, live | {*again, *woken, *to_answer, *to_act})  # just started
     queued_wakes += [ref for ref, stop in stops.items() if stop.why == WAITS_FOR_SLOT]
-    log_queued(args, slots, [(f"wake {ref}", ref) for ref in queued_wakes]
-               + [(f"retry {ref}", ref) for ref in queued_again]
-               + [(f"answer {ref}", ref) for ref, verdict in verdicts.items() if verdict[1] == WAITS_FOR_SLOT]
-               + [(ref, ref) for ref in queued_starts if not asking(ref)])
+    waits = ([(f"wake {ref}", ref) for ref in queued_wakes] + [(f"retry {ref}", ref) for ref in queued_again]
+             + [(f"answer {ref}", ref) for ref, verdict in verdicts.items() if verdict[1] == WAITS_FOR_SLOT]
+             + [(ref, ref) for ref in queued_starts if not asking(ref)])
+    log_queued(args, slots, waits)
+    still = live_runs(args)  # with those this pass started, without those that ended meanwhile
+    is_open = {ref for ref, i in mine.items() if i["status"] not in FINISHED}
+    report_activity(args, board, (still | watch) & is_open, {ref for _, ref in waits} & is_open, slots, live - still)
     return started
 
 

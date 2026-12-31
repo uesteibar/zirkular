@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::mpsc;
 
+use crate::activity::Activities;
 use crate::auth;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
@@ -48,6 +49,8 @@ pub struct AppState {
     pub open_signup: bool,
     /// The look for a newer release. `None` for a server that never asks.
     pub updates: Option<Arc<Updates>>,
+    /// What the agents do right now. In memory only (law 42).
+    pub activities: Arc<Activities>,
 }
 
 impl AppState {
@@ -62,6 +65,7 @@ impl AppState {
             push: crate::push::Push::new(crate::push::crypto::Vapid::generate()),
             open_signup: false,
             updates: None,
+            activities: Arc::default(),
         }
     }
 

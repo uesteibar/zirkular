@@ -81,7 +81,7 @@ describe('a server or a cache from before views', () => {
   it('a cache of an older build is left for a fresh snapshot, which brings the views', async () => {
     const { kv, indexedDB } = memoryIndexedDB()
     vi.stubGlobal('indexedDB', indexedDB)
-    vi.stubGlobal('EventSource', class { close() {} })
+    vi.stubGlobal('EventSource', class { close() {} addEventListener() {} })
     useWorkspaces.setState({ list: [], open: null } as never)
     const { views: _none, ...before } = EMPTY_REPLICA
     kv.set('replica:w1', { owner: 'u1', workspace: 'w1', build: 'the-build-before-views', replica: { ...before, seq: 5 } })

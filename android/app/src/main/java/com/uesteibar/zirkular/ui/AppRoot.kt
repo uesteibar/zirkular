@@ -23,6 +23,7 @@ import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.components.LocalToastFloors
 import com.uesteibar.zirkular.ui.components.ZkOverlayHost
 import com.uesteibar.zirkular.ui.connect.ConnectScreen
+import com.uesteibar.zirkular.ui.lists.LocalAgentActivities
 import com.uesteibar.zirkular.ui.shell.PairLinkSheet
 import com.uesteibar.zirkular.ui.shell.PairLinkViewModel
 import com.uesteibar.zirkular.ui.shell.Shell
@@ -41,6 +42,7 @@ fun AppRoot(app: ZirkularApp) {
     val pageLink by app.links.pending.collectAsStateWithLifecycle()
     val replica = app.replica.state.collectAsStateWithLifecycle()
     val replicaKey by remember { derivedStateOf { replica.value.key } }
+    val activities by remember { derivedStateOf { replica.value.activities } }
     ZkOverlayHost {
         Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
             when (val s = state) {
@@ -79,7 +81,7 @@ fun AppRoot(app: ZirkularApp) {
                             )
                         } else if (replicaKey == s.session.replicaKey) key(workspace.id) {
                             // Its bars at the foot say where they start, so messages stay above them.
-                            CompositionLocalProvider(LocalToastFloors provides carry.toasts.floors) {
+                            CompositionLocalProvider(LocalToastFloors provides carry.toasts.floors, LocalAgentActivities provides activities) {
                                 Shell(
                                     session = s.session,
                                     carry = carry,

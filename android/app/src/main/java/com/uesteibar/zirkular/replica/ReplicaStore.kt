@@ -144,6 +144,8 @@ data class ReplicaState(
     /** [told] with the optimistic writes that are not over applied: what screens render. */
     val view: Replica = Replica.EMPTY,
     val overlays: List<Overlay> = emptyList(),
+    /** What agents do now, as the stream last said. Each entry runs out by itself, also while there is no stream. */
+    val activities: List<AgentActivity> = emptyList(),
     val connection: ConnectionState = ConnectionState.Offline,
     val lastError: String? = null,
     val simulatedOffline: Boolean = false,
@@ -692,6 +694,7 @@ class ReplicaStore(
                                     if (!_state.value.settled) awaitQuiet()
                                     applyIncomingBatch(key, item.events)
                                 }
+                                is StreamItem.Activities -> updateIf(key) { it.copy(activities = item.all) }
                                 is StreamItem.Malformed -> {
                                     throw ForceSnapshotException(failedSeq = null)
                                 }
@@ -815,6 +818,7 @@ class ReplicaStore(
                                     }
                                     resetIdle()
                                 }
+                                is StreamItem.Activities -> Unit // nobody is looking
                                 is StreamItem.Malformed -> {
                                     idleJob?.cancel()
                                     throw ForceSnapshotException(failedSeq = null)

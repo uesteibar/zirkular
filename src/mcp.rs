@@ -195,7 +195,7 @@ struct ListIssuesArgs {
     /// A label name.
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<String>,
-    /// `true`: someone handles it now. `false`: free (no claim, or a stale one).
+    /// `true`: someone holds it. `false`: free (no claim, or a stale one).
     #[serde(skip_serializing_if = "Option::is_none")]
     claimed: Option<bool>,
     /// `true`: some blocker is still open. `false`: none is. Done and canceled issues count as not blocked: add `status` for open work.
@@ -1385,7 +1385,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "List issues in board order, with `total`. Filters combine: `{assignee: \"me\", status: \"todo\"}` is your queue. Pages by `limit`, `offset`. `paused: true` means stop.",
+        description = "List issues in board order, with `total`. Filters combine: `{assignee: \"me\", status: \"todo\"}` is your queue. Pages by `limit`, `offset`. `paused: true` means stop. `activity`: its agent is `working` now, or `queued` for a slot.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_issues(
@@ -1419,7 +1419,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "One issue with its `comments`, `requests` (with answers), `history` (description edits as a `diff`) and links. `paused: true` means stop. Fetch a file's `url` with your token. Read it before you work.",
+        description = "One issue with its `comments`, `requests` (with answers), `history` (description edits as a `diff`) and links. `paused: true` means stop. `activity`: its agent is `working` now, or `queued`. Fetch a file's `url` with your token. Read it first.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_issue(

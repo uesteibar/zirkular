@@ -249,7 +249,7 @@ describe('the later requests of an action whose workspace was left', () => {
   })
 
   it('saves what was typed into a recurrence after it was left', async () => {
-    vi.stubGlobal('EventSource', class { close() {} })
+    vi.stubGlobal('EventSource', class { close() {} addEventListener() {} })
     useWorkspaces.setState({ list: [{ id: 'w-home', slug: 'home' } as Workspace], former: {} })
     const started = startReplica('u1', 'w-home', () => {})
     await settle()

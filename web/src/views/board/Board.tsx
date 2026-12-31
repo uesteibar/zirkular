@@ -1,3 +1,4 @@
+import { ActivityMark, useActivity } from '../AgentActivity'
 import { ClaimDot } from '../Claim'
 import { Fragment, useLayoutEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
@@ -155,7 +156,8 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
   const label = STATUS_LABEL[issue.status as Status]
   const showEpic = !!epic && !hideEpic
   const hasMarks = useHasMarks(issue.key, true)
-  const hasMeta = !!issue.paused_by || waiting || hasMarks || showEpic || !!issue.due_date || issue.labels.length > 0
+  const active = !!useActivity(issue)
+  const hasMeta = active || !!issue.paused_by || waiting || hasMarks || showEpic || !!issue.due_date || issue.labels.length > 0
   return (
     <div
       className="kcard"
@@ -199,6 +201,7 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
         <div className="k-meta">
           <RelationMarks issueKey={issue.key} hidePullRequests />
           {issue.paused_by && <PausedMark issue={issue} />}
+          <ActivityMark issue={issue} />
           {waiting && <WaitingMark issueKey={issue.key} />}
           {showEpic && (
             <MenuButton kind="epic" issueKey={issue.key} className="chip" title="Epic (E)">

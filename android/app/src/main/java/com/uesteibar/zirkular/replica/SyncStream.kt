@@ -33,13 +33,16 @@ sealed interface StreamItem {
     /** One or more decoded log events delivered in order (replays are batched up to 500). */
     data class Events(val events: List<LogEvent>) : StreamItem
 
+    /** What agents do now: the whole set each time. It is no part of the log and moves no cursor. */
+    data class Activities(val all: List<AgentActivity>) : StreamItem
+
     /** A `data:` frame could not be decoded as a [LogEvent]: treat like an unknown kind. */
     data class Malformed(val raw: String, val cause: Throwable) : StreamItem
 }
 
 interface SyncStream {
     /**
-     * Follows `GET /api/sync?after=<after>` until the server closes the stream, a network/HTTP
+     * Follows `GET /api/sync?after=<after>&activity=1` until the server closes the stream, a network/HTTP
      * error occurs, or the collector cancels. Throws [ApiException] (calling `onUnauthorized` on
      * 401) or [UnreachableException].
      */
@@ -48,8 +51,24 @@ interface SyncStream {
 
 private sealed interface ParsedItem {
     data class Event(val event: LogEvent) : ParsedItem
-    data class Malformed(val raw: String, val cause: Throwable) : ParsedItem
+    data class Other(val item: StreamItem) : ParsedItem
 }
+
+/** One message of the stream. Null for one this version does not know: it is no log event, so nothing is missed. */
+private fun parsed(event: String, data: String): ParsedItem? = when (event) {
+    LOG_EVENT -> try {
+        ParsedItem.Event(ZkJson.decodeFromString(LogEvent.serializer(), data))
+    } catch (e: Throwable) {
+        ParsedItem.Other(StreamItem.Malformed(data, e))
+    }
+    ACTIVITY_EVENT -> runCatching { ZkJson.decodeFromString(AgentActivities.serializer(), data) }.getOrNull()
+        ?.let { ParsedItem.Other(StreamItem.Activities(it.activities)) }
+    else -> null
+}
+
+/** The type of a message that names none. */
+private const val LOG_EVENT = "message"
+private const val ACTIVITY_EVENT = "activity"
 
 /**
  * Hand-parsed SSE over the app's shared OkHttpClient. The client's 30 s read timeout paired with
@@ -62,7 +81,7 @@ class OkHttpSyncStream(
 ) : SyncStream {
     override fun follow(credentials: Credentials, after: Long): Flow<StreamItem> = channelFlow {
         val request = Request.Builder()
-            .url("${credentials.server}/api/sync?after=${after.coerceAtLeast(0)}")
+            .url("${credentials.server}/api/sync?after=${after.coerceAtLeast(0)}&activity=1")
             .header("Authorization", "Bearer ${credentials.token}")
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-cache")
@@ -97,14 +116,7 @@ class OkHttpSyncStream(
             val readerError = Channel<Throwable>(capacity = 1)
             val reader = launch(io) {
                 try {
-                    readSse(res.body.source()) { raw ->
-                        val item = try {
-                            ParsedItem.Event(ZkJson.decodeFromString(LogEvent.serializer(), raw))
-                        } catch (e: Throwable) {
-                            ParsedItem.Malformed(raw, e)
-                        }
-                        parsed.send(item)
-                    }
+                    readSse(res.body.source()) { event, data -> parsed(event, data)?.let { parsed.send(it) } }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: IOException) {
@@ -119,25 +131,14 @@ class OkHttpSyncStream(
 
             try {
                 while (true) {
-                    val first = parsed.receiveCatching().getOrNull() ?: break
+                    var next: ParsedItem? = parsed.receiveCatching().getOrNull() ?: break
                     val batch = ArrayList<LogEvent>()
-                    var malformed: ParsedItem.Malformed? = null
-
-                    when (first) {
-                        is ParsedItem.Event -> batch.add(first.event)
-                        is ParsedItem.Malformed -> malformed = first
+                    while (next is ParsedItem.Event) {
+                        batch.add(next.event)
+                        next = if (batch.size < MAX_BATCH_SIZE) parsed.tryReceive().getOrNull() else null
                     }
-
-                    while (malformed == null && batch.size < MAX_BATCH_SIZE) {
-                        val next = parsed.tryReceive().getOrNull() ?: break
-                        when (next) {
-                            is ParsedItem.Event -> batch.add(next.event)
-                            is ParsedItem.Malformed -> malformed = next
-                        }
-                    }
-
                     if (batch.isNotEmpty()) send(StreamItem.Events(batch))
-                    if (malformed != null) send(StreamItem.Malformed(malformed.raw, malformed.cause))
+                    if (next is ParsedItem.Other) send(next.item)
                 }
             } finally {
                 call.cancel()
@@ -154,35 +155,25 @@ class OkHttpSyncStream(
     }
 }
 
-/** Parses SSE frames from [source] and invokes [onMessage] with each non-empty `data` payload. */
-internal suspend fun readSse(source: BufferedSource, onMessage: suspend (String) -> Unit) {
-    val data = StringBuilder()
-    var hasData = false
+/** Parses SSE frames from [source] and invokes [onMessage] with the event type and the `data` of each that has data. */
+internal suspend fun readSse(source: BufferedSource, onMessage: suspend (event: String, data: String) -> Unit) {
+    val data = ArrayList<String>()
+    var event = LOG_EVENT
     while (true) {
-        val line = source.readUtf8Line() ?: break
-        if (line.isEmpty()) {
-            if (hasData) {
-                onMessage(data.toString())
-                data.setLength(0)
-                hasData = false
-            }
+        val line = source.readUtf8Line()
+        if (line.isNullOrEmpty()) {
+            if (data.isNotEmpty()) onMessage(event, data.joinToString("\n"))
+            if (line == null) return
+            data.clear()
+            event = LOG_EVENT
             continue
         }
-        if (line.startsWith(':')) continue
-        val colon = line.indexOf(':')
-        val field = if (colon < 0) line else line.substring(0, colon)
-        if (field == "data") {
-            val value = when {
-                colon < 0 -> ""
-                colon + 1 < line.length && line[colon + 1] == ' ' -> line.substring(colon + 2)
-                else -> line.substring(colon + 1)
-            }
-            if (hasData) data.append('\n')
-            data.append(value)
-            hasData = true
+        val value = line.substringAfter(':', "").removePrefix(" ")
+        when (line.substringBefore(':')) { // empty for a comment
+            "event" -> event = value.ifEmpty { LOG_EVENT }
+            "data" -> data += value
         }
     }
-    if (hasData) onMessage(data.toString())
 }
 
 private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->

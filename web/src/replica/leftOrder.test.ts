@@ -49,7 +49,7 @@ beforeEach(async () => {
   sent = []
   pending = []
   snapshots = 0
-  vi.stubGlobal('EventSource', class { close() {} })
+  vi.stubGlobal('EventSource', class { close() {} addEventListener() {} })
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init: RequestInit = {}) => {

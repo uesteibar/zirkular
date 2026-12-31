@@ -1301,8 +1301,8 @@ private fun TrackedBoardCard(
 
 /**
  * Board card with Linear's soft lift and Zirkular monochrome metadata:
- * key (+ project icon on multi-project views), parent crumb, assignee avatar + active claim dot,
- * status glyph + title, and quiet meta chips (sub-issue progress, blockers, paused, waiting,
+ * key (+ project icon on multi-project views), parent crumb, assignee avatar + active claim ring,
+ * status glyph + title, and quiet meta chips (sub-issue progress, blockers, paused, activity, waiting,
  * epic, due date, labels).
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -1334,7 +1334,7 @@ fun BoardCard(
     val isBlocked = issue.key in marks.hasOpenBlockers
 
     val due = dueOf(issue, now.zone)
-    val hasMeta = isPaused || waiting != null || epic != null || due != null ||
+    val hasMeta = isPaused || activityOf(issue, nowMs) != null || waiting != null || epic != null || due != null ||
         issue.labels.isNotEmpty() || subProgress != null || isBlocked
 
     val borderColor = when {
@@ -1378,7 +1378,7 @@ fun BoardCard(
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        // Top row: project icon + key + parent crumb | lock? + assignee avatar + claim dot
+        // Top row: project icon + key + parent crumb | lock? + assignee avatar + claim ring
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1398,7 +1398,6 @@ fun BoardCard(
             IssueAvatarWithClaim(
                 member = assignee,
                 hasActiveClaim = hasActiveClaim,
-                cutoutColor = c.surface,
                 size = 22.dp,
             )
         }
@@ -1442,6 +1441,7 @@ fun BoardCard(
                 if (isPaused) {
                     PausedMark(compact = false)
                 }
+                ActivityMark(issue, nowMs, compact = false)
                 if (waiting != null) {
                     WaitingMark(waiting, view.members[waiting.who]?.short, compact = false)
                 }

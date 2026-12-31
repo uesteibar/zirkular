@@ -533,6 +533,36 @@ class ReplicaStoreTest {
     }
 
     @Test
+    fun whatAgentsDoNowIsReplacedByEachMessageOutlivesADropAndIsNeverSavedNorMovesTheCursor() = runTest {
+        val working = AgentActivity("p1", "ZIR-1", "m_bot", AgentActivity.WORKING, since = 1, expiresAt = 2)
+        val items = Channel<StreamItem>(Channel.UNLIMITED)
+        val stream = ScriptedStream { attempt, _, emit ->
+            if (attempt > 1) throw UnreachableException(IOException("gone"))
+            emit(StreamItem.Opened)
+            for (item in items) emit(item)
+        }
+        val cache = MemoryCache(initial = Replica(seq = 10))
+        val store = ReplicaStore(FakeBackend(), stream, cache, backgroundScope)
+        store.start(session)
+        items.send(StreamItem.Activities(listOf(working, working.copy(issueKey = "ZIR-2"))))
+        runCurrent()
+        assertEquals(listOf("ZIR-1", "ZIR-2"), store.state.value.activities.map { it.issueKey })
+        items.send(StreamItem.Activities(listOf(working)))
+        runCurrent()
+        assertEquals(listOf(working), store.state.value.activities)
+        assertEquals(10L, store.state.value.seq)
+        assertEquals(0, cache.saveCount)
+
+        items.close()
+        runCurrent()
+        assertEquals(ConnectionState.Offline, store.state.value.connection)
+        assertEquals(listOf(working), store.state.value.activities) // each runs out by its own time
+
+        store.start(session.copy(token = "zkd_other"))
+        assertEquals(emptyList<AgentActivity>(), store.state.value.activities)
+    }
+
+    @Test
     fun caughtUpOnceTheOpenStreamGoesQuietAndNoLongerAfterADrop() = runTest {
         val items = Channel<StreamItem>(Channel.UNLIMITED)
         val stream = ScriptedStream { attempt, _, emit ->

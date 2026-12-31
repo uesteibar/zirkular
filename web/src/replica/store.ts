@@ -4,6 +4,7 @@ import { startAction, type Action } from '../shell/action'
 import { refreshWorkspaces, useWorkspaces } from '../shell/workspaces'
 import { showToast } from '../ui/toast'
 import { BUILD_ID, clearCache, loadCache, saveCache } from './idb'
+import { receiveActivities } from './agentActivity'
 import { applyLocal, uncovered, type Overlay } from './covered'
 import { foundDone, noteSeen, settle, type Answer } from './settle'
 import { subjectsOf } from './subjects'
@@ -214,6 +215,7 @@ export async function startReplica(memberId: string, workspaceId: string, onSess
     stopSync = followLog({
       seq: () => get().base.seq,
       onEvents: receiveEvents,
+      onActivities: receiveActivities,
       onLive: (live) => set({ live }),
       onCaughtUp: (caughtUp) => set({ caughtUp }),
       onDropped: () => {
@@ -257,6 +259,7 @@ export function stopReplica() {
   clearTimeout(reloadTimer)
   sinceReload = null
   workspace = ''
+  receiveActivities([])
   set({ phase: 'cold', base: EMPTY_REPLICA, held: [], view: EMPTY_REPLICA, overlays: [], live: false, caughtUp: false, fresh: false })
 }
 

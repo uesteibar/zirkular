@@ -5,7 +5,7 @@ import { useSession } from '../session'
 import { useMember } from '../ui/people'
 import { useNow } from '../ui/time'
 
-/** A dotted ring around the assignee avatar while someone handles the issue now. A stale claim shows nothing. */
+/** A dotted ring around the assignee avatar while someone holds the issue. A stale claim shows nothing. */
 export function ClaimDot({ issue }: { issue: Issue }) {
   const now = useNow()
   const claim = activeClaim(issue, now)
@@ -25,7 +25,7 @@ export function ClaimLine({ issue }: { issue: Issue }) {
   return (
     <div className={'claim-line' + (stale ? ' stale' : '')}>
       <span className="claim-text">
-        Handled by {claimSummary(claim, holder, now)}
+        Claimed by {claimSummary(claim, holder, now)}
         {stale && <em>stale</em>}
       </span>
       {claim.url && !stale && (

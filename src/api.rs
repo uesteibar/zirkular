@@ -1,5 +1,6 @@
 //! The tracker's REST endpoints. Every write goes through `apply`.
 
+mod activity;
 mod agents;
 mod attachments;
 mod changelog;
@@ -81,6 +82,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/me/inbox", get(my_inbox))
         .route("/api/me/inbox/marks", post(mark_inbox))
         .route("/api/snapshot", get(snapshot))
+        .merge(activity::routes())
         .merge(agents::routes())
         .merge(attachments::routes())
         .merge(changelog::routes())
@@ -759,7 +761,11 @@ async fn issues(
         Ok(found)
     })
     .await?;
-    Ok(Json(json!(state.places().await?.all(&issues))))
+    let (places, now) = (state.places().await?, crate::now_ms());
+    let listed: Vec<_> = (issues.iter())
+        .map(|issue| places.shown(issue, state.activities.on(issue, now)))
+        .collect();
+    Ok(Json(json!(listed)))
 }
 
 #[derive(Deserialize)]
@@ -880,7 +886,7 @@ async fn issue(
     .await?;
     let places = state.places().await?;
     let mut page = json!({
-        "issue": places.of(&issue),
+        "issue": places.shown(&issue, state.activities.on(&issue, crate::now_ms())),
         "comments": comments,
         "attachments": files.iter().map(file_view).collect::<Vec<_>>(),
         "requests": places.all(&requests),

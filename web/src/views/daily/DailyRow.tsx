@@ -14,6 +14,7 @@ import { AvById, useMember } from '../../ui/people'
 import { ProjectIcon } from '../../ui/ProjectIcon'
 import { reducedMotion } from '../../ui/state'
 import { useNow } from '../../ui/time'
+import { ActivityMark } from '../AgentActivity'
 import { ClaimDot } from '../Claim'
 import { dueTip } from '../DueChip'
 import { MenuButton, PausedMark, WaitingMark } from '../IssueRow'
@@ -237,6 +238,7 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
           {issue.recurrence_id && <Icon name="repeat" className="d-rep" />}
           <ParentCrumb issueKey={issue.key} />
           {issue.paused_by && <PausedMark issue={issue} />}
+          <ActivityMark issue={issue} />
           {waiting && <WaitingMark issueKey={issue.key} />}
           <RelationMarks issueKey={issue.key} />
         </span>

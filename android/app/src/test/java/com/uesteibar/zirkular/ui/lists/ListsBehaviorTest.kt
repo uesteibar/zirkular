@@ -3,6 +3,7 @@ package com.uesteibar.zirkular.ui.lists
 import com.uesteibar.zirkular.replica.withoutSubIssues
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.AgentActivity
 import com.uesteibar.zirkular.replica.Claim
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.Issue
@@ -15,6 +16,7 @@ import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.SetTo
 import com.uesteibar.zirkular.replica.dropRefusal
+import com.uesteibar.zirkular.replica.of
 import com.uesteibar.zirkular.replica.ownedMessage
 import com.uesteibar.zirkular.replica.planMove
 import com.uesteibar.zirkular.ui.components.projectIconOf
@@ -73,6 +75,20 @@ class ListsBehaviorTest {
         labels = listOf("android", "bug", "ux"),
         issues = issues.associateBy { it.key },
     )
+
+    @Test
+    fun whatAnAgentDoesShowsUntilItRunsOutAndNotOnceTheIssueIsClosedOrSomeoneElses() {
+        val issue = issue("ZIR-1", status = IssueStatus.InProgress, assigneeId = bot.id)
+        val working = AgentActivity(sharedProject.id, "ZIR-1", bot.id, AgentActivity.WORKING, since = 100, expiresAt = 200)
+        val inAnotherWorkspace = working.copy(projectId = "p-other", state = "queued")
+        val all = listOf(inAnotherWorkspace, working)
+
+        assertEquals(working, all.of(issue, now = 199))
+        assertNull(all.of(issue, now = 200))
+        assertNull(all.of(issue.copy(status = IssueStatus.Done.wire), now = 150))
+        assertNull(all.of(issue.copy(assigneeId = bo.id), now = 150))
+        assertNull(all.of(issue("ZIR-2", assigneeId = bot.id), now = 150))
+    }
 
     @Test
     fun subIssueProgressCountsDoneAndCanceledOutOfAllAndIsAbsentWithoutSubIssues() {

@@ -172,6 +172,16 @@ A session counts as running as long as its detached `zk-auto _run` holds the loc
 - Passes on one state folder take turns (`pass.lock`), so `zk-auto once` next to a running watcher never starts an issue twice.
 - Do not delete the state folder while a session runs: zk-auto would no longer see it.
 
+## What the board shows
+
+At the end of each pass, zk-auto reports on the open issues of the agent. The board marks them on cards and lists, and the open issue says since when and why.
+
+- **Working**: a turn runs, or background work holds a slot.
+- **Queued**: a start, a wake, an answer or a saved turn waits for a free slot. The reason names the limit: "Project limit: 2 sessions at once" is `--max-per-project`, "Agent limit: 3 sessions at once" is `--max-running`.
+- Nothing: the session waits for a person, stopped, or waits on a usage limit. If it holds the claim, the ring around the avatar says so.
+
+When a turn ends and leaves nothing running, its own process takes the mark away at once. A report runs out by itself after 300 seconds (two and a half passes when `--interval` is longer than 120), so a watcher that stops leaves no mark behind. `activity.json` in the state folder lists the issues that the last pass reported, and a pass clears only those: it leaves alone what another harness of the same agent reports. The end of a zk-auto turn does not: it clears the mark of that one issue, whoever reported it. `status` reports nothing, and with an older server, which has no such reports, zk-auto works as before. Without zk-auto, your harness can send the same reports: see "Activity" in `<board>/llms.txt`.
+
 ## Failed turns
 
 A turn fails when the harness is not logged in, the model is wrong, the folder is missing, and so on. Then zk-auto releases the claim and waits before it starts that issue again: 15, 30, 60, then every 120 min. A held issue is not claimed and takes no slot. Other issues are not affected.

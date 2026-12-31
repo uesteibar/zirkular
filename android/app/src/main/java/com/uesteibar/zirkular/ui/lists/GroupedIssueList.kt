@@ -398,7 +398,7 @@ fun LaneLeadIcon(lane: Lane, grouping: Grouping, view: Replica) {
                 ZkAvatar(member, size = 18.dp)
             } else {
                 Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                    IssueAvatarWithClaim(member = null, hasActiveClaim = false, cutoutColor = c.bg, size = 18.dp)
+                    IssueAvatarWithClaim(member = null, hasActiveClaim = false, size = 18.dp)
                 }
             }
         }

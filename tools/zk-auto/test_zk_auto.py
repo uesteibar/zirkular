@@ -314,6 +314,10 @@ class FakeBoard:
         self.events = []
         self.requests = []
         self.claim_conflicts = set()
+        self.activity = {}  # {stored ref: what was reported and not cleared}
+        self.activity_answer = None  # the error of a server that takes no report
+        self.activity_stalls = False  # it gives no answer to a report
+        self.stopped = threading.Event()
         self.comment_failures = 0  # how many of the next comments are refused
         self.members = [{"id": HUMAN, "name": "Alex", "short": "Alex", "kind": "human"},
                         {"id": OTHER, "name": "Sam", "short": "Sam", "kind": "human"},
@@ -348,6 +352,12 @@ class FakeBoard:
                     if self.headers.get("authorization") != "Bearer " + board.token:
                         return self.reply(401, {"error": "unauthorized"})
                     status, out = board.route(method, url.path, q, body)
+                if board.activity_stalls and url.path.endswith("/activity"):
+                    if status >= 400:  # an error says so at once, and its body never comes
+                        self.send_response(status)
+                        self.send_header("content-length", "9")
+                        self.end_headers()
+                    return board.stopped.wait(60)  # the caller is gone by then
                 self.reply(status, out)
 
             def do_GET(self):
@@ -355,6 +365,9 @@ class FakeBoard:
 
             def do_POST(self):
                 self.handle_any("POST")
+
+            def do_PUT(self):
+                self.handle_any("PUT")
 
             def do_DELETE(self):
                 self.handle_any("DELETE")
@@ -364,6 +377,7 @@ class FakeBoard:
         threading.Thread(target=lambda: self.server.serve_forever(poll_interval=0.02), daemon=True).start()
 
     def stop(self):
+        self.stopped.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -454,6 +468,14 @@ class FakeBoard:
                     self.on_release(issue)
                 issue["claim"] = None
                 return 200, {"issue": issue}
+            if path.endswith("/activity"):
+                if self.activity_answer:
+                    return self.activity_answer, {"error": "no reports here"}
+                if method == "DELETE":
+                    self.activity.pop(key, None)
+                else:
+                    self.activity[key] = body
+                return 200, {}
             if path.endswith("/comments") and method == "POST":
                 if self.comment_failures:
                     self.comment_failures -= 1
@@ -4785,6 +4807,147 @@ def turn(call, sid):
         run = self.zk("install", "--profile", PROFILE, "--max-per-project", "0")
         self.assertEqual(run.returncode, 2)
         self.assertIn("write 1 or more", run.stderr)
+
+
+class ActivityTests(NobodyWaitsCase):
+    """What the board shows of an agent: what runs now, and what waits for a slot."""
+
+    def setUp(self):
+        super().setUp()
+        self.go = self.root / "go"  # a turn runs until this is there
+        self.turns()
+
+    def turns(self, then=""):
+        self.adapter(f"""
+def turn(call, sid):
+    go = Path({str(self.go)!r})
+    while not go.exists() and go.parent.exists():  # the folder goes with the test
+        time.sleep(0.02)
+    {then}
+    return {{"outcome": "ended"}}
+""")
+
+    def shown(self):
+        """{key: (state, reason)} on the board."""
+        return {key: (a["state"], a.get("reason")) for key, a in self.board.activity.items()}
+
+    def end_turns(self):
+        self.go.touch()
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))), "a turn still runs")
+
+    def test_it_says_what_runs_and_what_waits_for_which_limit_until_that_is_over(self):
+        self.held_issue("OPS-1", background=True)  # no turn, but work that holds a slot
+        self.held_issue("OPS-2")  # held, and nothing runs
+        self.board.add_issue("OPS-3", status="in_review")
+        for rank, key in enumerate(("ZIR-1", "ZIR-2", "ZIR-3", "BLD-1")):
+            self.board.add_issue(key, rank=f"a{rank}")
+        limits = ("--max-running", "3", "--max-per-project", "2")
+        self.once(*limits)
+        self.assertEqual(self.shown(), {
+            "OPS-1": ("working", None), "ZIR-1": ("working", None), "ZIR-2": ("working", None),
+            "ZIR-3": ("queued", "Project limit: 2 sessions at once"), "BLD-1": ("queued", "Agent limit: 3 sessions at once")})
+        self.assertEqual({a["ttl_secs"] for a in self.board.activity.values()}, {300})
+        self.end_turns()  # each clears its own at once, with no pass
+        self.assertEqual(sorted(self.shown()), ["BLD-1", "OPS-1", "ZIR-3"])
+        self.board.issues["ZIR-3"]["status"] = "canceled"
+        self.held_issue("OPS-1")
+        self.once(*limits)
+        self.end_turns()
+        self.assertEqual(self.shown(), {})
+
+    def test_a_limit_of_one_and_a_long_interval(self):
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("ZIR-2")
+        self.once("--max-running", "1", "--interval", "600")
+        self.assertEqual(self.shown()["ZIR-2"], ("queued", "Agent limit: 1 session at a time"))
+        self.assertGreater(self.board.activity["ZIR-1"]["ttl_secs"], 2 * 600)  # one missed pass does not blink
+
+    def test_a_turn_that_leaves_work_in_the_background_goes_on_as_working(self):
+        self.turns("change(lambda rows: [{**s, 'background': True} for s in rows])")
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.end_turns()
+        self.assertEqual(self.shown(), {"ZIR-1": ("working", None)})
+
+    def test_a_turn_that_ended_while_a_pass_said_it_runs_is_cleared_by_the_next_pass(self):
+        self.board.add_issue("ZIR-1")
+        self.once()
+        report = self.board.activity["ZIR-1"]
+        self.end_turns()
+        self.board.activity["ZIR-1"] = report  # it came after the turn had cleared it
+        self.board.activity_answer = 500  # and the board is down for a pass
+        self.once()
+        self.board.activity_answer = None
+        self.once()
+        self.assertEqual(self.shown(), {})
+
+    def test_what_another_harness_of_the_agent_reports_is_left_alone(self):
+        self.board.add_issue("ZIR-1", status="in_progress")
+        self.board.activity["ZIR-1"] = {"state": "working"}
+        self.once()
+        self.assertEqual(self.shown(), {"ZIR-1": ("working", None)})
+
+    def test_a_session_that_asks_and_a_profile_that_waits_on_a_usage_limit_are_not_queued(self):
+        self.held_issue("ZIR-1", asking=True)
+        self.held_issue("ZIR-2", background=True)
+        self.once("--max-running", "1")
+        self.board.add_event("ZIR-1", "comment.created", body="The grey ones")
+        self.once("--max-running", "1")
+        self.assertEqual(self.shown(), {"ZIR-2": ("working", None)})
+        self.board.add_issue("ZIR-3")
+        (self.state_dir / "limit.json").write_text(json.dumps({"until": time.time() + 3600, "attempt": 1}))
+        self.once("--max-running", "1")
+        self.assertEqual(self.shown(), {"ZIR-2": ("working", None)})
+
+    def test_a_board_that_takes_no_reports_stops_nothing_and_an_older_one_is_not_even_logged(self):
+        self.board.activity_answer = 404
+        self.go.touch()
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("ZIR-2")
+        run = self.once("--max-running", "1")
+        self.assertEqual(len(run.pids), 1)
+        said = run.stdout + run.stderr + self.turn_over(named("ZIR-1"))
+        self.assertNotIn("could not say", said)
+        self.assertEqual(self.comments("ZIR-1"), [])
+        self.board.activity_answer = 500
+        self.board.issues["ZIR-1"]["status"] = "done"
+        run = self.once("--max-running", "1")
+        self.assertEqual(run.stdout.count("could not say"), 1)
+        self.turn_over(named("ZIR-2"))
+        self.assertEqual(self.comments("ZIR-2"), [])
+
+    def test_a_board_that_does_not_answer_holds_a_pass_and_a_turn_for_seconds_only(self):
+        self.go.touch()
+        self.board.activity_stalls = True
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("ZIR-2")
+        began = time.monotonic()
+        run = self.once("--max-running", "1")
+        self.assertIn("could not say what runs and what waits", run.stdout)
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned)), timeout=20), "the turn still holds its lock")
+        self.assertLess(time.monotonic() - began, 20)  # an ordinary call waits 30 s
+
+    def test_an_error_whose_body_never_comes_leaves_the_turn_its_own_result(self):
+        self.go.touch()
+        self.board.activity_answer, self.board.activity_stalls = 404, True
+        self.board.add_issue("ZIR-1")
+        folder = self.state_dir / named("ZIR-1")
+        folder.mkdir(parents=True)
+        (folder / "prompt.md").write_text("Go")
+        run = self.zk("--profile", PROFILE, "_run", named("ZIR-1"))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(len(self.board.calls("DELETE", "/activity")), 1)
+
+    def test_a_state_folder_that_cannot_be_written_is_logged_and_the_pass_goes_on(self):
+        self.held_issue("ZIR-1", background=True)
+        (self.state_dir / "activity.json.tmp").mkdir(parents=True)
+        self.assertIn("could not say what runs and what waits", self.once().stdout)
+
+    def test_status_reports_nothing(self):
+        self.held_issue("ZIR-1", background=True)
+        self.board.add_issue("ZIR-2")
+        self.status("--max-running", "1")
+        self.assertEqual(self.shown(), {})
 
 
 class LimitsFileTests(AdapterCase):

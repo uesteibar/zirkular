@@ -2879,6 +2879,39 @@ async fn an_agent_deletes_an_issue_and_it_is_gone_for_everyone_until_restored() 
 }
 
 #[tokio::test]
+async fn a_reported_activity_is_on_the_issue_that_an_agent_reads() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let scout = server.agent("Scout");
+    let forge_id = my_id(&server, &forge).await;
+    let project = server.project(&forge, "ZIR").await;
+    for title in ["Reported", "Quiet"] {
+        let fields =
+            json!({"project": project, "title": title, "status": "todo", "assignee_id": forge_id});
+        server.ok(&forge, "create_issue", fields).await;
+    }
+    let report = json!({"state": "queued", "reason": "Project limit: 2 sessions at once"});
+    let path = "/api/issues/ZIR-1/activity";
+    let (status, body) = server.rest(&forge, "PUT", path, Some(report)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let read = |key: &'static str| server.ok(&scout, "get_issue", json!({"key": key}));
+    let activity = read("ZIR-1").await["issue"]["activity"].clone();
+    assert_eq!(activity["state"], "queued");
+    assert_eq!(activity["reason"], "Project limit: 2 sessions at once");
+    assert!(activity["since"].is_i64() && activity["expires_at"].is_i64());
+    assert_eq!(read("ZIR-2").await["issue"].get("activity"), None);
+
+    let list = server.ok(&scout, "list_issues", json!({})).await;
+    let listed = |key: &str| {
+        let issues = list["issues"].as_array().unwrap();
+        issues.iter().find(|i| i["key"] == key).unwrap().clone()
+    };
+    assert_eq!(listed("ZIR-1")["activity"], activity);
+    assert_eq!(listed("ZIR-2").get("activity"), None);
+}
+
+#[tokio::test]
 async fn an_agent_claims_renews_conflicts_and_releases_through_mcp() {
     let server = Server::new();
     let forge = server.agent("Forge");

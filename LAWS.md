@@ -447,6 +447,18 @@ same and have no property test.
     and comes back with its project, and alone by law 17. The cases every
     program agrees on are in `android/parity/view-filters.json`.
 
+42. **Activity.** Whatever runs an agent may report that it works on an issue
+    now, or waits for a free slot (`working`, `queued`). Only the agent the issue
+    is assigned to reports, and only while it is open. An issue has at most one
+    activity, and it runs out by itself at `expires_at`, which the server's clock
+    sets: readers see it only until then, while who reported it is still the
+    assignee and the issue is open. That is worked out when it is read. It is kept beside the log
+    and in memory only: a report writes no event and changes nothing in any
+    history, feed, snapshot or `updated_at`, replay (law 1) neither needs nor
+    touches it, and a restart forgets it. Who may see the issue sees it (laws 15,
+    18 and 30), and nobody else. The sync stream sends the reader's whole set, in
+    a message with no id that is no event, only to a client that asks for it.
+
 ## Reads that fold the log
 
 The laws above are about the log and the store, which stay raw. Two reads fold

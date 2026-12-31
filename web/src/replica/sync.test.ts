@@ -15,6 +15,7 @@ class Source {
   close() {
     this.closed = true
   }
+  addEventListener() {}
   event(seq: number) {
     this.onmessage?.({ data: JSON.stringify({ seq }) })
   }
@@ -27,7 +28,7 @@ describe('catching up with the log', () => {
     vi.useFakeTimers()
     vi.stubGlobal('EventSource', Source)
     states.length = 0
-    stop = followLog({ seq: () => 0, onEvents: () => {}, onLive: () => {}, onCaughtUp: (c) => states.push(c), onDropped: () => {} })
+    stop = followLog({ seq: () => 0, onEvents: () => {}, onActivities: () => {}, onLive: () => {}, onCaughtUp: (c) => states.push(c), onDropped: () => {} })
   })
   afterEach(() => {
     stop()
@@ -73,7 +74,7 @@ describe('the line of the browser', () => {
     vi.stubGlobal('EventSource', Source)
     live.length = 0
     Source.opened = 0
-    stop = followLog({ seq: () => 0, onEvents: () => {}, onLive: (l) => live.push(l), onCaughtUp: () => {}, onDropped: () => {} })
+    stop = followLog({ seq: () => 0, onEvents: () => {}, onActivities: () => {}, onLive: (l) => live.push(l), onCaughtUp: () => {}, onDropped: () => {} })
   })
   afterEach(() => {
     stop()

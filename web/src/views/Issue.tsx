@@ -26,6 +26,7 @@ import { dueLabel, dueOf } from '../ui/dueDate'
 import { abs, rel, relLong, useNow } from '../ui/time'
 import { orderedActivity } from './activityOrder'
 import { showToast } from '../ui/toast'
+import { ActivityLine } from './AgentActivity'
 import { ClaimLine } from './Claim'
 import { MenuButton } from './IssueRow'
 import { RepeatButton } from './RepeatButton'
@@ -690,7 +691,12 @@ export function IssueBody({ issue, pane = false, forYou = null, flash = 0 }: { i
                 <span>Label</span>
               </MenuButton>
             </div>
-            {narrow && <ClaimLine issue={issue} />}
+            {narrow && (
+              <>
+                <ActivityLine issue={issue} />
+                <ClaimLine issue={issue} />
+              </>
+            )}
             {forYou?.description ? (
               <div className="block for-you-desc" id={FOR_YOU_DESCRIPTION_ID}>
                 <div className="card for-you">

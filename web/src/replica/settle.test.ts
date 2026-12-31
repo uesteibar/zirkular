@@ -342,7 +342,7 @@ describe('a snapshot read again', () => {
   /** Opens a workspace; what `write` does is followed by an event that has the snapshot read again. */
   async function reloadAfter(write: () => void, again: Snapshot) {
     const home = { id: 'w1', slug: 'home', name: 'Acme', role: 'owner', owners: [ME] } as never
-    vi.stubGlobal('EventSource', class { close() {} })
+    vi.stubGlobal('EventSource', class { close() {} addEventListener() {} })
     vi.spyOn(workspaces, 'refreshWorkspaces').mockResolvedValue(undefined as never)
     workspaces.useWorkspaces.setState({ list: [home], open: null, former: {} })
     workspaces.openWorkspace(home)

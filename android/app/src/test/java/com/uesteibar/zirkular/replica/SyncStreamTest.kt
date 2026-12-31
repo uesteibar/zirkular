@@ -55,7 +55,7 @@ class SyncStreamTest {
         val items = stream.follow(creds, after = 4).toList()
 
         val req = server.takeRequest()
-        assertEquals("/api/sync?after=4", req.target)
+        assertEquals("/api/sync?after=4&activity=1", req.target)
         assertEquals("Bearer zkd_tok", req.headers["Authorization"])
         assertEquals("text/event-stream", req.headers["Accept"])
 
@@ -64,6 +64,31 @@ class SyncStreamTest {
         assertEquals(listOf(5L, 6L), events.map { it.seq })
         assertEquals("label.created", events[0].kind)
         assertEquals("label.created", events[1].kind)
+    }
+
+    @Test
+    fun whatAgentsDoNowComesBesideTheLogAndNoMessageWithANameIsTakenForAnEvent() = runBlocking {
+        val event = { seq: Int -> "id: $seq\ndata: {\"seq\":$seq,\"at\":1,\"actor\":\"m1\",\"kind\":\"label.created\",\"payload\":{\"name\":\"l\"}}\n\n" }
+        val queued = """{"project_id":"p1","issue_key":"ZIR-1","member":"m2","state":"queued",""" +
+            """"reason":"Project limit: 2 sessions at once","since":5,"expires_at":9}"""
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/event-stream")
+                .body(
+                    "event: activity\ndata: {\"activities\":[$queued]}\n\n" + event(5) +
+                        "event: activity\ndata: {\"of\":\"a later server\"}\n\n" + "event: news\ndata: {}\n\n" +
+                        event(6) + "event: activity\ndata: {\"activities\":[]}\n\n",
+                )
+                .build(),
+        )
+
+        val items = stream.follow(creds, after = 4).toList()
+
+        val reported = AgentActivity("p1", "ZIR-1", "m2", "queued", "Project limit: 2 sessions at once", since = 5, expiresAt = 9)
+        assertEquals(listOf(listOf(reported), emptyList()), items.filterIsInstance<StreamItem.Activities>().map { it.all })
+        assertEquals(listOf(5L, 6L), items.filterIsInstance<StreamItem.Events>().flatMap { it.events }.map { it.seq })
+        assertTrue(items.none { it is StreamItem.Malformed })
     }
 
     @Test

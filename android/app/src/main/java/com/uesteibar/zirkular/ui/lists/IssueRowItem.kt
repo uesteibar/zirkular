@@ -12,11 +12,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -30,8 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,14 +84,13 @@ fun rememberNowMs(): Long {
 }
 
 /**
- * Assignee avatar (human initials/photo, agent glyph, or dashed ring when unassigned) with the
- * ZIR-88 monochrome active-claim dot on its bottom-end corner. Stale claims show nothing.
+ * Assignee avatar (human initials/photo, agent glyph, or dashed ring when unassigned) with a
+ * dotted ring around it while someone holds the issue, as on the web. A stale claim shows nothing.
  */
 @Composable
 fun IssueAvatarWithClaim(
     member: Member?,
     hasActiveClaim: Boolean,
-    cutoutColor: Color,
     modifier: Modifier = Modifier,
     size: Dp = 22.dp,
 ) {
@@ -118,20 +120,24 @@ fun IssueAvatarWithClaim(
                 )
             }
         }
-        if (hasActiveClaim) {
-            // 9dp dot + 2dp background ring (ZIR-88 members-demo.html `.claim-dot`).
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 2.dp, y = 2.dp)
-                    .size(11.dp)
-                    .clip(CircleShape)
-                    .background(cutoutColor)
-                    .padding(1.5.dp)
-                    .clip(CircleShape)
-                    .background(c.t2),
-            )
-        }
+        if (hasActiveClaim) ClaimRing(around = size, agent = member?.isAgent == true)
+    }
+}
+
+/** The ring lies outside the avatar and takes no room of its own. */
+@Composable
+private fun ClaimRing(around: Dp, agent: Boolean) {
+    val color = Zk.colors.t2
+    Canvas(Modifier.wrapContentSize(unbounded = true).size(around + 6.dp)) {
+        val stroke = 1.5.dp.toPx()
+        val radius = if (agent) 9.dp.toPx() else size.minDimension / 2f
+        drawRoundRect(
+            color,
+            topLeft = Offset(stroke / 2, stroke / 2),
+            size = Size(size.width - stroke, size.height - stroke),
+            cornerRadius = CornerRadius(radius),
+            style = Stroke(stroke, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.1f, 3.dp.toPx()))),
+        )
     }
 }
 
@@ -229,7 +235,7 @@ fun WaitingMark(
 
 /**
  * Compact ~50 dp issue row matching Linear's anatomy (`f001`–`f012`), the web's phone row CSS,
- * and the ZIR-88 claim dot & pause mark.
+ * and the ZIR-88 claim ring & pause mark.
  */
 @Composable
 fun IssueRowItem(
@@ -389,6 +395,7 @@ fun IssueRowItem(
             if (isPaused) {
                 PausedMark(compact = true)
             }
+            ActivityMark(issue, nowMs, compact = true)
             if (waiting != null) {
                 WaitingMark(waiting, view.members[waiting.who]?.short, compact = true)
             }
@@ -402,7 +409,6 @@ fun IssueRowItem(
                 IssueAvatarWithClaim(
                     member = assignee,
                     hasActiveClaim = hasActiveClaim,
-                    cutoutColor = c.bg,
                     size = 22.dp,
                 )
             }

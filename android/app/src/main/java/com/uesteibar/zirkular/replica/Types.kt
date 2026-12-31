@@ -47,7 +47,7 @@ data class Epic(
     val archived: Boolean = false,
 )
 
-/** Who handles an issue now. The server's `stale` is not kept: it is worked out from `expiresAt`. */
+/** Who holds an issue. The server's `stale` is not kept: it is worked out from `expiresAt`. */
 @Serializable
 data class Claim(
     val member: String,

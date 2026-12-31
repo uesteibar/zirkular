@@ -72,6 +72,7 @@ object ZkIcons {
     val Hash: ImageVector by lazy { icon("hash", P("M4,9L20,9"), P("M4,15L20,15"), P("M10,3L8,21"), P("M16,3L14,21")) }
     val Heading2: ImageVector by lazy { icon("heading-2", P("M4 12h8"), P("M4 18V6"), P("M12 18V6"), P("M21 18h-4c0-4 4-3 4-6 0-1.5-2-2.5-4-1")) }
     val Heart: ImageVector by lazy { icon("heart", P("M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5")) }
+    val Hourglass: ImageVector by lazy { icon("hourglass", P("M5 22h14"), P("M5 2h14"), P("M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"), P("M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2")) }
     val House: ImageVector by lazy { icon("house", P("M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"), P("M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")) }
     val Image: ImageVector by lazy { icon("image", P("M5,3h14a2,2 0 0 1 2,2v14a2,2 0 0 1 -2,2h-14a2,2 0 0 1 -2,-2v-14a2,2 0 0 1 2,-2z"), P("M7,9a2,2 0 1,0 4,0a2,2 0 1,0 -4,0"), P("m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21")) }
     val Inbox: ImageVector by lazy { icon("inbox", P("M22,12L16,12L14,15L10,15L8,12L2,12"), P("M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11")) }

@@ -40,7 +40,7 @@ async function open(w: Workspace) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('EventSource', class { close() {} })
+  vi.stubGlobal('EventSource', class { close() {} addEventListener() {} })
   useWorkspaces.setState({ list: [home, lab], open: null, former: {} })
 })
 afterEach(() => {
@@ -179,6 +179,7 @@ describe('a workspace with nothing kept, and no server', () => {
           followed.push(url)
         }
         close() {}
+        addEventListener() {}
       },
     )
   })
@@ -193,7 +194,7 @@ describe('a workspace with nothing kept, and no server', () => {
     await vi.advanceTimersByTimeAsync(2 * RETRY_MIN_MS)
     expect(useReplica.getState().phase).toBe('ready')
     expect(title()).toBe('Home issue')
-    expect(followed).toEqual(['/api/sync?after=5'])
+    expect(followed).toEqual(['/api/sync?after=5&activity=1'])
   })
 
   it('keeps what an answer told while its first snapshot was on the way', async () => {
@@ -206,7 +207,7 @@ describe('a workspace with nothing kept, and no server', () => {
     late(snapshot(5, 'As of the snapshot'))
     await vi.advanceTimersByTimeAsync(0)
     expect(title()).toBe('What I wrote')
-    expect(followed).toEqual(['/api/sync?after=5'])
+    expect(followed).toEqual(['/api/sync?after=5&activity=1'])
   })
 
   it('stops trying once another workspace is opened', async () => {

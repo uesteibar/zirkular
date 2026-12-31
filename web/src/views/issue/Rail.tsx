@@ -11,6 +11,7 @@ import { openDuePicker } from '../../ui/DueDatePicker'
 import { dueLabel, dueOf } from '../../ui/dueDate'
 import { AvById, useMember } from '../../ui/people'
 import { useNow } from '../../ui/time'
+import { ActivityLine } from '../AgentActivity'
 import { ClaimLine } from '../Claim'
 import { MenuButton } from '../IssueRow'
 import { RepeatButton } from '../RepeatButton'
@@ -84,6 +85,7 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
           <Icon name="gauge" size="sm" />
           <span>{issue.complexity ? COMPLEXITY_LABEL[issue.complexity] : 'No complexity'}</span>
         </MenuButton>
+        <ActivityLine issue={issue} />
         <ClaimLine issue={issue} />
       </RailSection>
       <RailSection title="Labels">

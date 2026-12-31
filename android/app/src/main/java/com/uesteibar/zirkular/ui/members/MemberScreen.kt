@@ -1,7 +1,6 @@
 package com.uesteibar.zirkular.ui.members
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,7 +84,7 @@ import kotlinx.coroutines.launch
 enum class ProfileSection { Notifications, Devices }
 
 /**
- * The index of [section]'s first item in your own profile's list: the hero, then Handling and Waiting
+ * The index of [section]'s first item in your own profile's list: the hero, then Claimed and Waiting
  * (a header, their rows and a divider each, when they have any), Notifications, a divider and Devices.
  */
 fun profileSectionIndex(section: ProfileSection, claims: Int, waiting: Int): Int {
@@ -281,16 +280,16 @@ fun MemberScreen(
                         )
                     }
 
-                    // Handling (claims)
+                    // Claimed
                     if (claims.isNotEmpty()) {
-                        item(key = "sec-handling") {
+                        item(key = "sec-claimed") {
                             Spacer(Modifier.height(10.dp))
-                            ZkSectionHeader("Handling", count = claims.size)
+                            ZkSectionHeader("Claimed", count = claims.size)
                         }
                         items(claims, key = { "claim-${it.key}" }) { issue ->
                             ClaimIssueRow(issue = issue, now = now, onClick = { onOpenIssue(issue.key) })
                         }
-                        item(key = "div-handling") {
+                        item(key = "div-claimed") {
                             Spacer(Modifier.height(8.dp))
                             ZkDivider()
                         }
@@ -631,15 +630,6 @@ private fun ClaimIssueRow(issue: Issue, now: Long, onClick: () -> Unit) {
             .padding(horizontal = ZkDimens.page, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                if (stale) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).border(1.5.dp, c.t4, CircleShape))
-                } else {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(c.t2))
-                }
-            }
-        }
         Column(Modifier.weight(1f)) {
             ZkText(issue.title, color = if (stale) c.t3 else c.t1)
             Spacer(Modifier.height(2.dp))

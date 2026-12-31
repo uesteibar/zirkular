@@ -1,4 +1,5 @@
 import { RETRY_MAX_MS, RETRY_MIN_MS } from '../retry'
+import type { AgentActivity } from './agentActivity'
 import type { LogEvent } from './types'
 
 const SYNC_PATH = '/api/sync'
@@ -9,6 +10,8 @@ export type SyncHandlers = {
   /** The seq to resume after. */
   seq: () => number
   onEvents: (events: LogEvent[]) => void
+  /** What agents do now: the whole set each time. It is no part of the log. */
+  onActivities: (activities: AgentActivity[]) => void
   onLive: (live: boolean) => void
   /** Whether what the server had on connect has arrived. */
   onCaughtUp: (caughtUp: boolean) => void
@@ -50,7 +53,7 @@ export function followLog(h: SyncHandlers): () => void {
 
   const connect = () => {
     if (stopped) return
-    source = new EventSource(`${SYNC_PATH}?after=${h.seq()}`)
+    source = new EventSource(`${SYNC_PATH}?after=${h.seq()}&activity=1`)
     source.onopen = () => {
       open = true
       delay = RETRY_MIN_MS
@@ -63,6 +66,9 @@ export function followLog(h: SyncHandlers): () => void {
       // A replay arrives as a burst: apply it in one go.
       flush ??= setTimeout(deliver, 0)
     }
+    source.addEventListener('activity', (m: MessageEvent<string>) => {
+      h.onActivities((JSON.parse(m.data) as { activities: AgentActivity[] }).activities)
+    })
     source.onerror = drop
   }
 
