@@ -1139,6 +1139,13 @@ def stored_mention_lists(args, board, issues, claimed, first):
     return found
 
 
+def pending_entry(event, board, me_id, people, **more):
+    """``event`` as an entry of pending.json. ``people``: the ids of the members who are persons."""
+    reply = event.get("kind") in REPLY_KINDS and event.get("actor") in people()
+    return {"seq": event.get("seq"), "line": describe(event, board.names(), me_id),
+            **({REPLY: True} if reply else {}), **more}
+
+
 def collect_wakes(args, board, issues, claimed, titles, first, save):
     """Read the feed since the saved cursor and add wake events on ``claimed`` issues to
     each issue's pending list. Comments that mention this agent or reply to it, on issues not in
@@ -1162,18 +1169,13 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
 
     people = functools.cache(board.people)  # asked only when somebody wrote or answered
 
-    def entry(event, **more):
-        """``event`` as an entry of pending.json."""
-        reply = event.get("kind") in REPLY_KINDS and event.get("actor") in people()
-        return {"seq": event.get("seq"), "line": describe(event, board.names(), me_id),
-                **({REPLY: True} if reply else {}), **more}
-
     def keep(ref, event, **more):
         """Add ``event`` to the list of an issue that is not claimed, once."""
         entries = others.setdefault(ref, [])
         if all(p.get("seq") != event.get("seq") for p in entries):
-            entries.append(entry(event, by=board.names().get(event.get("actor"), event.get("actor") or "someone"),
-                                 workspace=event.get("workspace"), **more))
+            entries.append(pending_entry(
+                event, board, me_id, people, workspace=event.get("workspace"),
+                by=board.names().get(event.get("actor"), event.get("actor") or "someone"), **more))
             added.add(ref)
 
     if not isinstance(cursor, int):
@@ -1191,7 +1193,7 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
         ref = issue_ref(workspace, key)
         if ref in claimed:
             if is_wake_event(e, me_id) and all(p.get("seq") != e.get("seq") for p in pending[ref]):
-                pending[ref].append(entry(e))
+                pending[ref].append(pending_entry(e, board, me_id, people))
                 added.add(ref)
         elif is_mention_trigger(e, me_id) and (not args.project or project_key(key) == args.project):
             if ref not in verdicts:
@@ -1355,7 +1357,7 @@ def judge_answer(args, board, info, entries, slots, now):
         return "drop", f"the issue is {'in ' + STATUS_LABELS[info['status']] if info else 'not assigned to this agent'}", []
     if info.get("paused_at"):
         return "wait", "waits: the issue is paused", []
-    if not slots.passes(entries) and slots.held_by(issue_ref(info["workspace"], info["key"])):
+    if slots.held_from(issue_ref(info["workspace"], info["key"]), entries):
         return "wait", WAITS_FOR_SLOT, []
     me_id = board.me()["id"]
     page = board.call("GET", issue_path(Issue(info["workspace"], info["key"], "", ""))) or {}
@@ -2394,6 +2396,10 @@ class Slots:
         """Whether a turn that acts on ``entries`` of pending.json runs with every slot taken: a person
         wrote or answered. Not where one session at a time keeps two out of the same folder."""
         return self.parallel and any(e.get(REPLY) for e in entries)
+
+    def held_from(self, ref, entries):
+        """``held_by``, for a turn that acts on ``entries``."""
+        return None if self.passes(entries) else self.held_by(ref)
 
     def held_by(self, ref):
         """The limit that keeps ``ref`` from a slot, or None. The one of its project when both do. Slots
