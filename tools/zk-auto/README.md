@@ -129,7 +129,7 @@ Follow it with `journalctl --user -u zk-auto@NAME -f`; add `loginctl enable-ling
 On a host with neither `systemctl --user` nor `launchctl`, install prints the command to run in the foreground.
 
 Each issue is claimed first (session `hermes:SLUG/KEY`, where `SLUG` is the workspace; label `zk-auto`, 24 h; another harness has its own prefix), then a detached run starts the session titled `SLUG/KEY`. If another watcher claimed it first, it is skipped. Once the harness names its session, zk-auto renews the claim with the link to it, which the issue panel shows as an "Open" link. Later renewals omit it and the server keeps it.
-While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn wait for it to end.
+While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn [go into it](#steer) when the harness can do that (Hermes can); else they wait for it to end.
 A pass renews such a claim once it has less than half of its 24 h left (each renewal is an event on the issue), and takes back one that lapsed, so an answer days later still wakes the session. That holds for every issue that is in no `--status` and not Done, Canceled or in Backlog, paused ones too. In a `--status` (Todo) a lapsed claim starts the issue again. A renewal that fails is logged; if the claim had lapsed, the events wait.
 `--max-running N` (default 2) counts sessions on a turn plus sessions with a live background process that will notify them, in all projects together.
 **To work on more things at once**, raise it: `zk-auto install --profile NAME --max-running 4`. Add `--max-per-project N` only so that one project does not take every slot: `--max-running 4 --max-per-project 1` is 4 in total and 1 in each project, so with one project just 1 runs. A session needs a free slot in both; while a project is full, the next issue of another one starts. `status` and the log say which limit holds an issue.
@@ -211,7 +211,7 @@ A comment by someone else that mentions the agent, or replies to one of its comm
 - This member holds it for another session (`chat:...`): left alone, one log line.
 - No claim, a stale one, or another member's: zk-auto starts the issue's session, or resumes it. It makes no claim. The session makes the claim itself only if it takes on the work, and answers even when the claim is refused (409).
 - If such a turn fails and the session holds no claim, zk-auto posts one short comment on the issue (it could not answer, the exit code, where the log is), so the person who asked knows. A turn that does hold the claim follows [Failed turns](#failed-turns).
-- These turns run outside `--max-running` and `--max-per-project`. A mention that arrives during a live turn of that issue waits in `SLUG/KEY/pending.json`. If the issue is started while a mention waits, the mention goes out as a wake after that turn.
+- These turns run outside `--max-running` and `--max-per-project`. A mention that arrives during a live turn of that issue [goes into it](#steer); if it cannot, it waits in `SLUG/KEY/pending.json`. If the issue is started while a mention waits, the mention goes out as a wake after that turn.
 - `status` lists `would answer mention SLUG/KEY (by Name)`. When the issue later goes to Todo for the agent, the normal start resumes the same session by title. Done archives it as before.
 
 ## Nobody waits
@@ -296,6 +296,7 @@ What the harness is. Called once when zk-auto starts, and by `install`: fail her
 - `can_archive`: `false` when sessions cannot be archived. Then `archive` is never called, and the sessions of Done issues stay.
 - `background_wakes` (optional): `false` when background work does not open a new turn after the turn ends. The start prompt then tells the session to finish long work inside the turn. Without it, `true`.
 - `projects` (optional): the Zirkular project keys the harness can run. zk-auto never claims, starts or answers an issue of another project, and logs that once. Without it, every project.
+- `steers` (optional): `true` when the adapter has [`steer`](#steer). Without it zk-auto never calls it, and what arrives during a turn waits for it to end.
 - `folders` (optional): the full paths of the folders the sessions work in. On a Mac, `install` makes no service when macOS would not let it read one of them (see [Folders that macOS protects](#folders-that-macos-protects)). Leave it out when you cannot know them.
 
 ### `sessions`
@@ -309,7 +310,7 @@ The live sessions, archived ones left out. zk-auto asks for exact titles, `{"tit
 - `started`: seconds since 1970. When two sessions share a title, the newest wins.
 - `cwd` (optional): where it runs.
 - `background`: it has work running that will wake it later, or a turn that zk-auto did not start. It then takes a slot, and is not archived. Leave it out when the harness cannot tell: see [Nobody waits](#nobody-waits).
-- `asking`: it waits on a person inside the harness. zk-auto sends it nothing until this is `false`.
+- `asking`: it waits on a person inside the harness. zk-auto starts no turn there until this is `false`, and sends nothing into one that it did not start. During a turn that zk-auto runs itself this is not read, so [`steer`](#steer) has to refuse a session that waits.
 
 ### `run`
 
@@ -343,6 +344,24 @@ Last the outcome:
 zk-auto ignores other records in between. The outcome counts, not the exit code.
 No outcome on the last line, for example after a crash, is `failed`.
 If the harness cannot run a project, answer `failed` with the reason.
+
+### `steer`
+
+Optional: zk-auto calls it only when `describe` says `"steers": true`. It gives a text to the turn that runs in a session: a turn that zk-auto runs itself, or one the harness opened (`background` is `true`). The text says who did what on the issue, to answer with `reply_to`, that a remark is not the answer to an open request, and that a paused issue means stop.
+
+```json
+{"session": {"id": "abc", "title": "zirkular/ZIR-1"}, "title": "zirkular/ZIR-1", "prompt": "..."}
+{"delivered": true}
+```
+
+- `delivered`: `true` only when the text is in what the model reads. zk-auto then drops the events, and does not send them again.
+- When the harness took the text but the model may not have read it yet, answer `{"delivered": false, "receipt": R}`, where `R` is any JSON value of yours. The events stay. At each pass zk-auto asks again, with `{"session", "title", "receipt": R}` and no `prompt`: answer `{"delivered": true}`, the same receipt while it can still arrive, or `{"delivered": false}` when it never will.
+- `{"delivered": false}`: the turn did not get it. The events stay, and zk-auto tries again at the next pass, or wakes the session when the turn is over.
+- Never start a turn, and never write into a session that waits on a person, which could take the text as the answer.
+- A call that fails or takes more than 60 seconds does not fail the pass: zk-auto logs one line and keeps the events. A receipt it has stays.
+- A turn that ends before the model read the text, and a harness that then drops it, must not count: the events go out again with the next wake. Twice is better than never.
+
+During a [usage limit](#usage-limit) wait zk-auto does not call it.
 
 ### `archive`
 
@@ -439,6 +458,7 @@ if __name__ == "__main__":
 - Two runs never create the same project: they take turns on `<profile home>/cache/zk-auto/projects.lock`.
 - `--model`, `provider` and `reasoning` become `hermes chat -m`, `--provider` and `--reasoning`.
 - `background` also covers a running background subagent, and a turn that the gateway opened itself, for example when background work ended (tables `async_delegations` and `session_admissions`, private schemas). A session with a process that has only `watch_patterns` or a heartbeat is one it cannot tell.
+- [`steer`](#steer) uses the gateway's `session.redirect`: a text that arrives while the model writes starts the request again with it, and one that arrives during a command moves the command to the background, without killing it. It runs [`adapters/_hermes_steer.py`](adapters/_hermes_steer.py) with Hermes' own Python (`hermes --run-module`), connects only to a gateway that already runs, and reads the session's transcript in `state.db` (table `messages`) before it says `delivered`, because `hermes chat` drops a text that the gateway took but the turn ended before reading. With no gateway, or an install whose `hermes` has no `--run-module`, nothing is sent and the events wait.
 - A turn that needs a person (an OK for a protected file) makes `hermes chat` exit 3 while the gateway keeps the turn. The adapter reads Hermes' `session_admissions` table (a private schema): a session is `asking` while it has a one-shot turn `queued` or `started`. Exit 3 with no such turn is `failed`, with Hermes' words on how to recover.
 - A usage limit is a non-zero exit whose last stream-json `result` record says HTTP 429, "rate limit", "rate-limited", "usage limit" or "spend limit" in `text` or `error`.
 - The reset time is `failure_resets_at` (an epoch) if the record has it, else the "(in 1h 01m)" of the sentence "Limit resets at HH:MM (in 1h 01m).", else the next HH:MM in local time. That sentence is Hermes's own wording, not a documented contract. If it changes, zk-auto falls back to the backoff below.
@@ -471,7 +491,7 @@ What zk-auto does next depends on the model of the session. A model is **routed*
 
 - The issue keeps its claim. zk-auto comments once: `Usage limit reached (resets HH:MM). zk-auto keeps the claim and runs this turn again then.` With no reset time known: `... and tries again in 15 min.` A retry that hits the limit again posts nothing.
 - zk-auto adds one minute to a reset time it was given, so the first retry does not meet a provider whose reset lags. The comment shows the provider's time. With no reset time the wait is 15 min, then 30, 60, then 120 min each time.
-- The whole profile waits. Until the wait ends zk-auto starts nothing, wakes nothing and answers no mention, because those turns would hit the same limit. It still reads the feed (events pile up in each issue's `pending.json`), archives Done sessions and renews claims as above, that of a saved turn also in Todo, so a limit that lasts days never lets a claim lapse.
+- The whole profile waits. Until the wait ends zk-auto starts nothing, wakes nothing, answers no mention and sends nothing into a running turn, because those turns would hit the same limit. It still reads the feed (events pile up in each issue's `pending.json`), archives Done sessions and renews claims as above, that of a saved turn also in Todo, so a limit that lasts days never lets a claim lapse.
 - The prompt of the turn is saved as `SLUG/KEY/retry-prompt.md`, with `SLUG/KEY/retry.json`. When the wait ends, the first pass runs that turn again before any wake or new start. It takes a slot like a wake, resumes the same session (or starts it, if the first turn never got one) and adds a digest of the events that came in meanwhile. If it hits the limit again, the wait is extended.
 - A turn that only answers a mention (no claim) waits the same way, with no claim and no slot. Its mention is answered after the wait.
 - A paused issue keeps its retry until it is resumed. An issue moved to Done, Canceled or Backlog, or one that no longer holds this session's claim, loses it, with one log line. The profile wait still lasts until its time.

@@ -4205,7 +4205,7 @@ def steer(call):
         self.assertIn("And the blue ones", second)
         self.assertNotIn("The grey ones", second)
         self.steer_says({"delivered": True})
-        self.once()
+        self.assertIn("ZIR-1: 2 event(s) sent into the running turn", self.once().stdout)
         self.assertEqual(self.pending(), [])
 
     def test_what_was_on_its_way_to_a_turn_that_ended_without_it_is_woken(self):
@@ -4310,6 +4310,17 @@ def steer(call):
         self.assertRegex(run.stdout, r'would send into the running turn (zirkular/)?ZIR-1:')
         self.assertIn('Alex commented: "The grey ones"', run.stdout)
         self.assertEqual((self.calls("steer"), self.pending()), ([], []))
+
+    def test_status_shows_what_was_sent_and_not_read_and_asks_nothing(self):
+        turn = self.working()
+        self.steer_says({"delivered": False, "receipt": "r1"})
+        self.comment()
+        self.once()
+        self.over(turn)
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertIn("a pass asks whether it arrived", run.stdout)
+        self.assertNotIn("would wake", run.stdout)
+        self.assertEqual(len(self.calls("steer")), 1)
 
 
 class BackgroundWorkTests(AdapterCase):

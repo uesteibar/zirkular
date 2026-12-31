@@ -14,7 +14,7 @@ folder are WORKSPACE/KEY. Those made before workspaces are named KEY alone and
 belong to the agent's first workspace; they keep that name.
 
 Harness: zk-auto knows none. It talks to an adapter, an executable called as `CMD <verb>` with JSON
-on stdin and stdout: describe, sessions, run, archive, where (README.md, "Harness adapters").
+on stdin and stdout: describe, sessions, run, archive, where, steer (README.md, "Harness adapters").
 `--harness NAME` or $ZK_AUTO_HARNESS picks one of those in adapters/, next to this file: hermes (the
 default), t3-code, pi, claude-code, codex, opencode. For any other harness, `--harness-cmd CMD` or
 $ZK_AUTO_HARNESS_CMD runs your own adapter. `install` with either writes it for that profile only. How a session maps to a
@@ -24,8 +24,13 @@ admin or a building's administration.
 Wake-ups: when a turn has ended but the issue still carries the zk-auto claim
 (the session waits on a person), each pass reads the agent's event feed. A
 comment, an answered request, a pause, a status change or a settled text edit
-on that issue resumes the session with a digest of what happened. Events that
-arrive while zk-auto follows a turn of that session wait until it ends.
+on that issue resumes the session with a digest of what happened.
+
+Running turns: what arrives for an issue while a turn of its session runs (one that zk-auto follows,
+or one the harness opened) goes into that turn, if the adapter has `steer`: the wake events of a claimed
+issue, mentions, answers. An event leaves pending.json only when the adapter says `delivered`; with a
+receipt it is asked about at the next pass, and else it goes out as before, when the turn is over.
+Nothing goes to a session that waits on a person, or during a usage limit wait.
 The claim lasts as long as the wait: on an issue that is in no start status and
 not Done, Canceled or in Backlog (paused ones too), a pass renews it once half
 of its 24 h is left, and takes it back if it lapsed (a host that was off for a
@@ -36,7 +41,7 @@ comments, on an issue it holds no zk-auto claim on, starts the issue's session (
 resumes it) to answer it with `reply_to`. No claim is made: the session
 claims only if it takes on the work. A claim of this member for another session is left
 alone. These turns run outside --max-running, never beside a live turn of the same issue
-(the mention waits in pending.json).
+(the mention goes into that turn, or waits in pending.json).
 --max-running counts sessions on a zk-auto turn plus sessions that own a live
 notifying background process; a session idle while it waits on a person costs
 nothing.
@@ -67,7 +72,7 @@ of sessions on it use the default too; a session on it is archived and replaced,
 model. The issue gets one comment. State: fallback.json in the state dir holds these fallbacks,
 route.json in the issue folder says which routed model a session runs on.
 On the default model, the issue keeps its claim, zk-auto comments once, saves the prompt of the turn,
-and the whole profile waits: no start, wake or mention answer until the limit resets (the time the harness gives plus a minute,
+and the whole profile waits: no start, wake, mention answer or news into a turn until the limit resets (the time the harness gives plus a minute,
 else 15, 30, 60, then every 120 minutes). Events still pile up in each issue's pending.json, claims are
 renewed as above (that of a saved turn also in Todo), and Done sessions are still archived. Then the turn runs
 again, first, with the events that came in.
@@ -1249,8 +1254,8 @@ def steer_issue(args, board, harness, issue, session, entries, takes):
     if new and takes:
         prompt = render_news(args, board, STEER_PROMPT, issue, lines_of(new))
         on_way += ask_to_steer(harness, issue, session, new, {"prompt": prompt})
-        if delivered := sum(DELIVERED in e for e in new):
-            log(f"{issue.ref}: {delivered} event(s) sent into the running turn of session '{session.title}'")
+    if delivered := sum(DELIVERED in e for e in entries):
+        log(f"{issue.ref}: {delivered} event(s) sent into the running turn of session '{session.title}'")
     return on_way
 
 
@@ -1265,10 +1270,22 @@ def save_steered(args, issue, entries):
         path.unlink(missing_ok=True)
 
 
+def show_steered(ref, entries, takes):
+    """`status`: what a pass would do about the running turn of ``ref``. It asks the harness nothing.
+    True when nothing else would go out."""
+    sent = [e for e in entries if RECEIPT in e]
+    new = [e for e in entries if RECEIPT not in e]
+    if sent:
+        print_wake("sent into a turn, not read yet (a pass asks whether it arrived)", ref, None, lines_of(sent))
+    if new and takes:
+        print_wake("would send into the running turn", ref, None, lines_of(new))
+    return takes or not new
+
+
 def steer_news(args, board, harness, issues, lists, session_of, takes, dry):
     """Send into the running turns what arrived for them. ``lists`` are the wake, mention and answer
     entries by ref: what a session has leaves them. Returns the refs whose news is all on its way,
-    so that nothing else goes out for them now. With ``dry`` it only prints what it would send."""
+    so that nothing else goes out for them now. With ``dry`` it only prints what it would do."""
     on_way = set()
     if not harness.steers:
         return on_way
@@ -1276,22 +1293,16 @@ def steer_news(args, board, harness, issues, lists, session_of, takes, dry):
         entries = [e for found in lists for e in found.get(ref, [])]
         session = session_of(ref)
         if dry:
-            if takes(ref):
-                new = [e for e in entries if RECEIPT not in e]
-                print_wake("would send into the running turn" if new else "sent into the running turn, not read yet",
-                           ref, None, lines_of(new or entries))
+            if show_steered(ref, entries, takes(ref)):
                 on_way.add(ref)
-            continue
-        if not session:
-            continue
-        sent = steer_issue(args, board, harness, issues[ref], session, entries, takes(ref))
-        save_steered(args, issues[ref], entries)
-        for found in lists:
-            left = [e for e in found.pop(ref, []) if DELIVERED not in e]
-            if left:
-                found[ref] = left
-        if sent and len(sent) == sum(len(found.get(ref, [])) for found in lists):
-            on_way.add(ref)
+        elif session:
+            sent = steer_issue(args, board, harness, issues[ref], session, entries, takes(ref))
+            save_steered(args, issues[ref], entries)
+            for found in lists:
+                if left := [e for e in found.pop(ref, []) if DELIVERED not in e]:
+                    found[ref] = left
+            if sent and len(sent) == sum(len(found.get(ref, [])) for found in lists):
+                on_way.add(ref)
     return on_way
 
 
