@@ -2436,6 +2436,16 @@ class FallbackTests(ZkAutoCase):
         self.end_fallback()
         self.assertNotIn("usage limit", self.zk("status", "--profile", PROFILE, *self.routed).stdout)
 
+    def test_status_says_under_a_mention_that_its_model_is_at_its_limit(self):
+        self.board.add_issue("ZIR-4", status="in_progress", complexity="deep")
+        self.run_pass()  # the first pass only records the end of the feed
+        self.board.add_event("ZIR-4", "comment.created", id="c_1", body="@m_agent?", mentions=[ME])
+        self.run_pass()  # a session on the routed model answers it
+        self.issue("ZIR-1", env=limited("big"))
+        self.board.add_event("ZIR-4", "comment.created", id="c_2", body="@m_agent again?", mentions=[ME])
+        run = self.zk("status", "--profile", PROFILE, *self.routed)
+        self.assertRegex(run.stdout, rf"would answer mention {named('ZIR-4')} \(by Alex\)\n +-> .*default model: acme")
+
 
 class UsageLimitDetectionTests(unittest.TestCase):
     NOW = datetime.datetime(2026, 12, 21, 18, 9).timestamp()
@@ -3115,6 +3125,8 @@ class AdapterCase(ZkAutoCase):
     def adapter(self, code=""):
         """Write the template; ``code`` replaces some of its functions."""
         head, main = template_adapter().split('if __name__ == "__main__":')
+        # `steer` is optional, so the template has none: a test that writes one gets it among the verbs.
+        main = main.replace('"where": where}', '"where": where, **({"steer": steer} if "steer" in globals() else {})}')
         self.cmd.write_text(head.replace("/usr/bin/env python3", sys.executable, 1) + RECORD_CALLS + code
                             + '\n\nif __name__ == "__main__":' + main)
         self.cmd.chmod(0o755)
@@ -4111,6 +4123,215 @@ def turn(call, sid):
         for _ in range(300):
             with zk.run_lock(args, named("ZIR-1")) as lock:
                 self.assertTrue(lock)
+
+
+class SteerTests(AdapterCase):
+    """What arrives while a turn of an issue runs goes into that turn, when the adapter can do that."""
+
+    def setUp(self):
+        super().setUp()
+        self.said = self.root / "steer.json"
+        self.steers()
+
+    def steers(self, describes=True):
+        """An adapter with ``steer``, which answers what ``steer_says`` put there."""
+        self.adapter(f"""
+def describe(call):
+    return {{"name": "Toy", "claim_prefix": "toy", "parallel_safe": True, "can_archive": True, "steers": {describes}}}
+
+
+def steer(call):
+    said = Path({str(self.said)!r})
+    answer = json.loads(said.read_text()) if said.exists() else {{"delivered": True}}
+    if answer == "fail":
+        sys.exit("the harness is away")
+    return answer
+""")
+
+    def steer_says(self, answer):
+        self.said.write_text(json.dumps(answer))
+
+    def working(self, key="ZIR-1", live=True, **session):
+        """A held issue whose turn runs: zk-auto's own, unless not ``live``."""
+        self.held_issue(key, **session)
+        self.once()  # the first pass only records the end of the feed
+        return self.live_run(key) if live else None
+
+    def comment(self, key="ZIR-1", body="The grey ones", **more):
+        self.board.add_event(key, "comment.created", id="c_1", body=body, **more)
+
+    def pending(self, key="ZIR-1"):
+        path = self.state_dir / key / "pending.json"
+        return [e["line"] for e in json.loads(path.read_text())] if path.exists() else []
+
+    def over(self, turn):
+        turn.kill()
+        turn.wait()
+
+    def prompts(self):
+        return [c.get("prompt") for c in self.calls("steer")]
+
+    def test_a_comment_goes_into_the_running_turn_once(self):
+        self.working()
+        self.comment()
+        run = self.once()
+        [call] = self.calls("steer")
+        prompt = call.pop("prompt")
+        self.assertEqual(call, {"verb": "steer", "contract": 1, "profile": PROFILE, "title": "ZIR-1",
+                                "session": {"id": "toy-ZIR-1", "title": "ZIR-1"}})
+        for text in ("ZIR-1", 'Alex commented: "The grey ones"', "read the issue", "`reply_to`", "is not the answer",
+                     "stop now"):
+            self.assertIn(text, " ".join(prompt.split()))
+        self.assertEqual(self.pending(), [])
+        self.assertIn("ZIR-1", run.stdout)
+        self.once()
+        self.assertEqual(len(self.calls("steer")), 1)
+        self.assertEqual(self.calls("run"), [])
+
+    def test_what_is_not_delivered_waits_and_goes_out_when_the_turn_ends(self):
+        turn = self.working()
+        self.steer_says({"delivered": False})
+        self.comment()
+        self.once()
+        self.assertEqual(len(self.pending()), 1)
+        self.over(turn)
+        self.once()
+        self.turn_over("ZIR-1")
+        self.assertIn("The grey ones", self.calls("run")[0]["prompt"])
+        self.assertEqual(self.pending(), [])
+
+    def test_what_is_on_its_way_is_asked_about_and_not_sent_again(self):
+        self.working()
+        self.steer_says({"delivered": False, "receipt": {"row": 7}})
+        self.comment()
+        self.once()
+        self.once()
+        sent, asked = self.calls("steer")
+        self.assertIn("The grey ones", sent["prompt"])
+        self.assertEqual((asked["receipt"], "prompt" in asked), ({"row": 7}, False))
+        self.assertEqual(len(self.pending()), 1)
+        self.board.add_event("ZIR-1", "comment.created", id="c_2", body="And the blue ones")
+        self.once()
+        second = self.prompts()[-1]
+        self.assertIn("And the blue ones", second)
+        self.assertNotIn("The grey ones", second)
+        self.steer_says({"delivered": True})
+        self.assertIn("ZIR-1: 2 event(s) sent into the running turn", self.once().stdout)
+        self.assertEqual(self.pending(), [])
+
+    def test_what_was_on_its_way_to_a_turn_that_ended_without_it_is_woken(self):
+        turn = self.working()
+        self.steer_says({"delivered": False, "receipt": "r1"})
+        self.comment()
+        self.once()
+        self.over(turn)
+        self.steer_says({"delivered": False})
+        self.once()
+        self.turn_over("ZIR-1")
+        self.assertEqual(self.calls("steer")[-1]["receipt"], "r1")
+        self.assertIn("The grey ones", self.calls("run")[0]["prompt"])
+
+    def test_an_adapter_that_does_not_steer_is_never_asked_to(self):
+        self.steers(describes=False)
+        self.working()
+        self.comment()
+        self.once()
+        self.assertEqual(self.calls("steer"), [])
+        self.assertEqual(len(self.pending()), 1)
+
+    def test_an_idle_session_is_woken_as_before(self):
+        self.working(live=False)
+        self.comment()
+        self.once()
+        self.turn_over("ZIR-1")
+        self.assertEqual(self.calls("steer"), [])
+        self.assertIn("The grey ones", self.calls("run")[0]["prompt"])
+
+    def test_a_turn_the_harness_opened_itself_gets_the_event_instead_of_a_wake(self):
+        self.working(live=False, background=True)
+        self.comment()
+        self.once()
+        self.assertEqual(len(self.calls("steer")), 1)
+        self.assertEqual((self.calls("run"), self.pending(), self.once().pids), ([], [], []))
+
+    def test_a_turn_the_harness_opened_itself_that_takes_nothing_is_woken_as_before(self):
+        self.working(live=False, background=True)
+        self.steer_says({"delivered": False})
+        self.comment()
+        self.once()
+        self.turn_over("ZIR-1")
+        self.assertIn("The grey ones", self.calls("run")[0]["prompt"])
+
+    def test_nothing_is_sent_into_a_session_that_asks(self):
+        self.working(live=False, background=True, asking=True)
+        self.comment()
+        self.once()
+        self.assertEqual((self.calls("steer"), self.calls("run")), ([], []))
+        self.assertEqual(len(self.pending()), 1)
+
+    def test_a_turn_of_zk_auto_takes_events_also_when_the_harness_lists_its_session_as_asking(self):
+        self.working(asking=True)  # Hermes lists every one-shot turn that runs so: its `steer` looks itself
+        self.comment()
+        self.once()
+        self.assertEqual(len(self.calls("steer")), 1)
+
+    def test_nothing_is_sent_while_the_profile_waits_on_a_usage_limit(self):
+        self.working()
+        (self.state_dir / "limit.json").write_text(json.dumps({"until": time.time() + 3600, "attempt": 1}))
+        self.comment()
+        self.once()
+        self.assertEqual(self.calls("steer"), [])
+        self.assertEqual(len(self.pending()), 1)
+
+    def test_a_pause_goes_into_the_running_turn(self):
+        self.working()
+        self.board.issues["ZIR-1"]["paused_at"] = 1
+        self.board.add_event("ZIR-1", "issue.paused")
+        self.once()
+        self.assertIn("Alex paused the issue", self.prompts()[0])
+
+    def test_a_turn_that_answers_a_mention_gets_the_next_mention_and_an_answer(self):
+        self.board.add_issue("ZIR-4", status="in_progress")
+        self.once()
+        self.toy_session(named("ZIR-4"))
+        self.live_run("ZIR-4")
+        self.comment("ZIR-4", body="@m_agent and this?", mentions=[ME])
+        self.board.add_event("ZIR-4", "request.answered", id="r_1")
+        self.once()
+        [prompt] = self.prompts()
+        for text in ("mentioned you in comment c_1", "`reply_to` set to c_1", "answered request r_1"):
+            self.assertIn(text, prompt)
+        self.assertEqual(self.pending(named("ZIR-4")), [])
+        self.assertEqual(self.once().pids, [])
+
+    def test_a_send_that_fails_logs_one_line_and_fails_nothing(self):
+        self.working()
+        self.steer_says("fail")
+        self.comment()
+        run = self.once()
+        [line] = [line for line in run.stdout.splitlines() if "the harness is away" in line]
+        self.assertIn("ZIR-1", line)
+        self.assertEqual(len(self.pending()), 1)
+
+    def test_status_shows_what_a_pass_would_send_and_sends_nothing(self):
+        self.working()
+        self.comment()
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertRegex(run.stdout, r'would send into the running turn (zirkular/)?ZIR-1:')
+        self.assertIn('Alex commented: "The grey ones"', run.stdout)
+        self.assertEqual((self.calls("steer"), self.pending()), ([], []))
+
+    def test_status_shows_what_was_sent_and_not_read_and_asks_nothing(self):
+        turn = self.working()
+        self.steer_says({"delivered": False, "receipt": "r1"})
+        self.comment()
+        self.once()
+        self.over(turn)
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertIn("a pass asks whether it arrived", run.stdout)
+        self.assertNotIn("would wake", run.stdout)
+        self.assertEqual(len(self.calls("steer")), 1)
 
 
 class BackgroundWorkTests(AdapterCase):
