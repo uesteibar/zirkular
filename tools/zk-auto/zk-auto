@@ -160,7 +160,7 @@ HARNESSES = ("hermes", "t3-code", "pi", "claude-code", "codex", "opencode")  # t
 ADAPTERS = Path(__file__).resolve().parent / "adapters"
 DEFAULT_HARNESS = HARNESSES[0]
 HERMES_ENV = "ZK_AUTO_HERMES"  # what the old --hermes option sets, for the default adapter
-VERB_TIMEOUT = {"describe": 60, "sessions": 60, "where": 60, "archive": 120}  # seconds; `run` has none
+VERB_TIMEOUT = {"describe": 60, "sessions": 60, "where": 60, "archive": 120, "steer": 60}  # seconds; `run` has none
 DRAIN_SECONDS = 10  # what an adapter leaves running can go on printing on its stdout
 EXIT_UNSUPPORTED = 2  # an adapter that does not know the verb or the contract version
 ENDED, ASKING, USAGE_LIMIT, FAILED = OUTCOMES = ("ended", "asking", "usage_limit", "failed")
@@ -246,6 +246,15 @@ zk-auto started this turn because a comment on Zirkular issue {key} is addressed
 
 Read the issue and its comments first, and the Zirkular skill: the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources. Answer the comment as the skill says. If it asks for work, you may do it.
 When you must wait on a person, keep your claim (if any) and end your turn: zk-auto resumes this session.
+"""
+
+# Sent into a turn that runs: the session has its rules, so this only says what happened.
+STEER_PROMPT = """\
+New on Zirkular issue {key} while you work:
+
+{digest}
+
+Take this into account now. Answer a mention or a reply with `add_comment` and `reply_to`. A question or a remark is not the answer to a request of yours that is still open: reply, and keep waiting for that answer. If the issue is paused, stop now.
 """
 
 STOPPED_PROMPT = """\
@@ -735,6 +744,8 @@ class Harness:
             self._check("describe", isinstance(answer.get(name), bool), f"{name} must be true or false")
         background_wakes = answer.get("background_wakes", True)
         self._check("describe", isinstance(background_wakes, bool), "background_wakes must be true or false")
+        steers = answer.get("steers", False)
+        self._check("describe", isinstance(steers, bool), "steers must be true or false")
         projects = answer.get("projects")
         self._check("describe", projects is None or (isinstance(projects, list) and all(isinstance(p, str) for p in projects)),
                     "projects must be a list of Zirkular project keys, or left out")
@@ -746,7 +757,7 @@ class Harness:
         self.folders = folders  # where the sessions work, as far as the adapter knows
         self.name, self.claim_prefix = answer["name"], answer["claim_prefix"]
         self.parallel_safe, self.can_archive = answer["parallel_safe"], answer["can_archive"]
-        self.background_wakes = background_wakes
+        self.background_wakes, self.steers = background_wakes, steers
         self.home = Path(answer.get("home") or config_dir() / "zk-auto" / self.profile).expanduser()
         self.env_file = Path(answer.get("env_file") or self.home / ".env").expanduser()
 
@@ -795,6 +806,14 @@ class Harness:
         if not isinstance(record, dict) or record.get("outcome") not in OUTCOMES:
             record = {"outcome": FAILED, "reason": f"the harness adapter exited {code} without an outcome"}
         return code, record
+
+    def steer(self, session, **what):
+        """Give the turn that runs in ``session`` the ``prompt``, or ask what became of the ``receipt``
+        of an earlier call. Returns (the session has the text, the receipt while it is on its way)."""
+        answer = self._call("steer", session={"id": session.id, "title": session.title}, title=session.title, **what)
+        delivered = answer.get("delivered")
+        self._check("steer", isinstance(delivered, bool), "delivered must be true or false")
+        return delivered, None if delivered else answer.get("receipt")
 
     def archive(self, session):
         """Archive that one session; True when done."""
@@ -1116,7 +1135,7 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
     ``claimed``, go to the pending list of that issue as mentions, unless this member claimed the
     issue for another session. So do answers to this agent's requests there: what becomes of them is
     decided later (``judge_answer``). Their Issues are put in ``issues``.
-    Returns ({ref: [digest lines]}, {ref: [mention entries]}, {ref: [answer entries]}, the feed position).
+    Returns ({ref: [wake entries]}, {ref: [mention entries]}, {ref: [answer entries]}, the feed position).
 
     The first run only records the feed end: it never replays old events."""
     cursor_file = args.state_dir / FEED_CURSOR_FILE
@@ -1129,7 +1148,7 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
         return {k: v for k, v in found.items() if v}
 
     def result(seen):
-        return {k: [e["line"] for e in v] for k, v in pending.items() if v}, marked("mention"), marked("answer"), seen
+        return {k: v for k, v in pending.items() if v}, marked("mention"), marked("answer"), seen
 
     def keep(ref, event, **more):
         """Add ``event`` to the list of an issue that is not claimed, once."""
@@ -1189,6 +1208,93 @@ def drop_pending(args, issue, gone):
         write_json(path, left)
 
 
+def lines_of(*entry_lists):
+    """What the entries of pending.json say."""
+    return [e["line"] for entries in entry_lists for e in entries]
+
+
+# What an entry of pending.json carries once it was sent into a running turn.
+RECEIPT = "receipt"      # on its way: what `steer` needs to say what became of it
+DELIVERED = "delivered"  # the session has it, so it leaves the list
+
+
+def ask_to_steer(harness, issue, session, entries, what):
+    """One `steer` call about ``entries``; marks them with the answer. Returns those on their way.
+    A call that fails logs one line and changes nothing."""
+    try:
+        delivered, receipt = harness.steer(session, **what)
+    except HarnessError as e:
+        log(f"{issue.ref}: not sent into the running turn; {len(entries)} event(s) wait: {e}")
+        return []
+    for entry in entries:
+        entry.pop(RECEIPT, None)
+        if delivered:
+            entry[DELIVERED] = True
+        elif receipt is not None:
+            entry[RECEIPT] = receipt
+    return entries if receipt is not None else []
+
+
+def steer_issue(args, board, harness, issue, session, entries, takes):
+    """Ask what became of the ``entries`` that were sent before, and send the others when a turn
+    ``takes`` them. Returns the entries that are on their way."""
+    sent = {}
+    for entry in entries:
+        if RECEIPT in entry:
+            sent.setdefault(json.dumps(entry[RECEIPT], sort_keys=True), []).append(entry)
+    on_way = []
+    for group in sent.values():
+        on_way += ask_to_steer(harness, issue, session, group, {"receipt": group[0][RECEIPT]})
+    new = [e for e in entries if RECEIPT not in e and DELIVERED not in e]
+    if new and takes:
+        prompt = render_news(args, board, STEER_PROMPT, issue, lines_of(new))
+        on_way += ask_to_steer(harness, issue, session, new, {"prompt": prompt})
+        if delivered := sum(DELIVERED in e for e in new):
+            log(f"{issue.ref}: {delivered} event(s) sent into the running turn of session '{session.title}'")
+    return on_way
+
+
+def save_steered(args, issue, entries):
+    """pending.json after ``entries`` were sent: without those the session has, with the others as marked."""
+    path = args.state_dir / issue.name / "pending.json"
+    marked = {e.get("seq"): e for e in entries}
+    left = [e for e in (marked.get(old.get("seq"), old) for old in read_json(path, [])) if DELIVERED not in e]
+    if left:
+        write_json(path, left)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def steer_news(args, board, harness, issues, lists, session_of, takes, dry):
+    """Send into the running turns what arrived for them. ``lists`` are the wake, mention and answer
+    entries by ref: what a session has leaves them. Returns the refs whose news is all on its way,
+    so that nothing else goes out for them now. With ``dry`` it only prints what it would send."""
+    on_way = set()
+    if not harness.steers:
+        return on_way
+    for ref in sorted(set().union(*lists)):
+        entries = [e for found in lists for e in found.get(ref, [])]
+        session = session_of(ref)
+        if dry:
+            if takes(ref):
+                new = [e for e in entries if RECEIPT not in e]
+                print_wake("would send into the running turn" if new else "sent into the running turn, not read yet",
+                           ref, None, lines_of(new or entries))
+                on_way.add(ref)
+            continue
+        if not session:
+            continue
+        sent = steer_issue(args, board, harness, issues[ref], session, entries, takes(ref))
+        save_steered(args, issues[ref], entries)
+        for found in lists:
+            left = [e for e in found.pop(ref, []) if DELIVERED not in e]
+            if left:
+                found[ref] = left
+        if sent and len(sent) == sum(len(found.get(ref, [])) for found in lists):
+            on_way.add(ref)
+    return on_way
+
+
 def wake(args, board, issue, lines):
     """Resume the idle session of ``issue`` with the pending events, then clear them."""
     pid = spawn(args, issue, render_news(args, board, WAKE_PROMPT, issue, lines))
@@ -1201,7 +1307,7 @@ def wake(args, board, issue, lines):
 
 def answer_mention(args, board, issue, entries):
     """Start or resume the session of ``issue`` to answer the pending mentions, then clear them."""
-    pid = spawn(args, issue, render_news(args, board, MENTION_PROMPT, issue, [e["line"] for e in entries]))
+    pid = spawn(args, issue, render_news(args, board, MENTION_PROMPT, issue, lines_of(entries)))
     if pid is None:
         return False
     drop_pending(args, issue, lambda entry: not entry.get("answer"))  # an answer that nobody read still counts
@@ -1262,7 +1368,7 @@ def judge_answers(args, board, issues, assigned, answers, blocked, slots, dry, n
 def act_on_answer(args, board, issue, status, entries):
     """Start or resume the session of ``issue`` with answers that nobody read, then clear them."""
     work = (ANSWER_IN_BACKLOG if status == BACKLOG else ANSWER_WORK).format(key=issue.key)
-    prompt = render_news(args, board, ANSWER_PROMPT, issue, [e["line"] for e in entries], work=work)
+    prompt = render_news(args, board, ANSWER_PROMPT, issue, lines_of(entries), work=work)
     pid = spawn(args, issue, prompt, answer=True)
     if pid is None:
         return False
@@ -2412,6 +2518,13 @@ def one_pass(args, board, harness, dry=False):
     limit = read_limit(args)
     hold = bool(limit and limit["until"] > now)     # the usage limit: nothing starts, wakes or answers
     retries, dropped = settle_retries(args, board, issues, first, dry, now)
+
+    def takes(ref):
+        """A turn runs in its session, and news can go into it."""
+        session = session_of(ref)
+        return bool(session and (ref in live or session.background)) and not (hold or asking(ref))
+
+    on_way = steer_news(args, board, harness, issues, (pending, mentions, answers), session_of, takes, dry)
     # Read after the feed: what a person did since frees the issue in this pass.
     failed = settle_failed(args, board, first, live, dry, now)
     waiting = [ref for ref in waiting if ref not in retries and ref not in failed]  # a saved turn runs first
@@ -2421,9 +2534,10 @@ def one_pass(args, board, harness, dry=False):
     ready = sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k))
     again, queued_again = share_slots([] if hold else ready, slots, lambda ref: ref in busy or not (
         retries[ref][0].get("claimed") or retries[ref][0].get("answer")))
-    # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
-    # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
-    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries
+    # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it, or
+    # went into it above). One that only watches workers already holds a slot; the gateway queues the
+    # prompt if a turn runs.
+    to_wake = [k for k in sorted(claimed) if k in pending and k not in {*live, *on_way, *retries} and not asking(k)
                and k not in lapsed]  # it would be told it holds the claim: its events wait
     woken, queued_wakes = share_slots([] if hold else to_wake, slots, lambda ref: ref in busy)
 
@@ -2443,7 +2557,8 @@ def one_pass(args, board, harness, dry=False):
                 and not any(ref in due for due in (pending, retries, failed, lapsed)))
 
     mine = {issue_ref(i["workspace"], i["key"]): i for i in assigned}
-    verdicts = judge_answers(args, board, issues, mine, answers, answer_waits, slots, dry, now)
+    unsent = {k: v for k, v in answers.items() if k not in on_way}
+    verdicts = judge_answers(args, board, issues, mine, unsent, answer_waits, slots, dry, now)
     quiet = quiet_sessions(args, issues, claimed, live, idle, seen, dry, now)
     stops = judge_all_stopped(args, board, issues, claimed, quiet, seen, slots, dry, now)
     to_act = [ref for ref, (verdict, _, _) in verdicts.items() if verdict == "wake"]
@@ -2452,7 +2567,7 @@ def one_pass(args, board, harness, dry=False):
     # A mention is answered outside the slot limits, but never beside a live turn of that issue, and
     # never on an issue that starts now (its pending mention then goes out as a wake).
     starting = {ref for ref in starts if ref not in live}
-    to_answer = [k for k in sorted(mentions) if not turn_waits(k, starting)]
+    to_answer = [k for k in sorted(mentions) if k not in on_way and not turn_waits(k, starting)]
     if not harness.parallel_safe:  # one shared folder: a mention answer waits until nothing else runs
         to_answer = to_answer[:1] if not (live or busy or starting or woken or again or to_act or to_resume) else []
 
@@ -2500,8 +2615,8 @@ def one_pass(args, board, harness, dry=False):
         for ref in to_wake:
             print_wake("would wake" if ref in woken else "held wake (usage limit)" if hold
                        else "queued wake" + slots.note(ref),
-                       ref, instead(ref), pending[ref])
-        for ref in sorted(mentions):
+                       ref, instead(ref), lines_of(pending[ref]))
+        for ref in sorted(set(mentions) - on_way):
             if ref in to_answer:
                 print(f"  would answer mention {ref} (by {authors(mentions[ref])})")
             else:
@@ -2520,11 +2635,10 @@ def one_pass(args, board, harness, dry=False):
             print("  nothing waits for this agent")
         return
     for ref in again:
-        run_again(args, board, issues[ref], pending.get(ref, []) + [
-            e["line"] for e in mentions.get(ref, []) + answers.get(ref, [])])
+        run_again(args, board, issues[ref], lines_of(*(found.get(ref, []) for found in (pending, mentions, answers))))
     end_limit_wait(args, limit, hold, again, queued_again, live, now)
     for ref in woken:
-        wake(args, board, issues[ref], pending[ref])
+        wake(args, board, issues[ref], lines_of(pending[ref]))
     started = len(woken) + len(again)
     started += sum(act_on_answer(args, board, issues[ref], mine[ref]["status"], verdicts[ref][2]) for ref in to_act)
     started += act_on_stopped(args, board, issues, claimed, stops, seen)
