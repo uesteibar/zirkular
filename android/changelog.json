@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.17.0",
+      "date": "2027-01-01",
+      "changes": [
+        {"title": "See when an agent is on it", "text": "Issues show whether an agent works on them now or waits for a free slot."},
+        {"title": "Pictures in your answers", "text": "Answer an agent with a screenshot or a short video, right in the request."},
+        {"title": "Latest decisions first", "text": "What was asked last is at the top of Decisions."}
+      ],
+      "fixes": true
+    },
+    {
       "version": "0.16.1",
       "date": "2026-12-30",
       "changes": [
