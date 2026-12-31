@@ -1282,6 +1282,16 @@ def show_steered(ref, entries, takes):
     return takes or not new
 
 
+def drop_delivered(lists, ref):
+    """Takes what the session now has out of ``lists``. Returns how many entries of ``ref`` are left."""
+    count = 0
+    for found in lists:
+        if left := [e for e in found.pop(ref, []) if DELIVERED not in e]:
+            found[ref] = left
+            count += len(left)
+    return count
+
+
 def steer_news(args, board, harness, issues, lists, session_of, takes, dry):
     """Send into the running turns what arrived for them. ``lists`` are the wake, mention and answer
     entries by ref: what a session has leaves them. Returns the refs whose news is all on its way,
@@ -1291,17 +1301,13 @@ def steer_news(args, board, harness, issues, lists, session_of, takes, dry):
         return on_way
     for ref in sorted(set().union(*lists)):
         entries = [e for found in lists for e in found.get(ref, [])]
-        session = session_of(ref)
         if dry:
             if show_steered(ref, entries, takes(ref)):
                 on_way.add(ref)
-        elif session:
+        elif session := session_of(ref):
             sent = steer_issue(args, board, harness, issues[ref], session, entries, takes(ref))
             save_steered(args, issues[ref], entries)
-            for found in lists:
-                if left := [e for e in found.pop(ref, []) if DELIVERED not in e]:
-                    found[ref] = left
-            if sent and len(sent) == sum(len(found.get(ref, [])) for found in lists):
+            if drop_delivered(lists, ref) == len(sent) and sent:
                 on_way.add(ref)
     return on_way
 
@@ -2474,6 +2480,29 @@ def pass_alone(args, board, harness):
         one_pass(args, board, harness)
 
 
+def print_start(args, harness, names, issue, listed, state, instead):
+    """`status`: an issue with no claim yet: where its session would run, and on what model."""
+    place = (issue.workspace, project_key(issue.key))
+    print_issue(state, issue.ref, listed)
+    print(f"  {'':<40} {describe_target(harness, place, names)}")
+    route = {}
+    if args.router:
+        route, why = route_issue(args, listed, names.get(place, place[1]))
+        print(f"  {'':<40} {route_text(listed, route, why)}")
+    if note := instead(issue.ref, {"model": args.model, **route}):
+        print(f"  {'':<40} {note}")
+
+
+def print_mention(ref, found, waits, note):
+    """`status`: a mention, and why its answer ``waits``, if it does."""
+    if waits:
+        print(f"  mention {ref} (by {authors(found)}) waits: {waits}")
+    else:
+        print(f"  would answer mention {ref} (by {authors(found)})")
+    if note:
+        print(f"    {note}")
+
+
 def one_pass(args, board, harness, dry=False):
     """Run again the turns that hit a usage limit, wake idle sessions that got events, then start new
     issues, within --max-running live sessions, and --max-per-project of each project. Wake-ups go first:
@@ -2612,29 +2641,17 @@ def one_pass(args, board, harness, dry=False):
             print_issue(f"held: failed, next try after {clock(failed[ref]['until'], now)}", ref, queue[ref])
             print(f"  {'':<40} last failure: {failed[ref].get('reason')}")
         for ref in waiting:
-            place = (issues[ref].workspace, project_key(issues[ref].key))
-            print_issue(f"waits: {asks}" if asking(ref) else "would start" if ref in starts
-                        else "held (usage limit)" if hold else queued(ref), ref, queue[ref])
-            print(f"  {'':<40} {describe_target(harness, place, names)}")
-            route = {}
-            if args.router:
-                route, why = route_issue(args, queue[ref], names.get(place, place[1]))
-                print(f"  {'':<40} {route_text(queue[ref], route, why)}")
-            note = instead(ref, {"model": args.model, **route})
-            if note:
-                print(f"  {'':<40} {note}")
+            state = (f"waits: {asks}" if asking(ref) else "would start" if ref in starts
+                     else "held (usage limit)" if hold else queued(ref))
+            print_start(args, harness, names, issues[ref], queue[ref], state, instead)
         for ref in to_wake:
             print_wake("would wake" if ref in woken else "held wake (usage limit)" if hold
                        else "queued wake" + slots.note(ref),
                        ref, instead(ref), lines_of(pending[ref]))
         for ref in sorted(set(mentions) - on_way):
-            if ref in to_answer:
-                print(f"  would answer mention {ref} (by {authors(mentions[ref])})")
-            else:
-                print(f"  mention {ref} (by {authors(mentions[ref])}) waits: " + (
-                    turn_waits(ref, starting) or f"{harness.name} runs one session at a time"))
-            if instead(ref):
-                print(f"    {instead(ref)}")
+            waits = None if ref in to_answer else (
+                turn_waits(ref, starting) or f"{harness.name} runs one session at a time")
+            print_mention(ref, mentions[ref], waits, instead(ref))
         for ref, (verdict, why, _) in verdicts.items():
             print(f"  an answer without a claim {ref} (by {authors(answers[ref])}): "
                   + with_limit(ref, ANSWER_TEXT[verdict] + (why or "")))
