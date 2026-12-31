@@ -4179,7 +4179,8 @@ def steer(call):
         prompt = call.pop("prompt")
         self.assertEqual(call, {"verb": "steer", "contract": 1, "profile": PROFILE, "title": "ZIR-1",
                                 "session": {"id": "toy-ZIR-1", "title": "ZIR-1"}})
-        for text in ("ZIR-1", 'Alex commented: "The grey ones"', "`reply_to`", "is not the answer", "stop now"):
+        for text in ("ZIR-1", 'Alex commented: "The grey ones"', "read the issue", "`reply_to`", "is not the answer",
+                     "stop now"):
             self.assertIn(text, " ".join(prompt.split()))
         self.assertEqual(self.pending(), [])
         self.assertIn("ZIR-1", run.stdout)

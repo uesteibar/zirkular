@@ -259,7 +259,7 @@ New on Zirkular issue {key} while you work:
 
 {digest}
 
-Take this into account now. Answer a mention or a reply with `add_comment` and `reply_to`. A question or a remark is not the answer to a request of yours that is still open: reply, and keep waiting for that answer. If the issue is paused, stop now.
+A line above can be cut short: read the issue (`get_issue`) for the whole text before you act on it. Answer a mention or a reply with `add_comment` and `reply_to`. A question or a remark is not the answer to a request of yours that is still open: reply, and keep waiting for that answer. If the issue is paused, stop now.
 """
 
 STOPPED_PROMPT = """\

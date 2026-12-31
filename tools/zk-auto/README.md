@@ -347,7 +347,7 @@ If the harness cannot run a project, answer `failed` with the reason.
 
 ### `steer`
 
-Optional: zk-auto calls it only when `describe` says `"steers": true`. It gives a text to the turn that runs in a session: a turn that zk-auto runs itself, or one the harness opened (`background` is `true`). The text says who did what on the issue, to answer with `reply_to`, that a remark is not the answer to an open request, and that a paused issue means stop.
+Optional: zk-auto calls it only when `describe` says `"steers": true`. It gives a text to the turn that runs in a session: a turn that zk-auto runs itself, or one the harness opened (`background` is `true`). The text says who did what on the issue (a long line is cut, so it says to read the issue), to answer with `reply_to`, that a remark is not the answer to an open request, and that a paused issue means stop.
 
 ```json
 {"session": {"id": "abc", "title": "zirkular/ZIR-1"}, "title": "zirkular/ZIR-1", "prompt": "..."}
