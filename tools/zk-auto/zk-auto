@@ -44,7 +44,9 @@ alone. These turns run outside --max-running, never beside a live turn of the sa
 (the mention goes into that turn, or waits in pending.json).
 --max-running counts sessions on a zk-auto turn plus sessions that own a live
 notifying background process; a session idle while it waits on a person costs
-nothing.
+nothing. When a person comments, replies or answers a request, the wake needs no
+free slot, under --max-per-project either; the session counts as running. A
+harness that runs one session at a time keeps the wait.
 To work on more things at once, raise --max-running (all projects together, default 2). Add --max-per-project
 only so that one project does not take every slot: with 4 and 1, an agent with one project runs 1 at a time.
 `install` keeps both for the service, `once` and `status`, in zk-auto-limits.json in the profile's home.
@@ -52,7 +54,7 @@ only so that one project does not take every slot: with 4 and 1, an agent with o
 Answers without a claim: a person answered a request of this agent on an issue that no zk-auto session
 holds. A chat may have asked and read the answer itself, so zk-auto waits 5 minutes. If the agent did
 nothing on the issue since, the issue's session is resumed (or started) with the answer. It takes a slot
-like a wake, and claims nothing.
+like a wake (a reply: it needs no free one), and claims nothing.
 
 Stopped half way: the last zk-auto turn of an issue ended, the issue still says In progress and this
 session holds it, and for 5 minutes nothing runs, nothing is asked and nothing is on its way to it. The
@@ -126,6 +128,7 @@ Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error.
 import argparse
 import contextlib
 import fcntl
+import functools
 import json
 import os
 import plistlib
@@ -331,6 +334,8 @@ The turn that stopped, as the earlier session got it:
 
 # Event kinds that wake an idle session (same set as zk-wait, filtered per issue).
 WAKE_KINDS = ("comment.created", "request.answered", "issue.paused", "issue.resumed", "issue.deleted")
+REPLY_KINDS = ("comment.created", "request.answered")  # from a person: their wake needs no free slot
+REPLY = "reply"  # what an entry of pending.json carries then
 FEED_PAGE = 500
 STATUS_LABELS = {"backlog": "Backlog", "todo": "Todo", "in_progress": "In progress",
                  "waiting": "Waiting", "in_review": "In review", "done": "Done", "canceled": "Canceled"}
@@ -1134,6 +1139,13 @@ def stored_mention_lists(args, board, issues, claimed, first):
     return found
 
 
+def pending_entry(event, board, me_id, people, **more):
+    """``event`` as an entry of pending.json. ``people``: the ids of the members who are persons."""
+    reply = event.get("kind") in REPLY_KINDS and event.get("actor") in people()
+    return {"seq": event.get("seq"), "line": describe(event, board.names(), me_id),
+            **({REPLY: True} if reply else {}), **more}
+
+
 def collect_wakes(args, board, issues, claimed, titles, first, save):
     """Read the feed since the saved cursor and add wake events on ``claimed`` issues to
     each issue's pending list. Comments that mention this agent or reply to it, on issues not in
@@ -1155,13 +1167,15 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
     def result(seen):
         return {k: v for k, v in pending.items() if v}, marked("mention"), marked("answer"), seen
 
+    people = functools.cache(board.people)  # asked only when somebody wrote or answered
+
     def keep(ref, event, **more):
         """Add ``event`` to the list of an issue that is not claimed, once."""
         entries = others.setdefault(ref, [])
         if all(p.get("seq") != event.get("seq") for p in entries):
-            entries.append({"seq": event.get("seq"), "line": describe(event, board.names(), me_id),
-                            "by": board.names().get(event.get("actor"), event.get("actor") or "someone"),
-                            "workspace": event.get("workspace"), **more})
+            entries.append(pending_entry(
+                event, board, me_id, people, workspace=event.get("workspace"),
+                by=board.names().get(event.get("actor"), event.get("actor") or "someone"), **more))
             added.add(ref)
 
     if not isinstance(cursor, int):
@@ -1179,7 +1193,7 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
         ref = issue_ref(workspace, key)
         if ref in claimed:
             if is_wake_event(e, me_id) and all(p.get("seq") != e.get("seq") for p in pending[ref]):
-                pending[ref].append({"seq": e.get("seq"), "line": describe(e, board.names(), me_id)})
+                pending[ref].append(pending_entry(e, board, me_id, people))
                 added.add(ref)
         elif is_mention_trigger(e, me_id) and (not args.project or project_key(key) == args.project):
             if ref not in verdicts:
@@ -1343,7 +1357,7 @@ def judge_answer(args, board, info, entries, slots, now):
         return "drop", f"the issue is {'in ' + STATUS_LABELS[info['status']] if info else 'not assigned to this agent'}", []
     if info.get("paused_at"):
         return "wait", "waits: the issue is paused", []
-    if slots.held_by(issue_ref(info["workspace"], info["key"])):
+    if slots.held_from(issue_ref(info["workspace"], info["key"]), entries):
         return "wait", WAITS_FOR_SLOT, []
     me_id = board.me()["id"]
     page = board.call("GET", issue_path(Issue(info["workspace"], info["key"], "", ""))) or {}
@@ -2367,14 +2381,25 @@ Limit = namedtuple("Limit", "name size of")  # of: whose limit it is, in the wor
 
 class Slots:
     """The slots of one pass. A turn that takes one needs it free in the limit of all projects together
-    and in that of its own project: `<slug>/<PROJECT>`, because two workspaces may both have a ZIR."""
+    and in that of its own project: `<slug>/<PROJECT>`, because two workspaces may both have a ZIR.
+    A person's reply needs no free one (``passes``), and takes one all the same."""
 
-    def __init__(self, args, busy):
+    def __init__(self, args, busy, parallel):
         self.total, self.per_project = args.max_running, args.max_per_project
         self.taken = Counter(project_key(ref) for ref in busy)
+        self.parallel = parallel
 
     def take(self, ref):
         self.taken[project_key(ref)] += 1
+
+    def passes(self, entries):
+        """Whether a turn that acts on ``entries`` of pending.json runs with every slot taken: a person
+        wrote or answered. Not where one session at a time keeps two out of the same folder."""
+        return self.parallel and any(e.get(REPLY) for e in entries)
+
+    def held_from(self, ref, entries):
+        """``held_by``, for a turn that acts on ``entries``."""
+        return None if self.passes(entries) else self.held_by(ref)
 
     def held_by(self, ref):
         """The limit that keeps ``ref`` from a slot, or None. The one of its project when both do. Slots
@@ -2404,6 +2429,22 @@ def share_slots(refs, slots, needs_none=lambda ref: False):
             run.append(ref)
             slots.take(ref)
     return run, queued
+
+
+def share_turn_slots(slots, busy, saved, wakes, pending, retries, judge):
+    """The slots of the turns that go on with work: the ``saved`` turns first, then the ``wakes``, then
+    the answers without a claim, which ``judge`` rules on. A person's reply takes its slot before all
+    of them, so that what must wait for one sees it taken. Returns (saved that run, queued), (wakes that
+    run, queued) and the verdicts of ``judge``."""
+    replied = {ref for ref in wakes if slots.passes(pending[ref])}
+    for ref in replied - busy:
+        slots.take(ref)
+    replies_first = judge() if slots.parallel else None
+    # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
+    again = share_slots(saved, slots, lambda ref: ref in busy or not (
+        retries[ref][0].get("claimed") or retries[ref][0].get("answer")))
+    woken = share_slots(wakes, slots, lambda ref: ref in busy or ref in replied)
+    return again, woken, judge() if replies_first is None else replies_first
 
 
 def per_project_text(before, limit):
@@ -2569,17 +2610,6 @@ def one_pass(args, board, harness, dry=False):
     failed = settle_failed(args, board, first, live, dry, now)
     waiting = [ref for ref in waiting if ref not in retries and ref not in failed]  # a saved turn runs first
     waiting.sort(key=asking)  # one that cannot start leaves its slot to the next
-    slots = Slots(args, busy)
-    # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
-    ready = sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k))
-    again, queued_again = share_slots([] if hold else ready, slots, lambda ref: ref in busy or not (
-        retries[ref][0].get("claimed") or retries[ref][0].get("answer")))
-    # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it, or
-    # went into it above). One that only watches workers already holds a slot; the gateway queues the
-    # prompt if a turn runs.
-    to_wake = [k for k in sorted(claimed) if k in pending and k not in {*live, *on_way, *retries} and not asking(k)
-               and k not in lapsed]  # it would be told it holds the claim: its events wait
-    woken, queued_wakes = share_slots([] if hold else to_wake, slots, lambda ref: ref in busy)
 
     def turn_waits(ref, starts):
         """Why a turn that acts on a mention or an answer cannot start yet, or None. ``starts``: the
@@ -2598,7 +2628,16 @@ def one_pass(args, board, harness, dry=False):
 
     mine = {issue_ref(i["workspace"], i["key"]): i for i in assigned}
     unsent = {k: v for k, v in answers.items() if k not in on_way}
-    verdicts = judge_answers(args, board, issues, mine, unsent, answer_waits, slots, dry, now)
+    # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it, or
+    # went into it above). One that only watches workers already holds a slot; the gateway queues the
+    # prompt if a turn runs.
+    to_wake = [k for k in sorted(claimed) if k in pending and k not in {*live, *on_way, *retries} and not asking(k)
+               and k not in lapsed]  # it would be told it holds the claim: its events wait
+    ready = sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k))
+    slots = Slots(args, busy, harness.parallel_safe)
+    judge = functools.partial(judge_answers, args, board, issues, mine, unsent, answer_waits, slots, dry, now)
+    (again, queued_again), (woken, queued_wakes), verdicts = share_turn_slots(
+        slots, busy, [] if hold else ready, [] if hold else to_wake, pending, retries, judge)
     quiet = quiet_sessions(args, issues, claimed, live, idle, seen, dry, now)
     stops = judge_all_stopped(args, board, issues, claimed, quiet, seen, slots, dry, now)
     to_act = [ref for ref, (verdict, _, _) in verdicts.items() if verdict == "wake"]
