@@ -23,7 +23,7 @@ ZIRKULAR_TOKEN=<token>
 {"projects": {"ACME": "/full/path/of/the/folder"}}
 ```
 
-They run one session at a time, because the sessions of a project share its folder. `"parallel": true` changes that; with `--max-per-project 1` the work on two issues of one project still does not run together (an answer to a mention can).
+They run one session at a time, because the sessions of a project share its folder. `"parallel": true` changes that; with `--max-per-project 1` the work on two issues of one project still does not run together (an answer to a mention can, and so can the wake by [a person's reply](#how-it-works)).
 `"args": ["..."]` adds arguments to every turn. [The adapter notes](adapters/README.md) say more about each one.
 
 ### Hermes
@@ -132,7 +132,9 @@ Each issue is claimed first (session `hermes:SLUG/KEY`, where `SLUG` is the work
 While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn [go into it](#steer) when the harness can do that (Hermes can); else they wait for it to end.
 A pass renews such a claim once it has less than half of its 24 h left (each renewal is an event on the issue), and takes back one that lapsed, so an answer days later still wakes the session. That holds for every issue that is in no `--status` and not Done, Canceled or in Backlog, paused ones too. In a `--status` (Todo) a lapsed claim starts the issue again. A renewal that fails is logged; if the claim had lapsed, the events wait.
 `--max-running N` (default 2) counts sessions on a turn plus sessions with a live background process that will notify them, in all projects together.
-**To work on more things at once**, raise it: `zk-auto install --profile NAME --max-running 4`. Add `--max-per-project N` only so that one project does not take every slot: `--max-running 4 --max-per-project 1` is 4 in total and 1 in each project, so with one project just 1 runs. A session needs a free slot in both; while a project is full, the next issue of another one starts. `status` and the log say which limit holds an issue.
+A person's reply needs no free slot, under `--max-running` or `--max-per-project`: when what wakes a session holds a comment, a reply or an answered request from a person (not an agent), it runs on the next pass, also among other events. So does an [answer without a claim](#nobody-waits). The session then counts, so the number of sessions can pass the limit, and nothing that must wait for a slot starts until it is under the limit again. These still wait: new starts, saved turns, events by agents only, status, pause, description and other changes, and a session that [stopped half way](#nobody-waits). A reply does not pass a usage limit wait or a session that waits on a harness approval. On a harness that runs [one session at a time](#harness-adapters) it waits like the rest.
+
+**To work on more things at once**, raise it: `zk-auto install --profile NAME --max-running 4`. Add `--max-per-project N` only so that one project does not take every slot: `--max-running 4 --max-per-project 1` is 4 in total and 1 in each project, so with one project just 1 runs. A session needs a free slot in both (but see a person's reply, above); while a project is full, the next issue of another one starts. `status` and the log say which limit holds an issue.
 `status` and `once` run by hand need the same `--harness` or `--harness-cmd` as `install`: without it they look at Hermes.
 `install` keeps the limits it was given in `zk-auto-limits.json` in the profile's home, for the service, `once` and `status`; a flag beats the file. Installing again without them goes back to the default. `uninstall` leaves the file.
 An issue in Done has its session archived once it is quiet.
@@ -177,7 +179,7 @@ A session counts as running as long as its detached `zk-auto _run` holds the loc
 At the end of each pass, zk-auto reports on the open issues of the agent. The board marks them on cards and lists, and the open issue says since when and why.
 
 - **Working**: a turn runs, or background work holds a slot.
-- **Queued**: a start, a wake, an answer or a saved turn waits for a free slot. The reason names the limit: "Project limit: 2 sessions at once" is `--max-per-project`, "Agent limit: 3 sessions at once" is `--max-running`.
+- **Queued**: a start, a wake, an answer or a saved turn waits for a free slot (a [person's reply](#how-it-works) does not). The reason names the limit: "Project limit: 2 sessions at once" is `--max-per-project`, "Agent limit: 3 sessions at once" is `--max-running`.
 - Nothing: the session waits for a person, stopped, or waits on a usage limit. If it holds the claim, the ring around the avatar says so.
 
 When a turn ends and leaves nothing running, its own process takes the mark away at once. A report runs out by itself after 300 seconds (two and a half passes when `--interval` is longer than 120), so a watcher that stops leaves no mark behind. `activity.json` in the state folder lists the issues that the last pass reported, and a pass clears only those: it leaves alone what another harness of the same agent reports. The end of a zk-auto turn does not: it clears the mark of that one issue, whoever reported it. `status` reports nothing, and with an older server, which has no such reports, zk-auto works as before. Without zk-auto, your harness can send the same reports: see "Activity" in `<board>/llms.txt`.
@@ -227,7 +229,7 @@ A comment by someone else that mentions the agent, or replies to one of its comm
 **An answer on an issue without a claim.** The agent asked, lost the claim (for example it closed the issue and reopened it), and a person answered.
 
 - A chat may wait for that answer itself. So zk-auto acts only when the agent did nothing on the issue in the 5 minutes after it, and never when this agent holds a claim for another session.
-- It then resumes the issue's session, or starts one. It makes no claim. The turn takes a slot like a wake.
+- It then resumes the issue's session, or starts one. It makes no claim. The turn takes a slot like a wake: it is a person's reply, so it needs no free one.
 - Not on an issue that is Done, Canceled or not assigned to this agent. A paused one waits until it is resumed. In Backlog the answer arrives, and the prompt says that it is no permission to start.
 
 `status` shows both: `stopped half way: would wake it`, `waits 5 minutes`, `told`, `an answer without a claim ...: would wake it`.
@@ -292,7 +294,7 @@ What the harness is. Called once when zk-auto starts, and by `install`: fail her
 - `claim_prefix`: claims are `<claim_prefix>:SLUG/KEY` (`<claim_prefix>:KEY` from before workspaces). Do not change it later, or zk-auto no longer knows its own claims.
 - `home` (optional): the profile's folder. Without it, `~/.config/zk-auto/NAME/` (`$XDG_CONFIG_HOME` counts).
 - `env_file` (optional): the file with `ZIRKULAR_URL` and `ZIRKULAR_TOKEN`. Without it, `.env` in the home.
-- `parallel_safe`: `false` when two sessions would get in each other's way, for example in one shared folder. Then `--max-running` is 1, and a mention answer waits until no other turn runs.
+- `parallel_safe`: `false` when two sessions would get in each other's way, for example in one shared folder. Then `--max-running` is 1, a person's reply waits for that slot too, and a mention answer waits until no other turn runs.
 - `can_archive`: `false` when sessions cannot be archived. Then `archive` is never called, and the sessions of Done issues stay.
 - `background_wakes` (optional): `false` when background work does not open a new turn after the turn ends. The start prompt then tells the session to finish long work inside the turn. Without it, `true`.
 - `projects` (optional): the Zirkular project keys the harness can run. zk-auto never claims, starts or answers an issue of another project, and logs that once. Without it, every project.
@@ -492,7 +494,7 @@ What zk-auto does next depends on the model of the session. A model is **routed*
 - The issue keeps its claim. zk-auto comments once: `Usage limit reached (resets HH:MM). zk-auto keeps the claim and runs this turn again then.` With no reset time known: `... and tries again in 15 min.` A retry that hits the limit again posts nothing.
 - zk-auto adds one minute to a reset time it was given, so the first retry does not meet a provider whose reset lags. The comment shows the provider's time. With no reset time the wait is 15 min, then 30, 60, then 120 min each time.
 - The whole profile waits. Until the wait ends zk-auto starts nothing, wakes nothing, answers no mention and sends nothing into a running turn, because those turns would hit the same limit. It still reads the feed (events pile up in each issue's `pending.json`), archives Done sessions and renews claims as above, that of a saved turn also in Todo, so a limit that lasts days never lets a claim lapse.
-- The prompt of the turn is saved as `SLUG/KEY/retry-prompt.md`, with `SLUG/KEY/retry.json`. When the wait ends, the first pass runs that turn again before any wake or new start. It takes a slot like a wake, resumes the same session (or starts it, if the first turn never got one) and adds a digest of the events that came in meanwhile. If it hits the limit again, the wait is extended.
+- The prompt of the turn is saved as `SLUG/KEY/retry-prompt.md`, with `SLUG/KEY/retry.json`. When the wait ends, the first pass runs that turn again before any wake or new start. It takes a slot like a wake (a person's reply to another issue takes one before it; one to its own issue waits with it), resumes the same session (or starts it, if the first turn never got one) and adds a digest of the events that came in meanwhile. If it hits the limit again, the wait is extended.
 - A turn that only answers a mention (no claim) waits the same way, with no claim and no slot. Its mention is answered after the wait.
 - A paused issue keeps its retry until it is resumed. An issue moved to Done, Canceled or Backlog, or one that no longer holds this session's claim, loses it, with one log line. The profile wait still lasts until its time.
 - `limit.json` in the state dir holds the wait (`until`, `reason`, `attempt`, `key`, who was told). It survives a watcher restart. It goes away once the retried turns ended without a new limit.

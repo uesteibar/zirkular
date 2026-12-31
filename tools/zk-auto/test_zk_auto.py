@@ -1236,7 +1236,7 @@ class WakeTests(ZkAutoCase):
     def test_a_wake_waits_for_a_free_slot(self):
         self.board.add_issue("ZIR-3", status="in_progress", claim=self.claim("ZIR-3"))
         self.live_run("ZIR-3")  # takes the only slot
-        self.board.add_event("ZIR-2", "comment.created", body="One more thing")
+        self.board.add_event("ZIR-2", "comment.created", actor=AGENT, body="One more thing")
         status = self.zk("status", "--profile", PROFILE, "--max-running", "1")
         self.assertIn(f"queued wake {named('ZIR-2')}:", status.stdout)
         run = self.once("--max-running", "1")
@@ -4817,9 +4817,16 @@ class UnclaimedAnswerTests(NobodyWaitsCase):
         self.assertEqual(len(self.later().pids), 1)  # the mention turn did nothing on the issue
         self.assertIn("answered request r_1", self.prompts()[1])
 
-    def test_it_takes_a_slot_and_waits_for_one(self):
+    def test_it_takes_a_slot_and_on_a_harness_that_runs_one_session_at_a_time_waits_for_one(self):
         go = self.root / "go"
         self.adapter(f"""
+_describe = describe
+
+
+def describe(call):
+    return {{**_describe(call), "parallel_safe": False}}
+
+
 def turn(call, sid):
     while not Path({str(go)!r}).exists() and Path({str(self.root)!r}).exists():
         time.sleep(0.02)
@@ -4951,14 +4958,11 @@ class ProjectLimitTests(NobodyWaitsCase):
         self.assertRegex(said, rf"queued \(global limit\) +{named('OPS-1')} ")
         self.assertRegex(said, rf"queued \(zirkular/BLD project limit\) +{named('BLD-2')} ")
 
-    def test_wakes_answers_and_sessions_that_stopped_wait_for_their_project(self):
+    def test_wakes_and_sessions_that_stopped_wait_for_their_project(self):
         self.held_issue("ZIR-9", background=True)
         self.held_issue("ZIR-1")
         self.once()  # the first pass only records the end of the feed
-        self.board.add_event("ZIR-1", "comment.created", body="Use the second quote")
-        self.board.add_issue("ZIR-2", status="in_progress")
-        self.board.ask("ZIR-2", "r_1")
-        self.board.answer("ZIR-2", "r_1")
+        self.board.add_event("ZIR-1", "comment.created", actor=AGENT, body="Use the second quote")
         self.held_issue("ZIR-3")
         self.board.issues["ZIR-3"]["claim"]["expires_at"] = (time.time() + 80000) * 1000
         (self.state_dir / "ZIR-3").mkdir(parents=True)
@@ -4969,14 +4973,12 @@ class ProjectLimitTests(NobodyWaitsCase):
         self.shift(self.state_dir / "ZIR-3" / "stopped.json", "quiet")
         run = self.once(*self.FOUR)
         self.assertEqual(run.pids, [])
-        self.assertIn(f"(zirkular/ZIR project limit 1): answer {named('ZIR-2')}, wake {named('ZIR-1')}, "
-                      f"wake {named('ZIR-3')}\n", run.stdout)
+        self.assertIn(f"(zirkular/ZIR project limit 1): wake {named('ZIR-1')}, wake {named('ZIR-3')}\n", run.stdout)
         said = self.status(*self.FOUR)
         held = "(zirkular/ZIR project limit)"
         self.assertIn(f"queued wake {held} {named('ZIR-1')}:", said)
-        self.assertIn(f"an answer without a claim {named('ZIR-2')} (by Alex): waits for a free slot {held}", said)
         self.assertIn(f"stopped half way: waits for a free slot {held}", said)
-        self.assertEqual(len(self.once("--max-running", "4").pids), 3)  # the project's limit alone held them
+        self.assertEqual(len(self.once("--max-running", "4").pids), 2)  # the project's limit alone held them
 
     def test_a_saved_turn_waits_for_its_project_and_goes_before_a_wake_and_a_start(self):
         self.adapter("""
@@ -4995,7 +4997,7 @@ def turn(call, sid):
         self.assertIn(f"(zirkular/ZIR project limit 1): retry {named('ZIR-1')}\n", run.stdout)
         self.assertIn(f"retry {named('ZIR-1')}: queued (zirkular/ZIR project limit)", self.status(*self.FOUR))
         self.held_issue("ZIR-9")  # its background work ended, and somebody writes there
-        self.board.add_event("ZIR-9", "comment.created", body="Hi")
+        self.board.add_event("ZIR-9", "comment.created", actor=AGENT, body="Hi")
         self.board.add_issue("ZIR-2")
         self.assertEqual(len(self.settle(self.once(*self.FOUR)).pids), 1)
         self.assertEqual(self.calls("run")[-1]["key"], "ZIR-1")
@@ -5028,6 +5030,165 @@ def turn(call, sid):
         run = self.zk("install", "--profile", PROFILE, "--max-per-project", "0")
         self.assertEqual(run.returncode, 2)
         self.assertIn("write 1 or more", run.stderr)
+
+
+class ReplyTests(NobodyWaitsCase):
+    """A person's reply wakes a sleeping session when every slot is taken."""
+
+    ONE = ("--max-running", "1")
+
+    def setUp(self):
+        super().setUp()
+        self.held_issue("ZIR-9", background=True)  # its work in the background holds the only slot
+        self.held_issue("ZIR-1")  # it asked a person and ended its turn
+        self.once()  # the first pass only records the end of the feed
+
+    def woken(self, *extra):
+        """One pass with limit 1: the keys of the issues whose turn it ran."""
+        before = len(self.calls("run"))
+        self.settle(self.once(*(extra or self.ONE)))
+        return [call["key"] for call in self.calls("run")[before:]]
+
+    def turns_that_stay(self):
+        """Turns run until the file that this returns is there."""
+        go = self.root / "go"
+        self.adapter(f"""
+def turn(call, sid):
+    while not Path({str(go)!r}).exists() and Path({str(self.root)!r}).exists():
+        time.sleep(0.02)
+    return {{"outcome": "ended"}}
+""")
+        return go
+
+    def comment(self, key="ZIR-1", actor=HUMAN, **more):
+        self.board.add_event(key, "comment.created", actor=actor, **{"body": "The grey ones", **more})
+
+    def test_what_a_person_writes_or_answers_passes_the_limit(self):
+        status_change = {"status": {"from": "in_progress", "to": "in_review"}}
+        cases = {
+            "a comment": [("comment.created", HUMAN, {"body": "The grey ones"})],
+            "a reply": [("comment.created", OTHER, {"body": "Yes", "reply_to": "c_1", "reply_to_author": ME})],
+            "an answer": [("request.answered", HUMAN, {"id": "r_1", "words": "The grey ones"})],
+            "among other events": [("issue.updated", HUMAN, status_change),
+                                   ("comment.created", AGENT, {"body": "Noted"}),
+                                   ("comment.created", HUMAN, {"body": "Go on"})],
+        }
+        for name, events in cases.items():
+            with self.subTest(name):
+                for kind, actor, payload in events:
+                    self.board.add_event("ZIR-1", kind, actor=actor, **payload)
+                said = self.status(*self.ONE)
+                self.assertIn(f"would wake {named('ZIR-1')}:", said)
+                self.assertNotIn("queued", said)
+                self.assertEqual(self.woken(), ["ZIR-1"])
+
+    def test_everything_else_waits_for_a_slot(self):
+        cases = {
+            "an agent's comment": ("comment.created", AGENT, {"body": "@me look", "mentions": [ME]}),
+            "a status change": ("issue.updated", HUMAN, {"status": {"from": "in_progress", "to": "in_review"}}),
+            "a new description": ("issue.text_settled", HUMAN, {"field": "description", "owners": [ME]}),
+            "a pause": ("issue.paused", HUMAN, {}),
+            "a resume": ("issue.resumed", HUMAN, {}),
+        }
+        for name, (kind, actor, payload) in cases.items():
+            with self.subTest(name):
+                self.board.add_event("ZIR-1", kind, actor=actor, **payload)
+                self.assertIn(f"queued wake {named('ZIR-1')}:", self.status(*self.ONE))
+                run = self.once(*self.ONE)
+                self.assertEqual(run.pids, [], run.stdout)
+                self.assertEqual(self.board.activity["ZIR-1"]["state"], "queued")
+                (self.state_dir / "ZIR-1" / "pending.json").unlink()
+
+    def test_it_passes_the_limit_of_its_project(self):
+        self.comment()
+        self.assertEqual(self.woken("--max-running", "4", "--max-per-project", "1"), ["ZIR-1"])
+
+    def test_the_woken_session_counts_so_the_others_wait_until_the_count_is_under_the_limit(self):
+        go = self.turns_that_stay()
+        self.comment()
+        self.assertEqual(len(self.once(*self.ONE).pids), 1)
+        self.assertEqual(self.board.activity["ZIR-1"]["state"], "working")
+        # The turn's own process puts the session's link on the claim: `status` below must not race that write.
+        self.assertTrue(wait_for(lambda: any("url" in c["body"] for c in self.board.calls("POST", "/claim"))))
+        self.held_issue("ZIR-3")
+        self.comment("ZIR-3", actor=AGENT)
+        self.board.add_issue("ZIR-2")
+        self.assertIn("busy 2/1", self.status(*self.ONE))
+        self.assertEqual(self.once(*self.ONE).pids, [])
+        self.held_issue("ZIR-9")  # its background work ended: 1 of 1 still runs
+        self.assertEqual(self.once(*self.ONE).pids, [])
+        go.touch()
+        self.settle(None)
+        self.assertEqual(self.woken(), ["ZIR-3"])
+
+    def test_it_takes_the_free_slot_before_what_has_to_wait_for_one(self):
+        self.held_issue("ZIR-9")  # the slot is free
+        self.held_issue("ZIR-2")
+        self.comment("ZIR-1", actor=AGENT)  # first by name
+        self.comment("ZIR-2")
+        self.assertEqual(self.woken(), ["ZIR-2"])
+
+    def test_an_answer_on_an_issue_without_a_claim_passes_the_limit_and_counts(self):
+        self.board.add_issue("ZIR-2", status="in_progress")
+        self.board.ask("ZIR-2", "r_1")
+        self.board.answer("ZIR-2", "r_1")
+        limits = ("--max-running", "1", "--max-per-project", "1")
+        self.assertEqual(self.woken(*limits), [])  # the agent has 5 minutes to read it itself
+        self.five_minutes()
+        self.assertIn(f"an answer without a claim {named('ZIR-2')} (by Alex): would wake it", self.status(*limits))
+        self.held_issue("ZIR-9")  # the slot is free
+        self.comment("ZIR-1", actor=AGENT)
+        self.assertEqual(self.woken(*limits), ["ZIR-2"])
+
+    def test_a_saved_turn_waits_behind_a_reply(self):
+        self.adapter("""
+def turn(call, sid):
+    return {"outcome": "usage_limit"}
+""")
+        self.board.add_issue("ZIR-2")
+        self.settle(self.once("--max-running", "2"))
+        self.adapter()
+        self.shift(self.state_dir / "limit.json", "until", 3600)
+        self.held_issue("ZIR-9")  # the slot is free
+        self.comment()
+        self.assertEqual(self.woken(), ["ZIR-1"])
+
+    def test_a_saved_turn_of_the_same_issue_still_waits_for_a_slot(self):
+        self.adapter("""
+def turn(call, sid):
+    return {"outcome": "usage_limit"}
+""")
+        self.comment()
+        self.settle(self.once(*self.ONE))  # the reply's own turn hits the limit
+        self.adapter()
+        self.shift(self.state_dir / "limit.json", "until", 3600)
+        self.comment()
+        self.assertEqual(self.once(*self.ONE).pids, [])
+        self.assertIn(f"retry {named('ZIR-1')}: queued", self.status(*self.ONE))
+
+    def test_it_does_not_pass_a_usage_limit_or_a_session_that_waits_on_an_approval(self):
+        self.comment()
+        limit = self.state_dir / "limit.json"
+        limit.write_text(json.dumps({"until": time.time() + 3600, "attempt": 1}))
+        self.assertIn(f"held wake (usage limit) {named('ZIR-1')}:", self.status(*self.ONE))
+        self.assertEqual(self.woken(), [])
+        limit.unlink()
+        self.toy_session("ZIR-1", asking=True)
+        self.assertEqual(self.woken(), [])
+
+    def test_on_a_harness_that_runs_one_session_at_a_time_it_waits(self):
+        self.adapter("_describe = describe\n\n\ndef describe(call):\n"
+                     "    return {**_describe(call), 'parallel_safe': False}\n")
+        self.comment()
+        self.board.add_issue("ZIR-2", status="in_progress")
+        self.board.ask("ZIR-2", "r_1")
+        self.board.answer("ZIR-2", "r_1")
+        self.assertEqual(self.woken(), [])
+        self.five_minutes()
+        said = self.status(*self.ONE)
+        self.assertIn(f"queued wake {named('ZIR-1')}:", said)
+        self.assertIn(f"an answer without a claim {named('ZIR-2')} (by Alex): waits for a free slot", said)
+        self.assertEqual(self.woken(), [])
 
 
 class ActivityTests(NobodyWaitsCase):
