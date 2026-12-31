@@ -14,6 +14,11 @@ Asking: a turn that needs a person (an OK for a protected file) makes the one-sh
 the turn goes on in the gateway. Such a session is `asking` while state.db holds an open one-shot turn
 of it.
 
+Steering: `steer` gives a text to the turn that runs in a session, through the gateway, and never starts
+one. It needs Hermes' own Python, so _hermes_steer.py runs under `hermes --run-module`. The gateway
+takes a text before the model reads it, and drops it when the turn ends first, so only state.db's
+transcript says `delivered`.
+
 Projects: one Hermes project per Zirkular project, matched by name (case and punctuation do not
 matter; "Building Admin" matches `building-admin`). A missing one is created on the first issue, with
 its own empty folder <profile home>/zk-projects/<slug>, because Hermes attaches a session to a project
@@ -42,13 +47,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 CONTRACT = 1
-VERBS = ("describe", "sessions", "run", "archive", "where")
+VERBS = ("describe", "sessions", "run", "archive", "where", "steer")
 EXIT_FAILED, EXIT_UNSUPPORTED = 1, 2
 EXE_VAR = "ZK_AUTO_HERMES"
 PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project created here
 PROJECT_LOCK = Path("cache", "zk-auto", "projects.lock")  # in the profile home: the projects are the profile's
 PS_SECONDS = 10
 DRAIN_SECONDS = 10  # what `hermes chat` leaves running can go on printing on its stdout
+STEER_HELPER = Path(__file__).resolve().parent / "_hermes_steer.py"
+STEER_SECONDS = 30  # the helper gives up after 15 s; this also covers the start of Hermes
+STEERED = ("redirected", "queued", "sending")  # the text may be in the turn: only the transcript says
+OPEN_ADMISSION = "status IN ('queued','started')"
 EXIT_DETACHED = 3  # `hermes chat` left without the answer: the turn needs a person, or could not be sent
 
 # Hermes words a usage limit in free text (agent/turn_failure_copy.py); stream-json carries no
@@ -169,7 +178,7 @@ class Hermes:
     # -- verbs --
     def describe(self, call):
         return {"name": "Hermes", "claim_prefix": "hermes", "home": str(self.home()),
-                "parallel_safe": True, "can_archive": True}
+                "parallel_safe": True, "can_archive": True, "steers": True}
 
     def sessions(self, call):
         titles = call.get("titles")
@@ -183,6 +192,50 @@ class Hermes:
              **({} if sid in watching - owners else {"background": sid in owners})}
             for sid, title, started, cwd in self._rows("COALESCE(archived, 0) = 0 AND title IS NOT NULL")
             if (title in titles if titles is not None else shape.fullmatch(title))]}
+
+    def steer(self, call):
+        """Give the text to the turn that runs in the session, or say what became of an earlier one
+        (its receipt)."""
+        sid = call["session"]["id"]
+        if "receipt" in call:
+            return self._delivery(call["receipt"])
+        turn = self._query("SELECT admission_id FROM session_admissions WHERE target_session_id = ? "
+                           "AND status = 'started' ORDER BY seq DESC LIMIT 1", sid)
+        last = self._query("SELECT COALESCE(MAX(id), 0) FROM messages")
+        if not turn or not last:  # an idle session is not resumed for nothing
+            return {"delivered": False}
+        receipt = {"turn": turn[0][0], "after": last[0][0], "text": call["prompt"].strip()}
+        status, error = self._redirect(sid, receipt["text"])
+        if status not in STEERED:
+            say(f"{call['title']}: Hermes did not take the text into the running turn: {status or error}")
+            return {"delivered": False}
+        return self._delivery(receipt)
+
+    def _delivery(self, receipt):
+        """Delivered when the transcript holds the text. The turn is looked at first: what it writes as
+        it ends is then not missed. The session id is not asked: a turn can move to another one."""
+        turn_is_open = self._query(f"SELECT 1 FROM session_admissions WHERE admission_id = ? AND {OPEN_ADMISSION}",
+                                   receipt["turn"])
+        if self._query("SELECT 1 FROM messages WHERE id > ? AND role = 'user' AND instr(content, ?) > 0 LIMIT 1",
+                       receipt["after"], receipt["text"]):
+            return {"delivered": True}
+        return {"delivered": False, **({"receipt": receipt} if turn_is_open else {})}
+
+    def _redirect(self, sid, text):
+        """(the last status of _hermes_steer.py, the last line it wrote on stderr)."""
+        # cProfile is the way to run a file with `--run-module`: every kind of Hermes launcher has that.
+        child = subprocess.Popen([self.exe, "--run-module", "cProfile", "-o", os.devnull, str(STEER_HELPER)],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 encoding="utf-8", errors="replace",
+                                 env={**os.environ, "HERMES_HOME": str(self.home())})
+        try:
+            out, err = child.communicate(json.dumps({"session": sid, "text": text}), timeout=STEER_SECONDS)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            out, err = child.communicate()
+        said = [json.loads(line).get("status") for line in out.splitlines() if line.startswith('{"status"')]
+        errors = err.strip().splitlines()
+        return (said[-1] if said else None), (errors[-1][:300] if errors else f"exit {child.returncode}")
 
     def run(self, call):
         """One `hermes chat` turn. Its raw stream goes to stderr, so to harness.log."""
@@ -289,14 +342,14 @@ class Hermes:
         """Ids of the sessions with a one-shot turn (only those are `finite`) that has not ended."""
         # Hermes' private schema, not a contract: if the table changes, no session asks.
         return {sid for sid, in self._query(
-            "SELECT target_session_id FROM session_admissions WHERE status IN ('queued', 'started') "
+            f"SELECT target_session_id FROM session_admissions WHERE {OPEN_ADMISSION} "
             "AND json_extract(payload_json, '$.finite') = 1")}
 
     def _own_turns(self):
         """Ids of the sessions with an open turn that is not a one-shot: the gateway started it, when
         background work ended, or a person who writes in the session. Same table, same warning."""
         return {sid for sid, in self._query(
-            "SELECT target_session_id FROM session_admissions WHERE status IN ('queued', 'started') "
+            f"SELECT target_session_id FROM session_admissions WHERE {OPEN_ADMISSION} "
             "AND json_extract(payload_json, '$.finite') IS NOT 1")}
 
     def _subagent_parents(self):

@@ -40,6 +40,13 @@ if argv[:1] == ["app-server"] and rules:
         if "id" in message:
             print(json.dumps({{"id": message["id"], "result": {{}}}}), flush=True)
     sys.exit()
+if argv[:2] == ["--run-module", "cProfile"] and (here / "modules").exists():  # Hermes runs a file in its own Python
+    log({{"argv": argv, "home": os.environ.get("HERMES_HOME")}})
+    sys.path.insert(0, str(here / "modules"))
+    import runpy
+    sys.argv = argv[4:]
+    runpy.run_path(argv[4], run_name="__main__")
+    sys.exit()
 stdin = "" if sys.stdin.isatty() else sys.stdin.read()
 log({{"argv": argv, "cwd": os.getcwd(), "stdin": stdin,
      "env": {{k: v for k, v in os.environ.items() if k.startswith(("BASH_", "CLAUDE_"))}}}})
@@ -884,6 +891,63 @@ class T3CodeTests(AdapterCase):
         self.assertIn("harness.json", line)
 
 
+# The parts of Hermes that the helper of `steer` imports. gateway.json says how its gateway behaves.
+FAKE_HERMES_MODULES = {
+    "hermes_constants.py": """
+import os
+from pathlib import Path
+
+
+def get_hermes_home():
+    return Path(os.environ["HERMES_HOME"])
+""",
+    "hermes_cli/__init__.py": "",
+    "hermes_cli/gateway_runtime.py": """
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+GATEWAY = Path(__file__).resolve().parents[2] / "gateway.json"
+
+
+def discover_gateway_endpoint(home):
+    state = json.loads(GATEWAY.read_text())["state"]
+    return SimpleNamespace(state=state, endpoint="the-endpoint" if state == "ready" else None)
+""",
+    "hermes_cli/gateway_client.py": """
+import contextlib, json, os, sqlite3
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Client:
+    async def rpc(self, method, **params):
+        with open(ROOT / "rpc.jsonl", "a") as f:
+            f.write(json.dumps({"method": method, **params}) + "\\n")
+        gateway = json.loads((ROOT / "gateway.json").read_text())
+        if method == "session.resume":
+            return {"running": True, "execution_generation": 7, "prompts": [], **gateway.get("session", {})}
+        if gateway["status"] == "lost":
+            raise ConnectionError("the gateway hung up")
+        if "row" in gateway:  # what the turn writes when its model reads the text
+            con = sqlite3.connect(Path(os.environ["HERMES_HOME"]) / "state.db")
+            with con:
+                con.execute("INSERT INTO messages (role, content) VALUES ('user', ?)",
+                            (gateway["row"].replace("TEXT", params["text"]),))
+            con.close()
+        return {"status": gateway["status"]}
+
+
+@contextlib.asynccontextmanager
+async def connect_gateway(endpoint):
+    assert endpoint == "the-endpoint"  # never one that it would have to start
+    yield Client()
+""",
+}
+MARKED = "[a message from the user]\nTEXT\n[/a message from the user]"  # how a steer is written down
+
+
 class HermesTests(AdapterCase):
     """Hermes has no list of sessions: the adapter reads the profile's state.db, also for the turns that
     a one-shot client left open in the gateway (`session_admissions`, Hermes' private schema)."""
@@ -914,6 +978,108 @@ class HermesTests(AdapterCase):
         self.sql("CREATE TABLE IF NOT EXISTS session_admissions (target_session_id TEXT, status TEXT, "
                  "payload_json TEXT)")
         self.sql("INSERT INTO session_admissions VALUES (?, ?, ?)", sid, status, json.dumps(payload))
+
+    # ---- steer
+
+    def turn_runs(self, gateway_status="redirected", row="TEXT", state="ready", **session):
+        """A turn runs in the session, and a fake gateway that serves it. It writes ``row`` to the
+        transcript when it takes a text; None means that nothing has read it yet."""
+        for name, code in FAKE_HERMES_MODULES.items():
+            path = self.root / "modules" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(code)
+        gateway = {"status": gateway_status, "state": state, "session": session, **({} if row is None else {"row": row})}
+        (self.root / "gateway.json").write_text(json.dumps(gateway))
+        self.sql("CREATE TABLE messages (id INTEGER PRIMARY KEY, role TEXT, content TEXT)")
+        self.sql("INSERT INTO messages (role, content) VALUES ('user', 'New: the grey ones')")  # an older one
+        self.sql("CREATE TABLE session_admissions (seq INTEGER PRIMARY KEY, admission_id TEXT, "
+                 "target_session_id TEXT, status TEXT, payload_json TEXT)")
+        self.sql("INSERT INTO session_admissions VALUES (1, 'a1', ?, 'started', '{}')", self.SID)
+
+    def steer(self, **what):
+        done = self.adapter("steer", session={"id": self.SID, "title": "acme/ACME-1"}, title="acme/ACME-1",
+                            **(what or {"prompt": "New: the grey ones\n"}))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1]), done.stderr
+
+    def rpc(self):
+        return complete_records(self.root / "rpc.jsonl")
+
+    def turn_ends(self):
+        self.sql("UPDATE session_admissions SET status = 'terminal'")
+
+    def test_it_says_that_it_can_steer(self):
+        self.assertIs(self.answer("describe")["steers"], True)
+
+    def test_a_text_that_the_turn_wrote_down_is_delivered(self):
+        for n, (status, row) in enumerate((("redirected", "TEXT"), ("redirected", MARKED), ("queued", MARKED))):
+            with self.subTest(status=status, row=row):
+                if n:
+                    self.sql("DROP TABLE messages")
+                    self.sql("DROP TABLE session_admissions")
+                (self.root / "rpc.jsonl").unlink(missing_ok=True)
+                self.turn_runs(status, row)
+                answer, log = self.steer()
+                self.assertEqual(answer, {"delivered": True}, log)
+                self.assertEqual(self.rpc(), [
+                    {"method": "session.resume", "session_id": self.SID, "omit_messages": True},
+                    {"method": "session.redirect", "session_id": self.SID, "text": "New: the grey ones",
+                     "execution_generation": 7}])
+        self.assertEqual(self.calls("--run-module")[0]["home"], str(self.hermes_home))
+
+    def test_a_text_that_nothing_read_yet_is_on_its_way_until_the_transcript_has_it(self):
+        self.turn_runs(row=None)
+        answer, log = self.steer()
+        self.assertEqual(answer["delivered"], False, log)
+        receipt = answer["receipt"]
+        self.assertEqual(self.steer(receipt=receipt)[0], answer)
+        self.sql("INSERT INTO messages (role, content) VALUES ('user', ?)", MARKED.replace("TEXT", "New: the grey ones"))
+        self.turn_ends()
+        self.assertEqual(self.steer(receipt=receipt)[0], {"delivered": True})
+        self.assertEqual(len(self.calls("--run-module")), 1)
+
+    def test_a_text_that_the_turn_ended_without_is_not_delivered(self):
+        self.turn_runs(row=None)
+        answer, _ = self.steer()
+        self.turn_ends()
+        self.assertEqual(self.steer(receipt=answer["receipt"])[0], {"delivered": False})
+
+    def test_a_send_that_broke_off_is_on_its_way(self):
+        self.turn_runs("lost")
+        answer, log = self.steer()
+        self.assertEqual((answer["delivered"], "receipt" in answer), (False, True), log)
+
+    def test_without_a_running_turn_the_gateway_is_not_asked(self):
+        self.turn_runs()
+        self.turn_ends()
+        self.assertEqual(self.steer()[0], {"delivered": False})
+        self.assertEqual(self.calls("--run-module"), [])
+
+    def test_what_takes_no_text_gets_none_and_says_why_in_one_line(self):
+        for n, (why, how) in enumerate((
+                ("asking", {"prompts": [{"kind": "approval"}]}), ("asking", {"open_requests": [{"id": "r1"}]}),
+                ("asking", {"pending_connection": {"id": "c1"}}), ("idle", {"running": False}),
+                ("no-gateway", {"state": "stopped"}), ("rejected", {"gateway_status": "rejected", "row": None}))):
+            with self.subTest(why=why, how=how):
+                if n:
+                    self.sql("DROP TABLE messages")
+                    self.sql("DROP TABLE session_admissions")
+                (self.root / "rpc.jsonl").unlink(missing_ok=True)
+                self.turn_runs(**how)
+                answer, log = self.steer()
+                self.assertEqual(answer, {"delivered": False})
+                self.assertEqual([why in line for line in log.splitlines()], [True], log)
+                self.assertEqual(sum(c["method"] == "session.redirect" for c in self.rpc()), why == "rejected")
+
+    def test_a_hermes_that_cannot_run_a_file_delivers_nothing(self):
+        self.turn_runs()
+        for path in sorted((self.root / "modules").rglob("*"), reverse=True):
+            path.rmdir() if path.is_dir() else path.unlink()
+        (self.root / "modules").rmdir()
+        self.replay("--run-module", stderr="hermes: error: unknown argument --run-module\n", exit=2)
+        answer, log = self.steer()
+        self.assertEqual(answer, {"delivered": False})
+        self.assertIn("unknown argument --run-module", log)
 
     def chat(self, exit, **result):
         self.replay("chat", stdout=json.dumps({"type": "result", **result}) + "\n", exit=exit)
