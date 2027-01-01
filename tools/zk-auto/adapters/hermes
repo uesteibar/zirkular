@@ -8,7 +8,8 @@ background processes, so a notifying background process still opens a new turn a
 client has exited.
 
 Background: a session has it while it owns such a process or a running background subagent, and while the
-gateway runs a turn there that zk-auto did not start.
+gateway runs a turn there that zk-auto did not start. A process notifies when processes.json says so, or,
+as Hermes does not write that flag there at once, when the tool result in its owner's transcript does.
 
 Asking: a turn that needs a person (an OK for a protected file) makes the one-shot client exit 3 while
 the turn goes on in the gateway. Such a session is `asking` while state.db holds an open one-shot turn
@@ -169,6 +170,16 @@ def running(pids):
         return {pid for pid in pids if exists(pid)}
     states = (line.split() for line in ps.stdout.splitlines())
     return {int(pid) for pid, state, *_ in states if not state.startswith("Z")}
+
+
+def says_armed(content, proc):
+    """Whether this tool result is about ``proc`` and says it will notify. Only the result's own fields count:
+    the list of all processes has the others in it. Hermes may add a note after the JSON."""
+    try:
+        result = json.JSONDecoder().raw_decode(content)[0]
+    except ValueError:
+        return False
+    return isinstance(result, dict) and (result.get("session_id"), result.get("notify_on_complete")) == (proc, True)
 
 
 class Hermes:
@@ -412,23 +423,32 @@ class Hermes:
             procs = json.loads((self.home() / "processes.json").read_text())
         except (OSError, ValueError):
             return set(), set()
-        notified, watching, owned = set(), set(), {}
+        owned = {}
         for p in procs if isinstance(procs, list) else []:
-            notifies = str(p.get("notify_on_complete")).lower() == "true"
-            if not (notifies or p.get("watch_patterns") or p.get("heartbeat_seconds")):
-                continue
             try:
                 pid = int(p.get("pid"))
             except (ValueError, TypeError):
                 continue
-            if pid <= 0:  # to `kill` those are groups of processes
-                continue
-            owned.setdefault(pid, []).append(
-                (notified if notifies else watching, {p.get("parent_session_id"), p.get("owner_task_id")}))
+            if pid > 0:  # to `kill` the others are groups of processes
+                owned.setdefault(pid, []).append(p)
+        notified, watching = set(), set()
         for pid in running(owned) if owned else ():
-            for found, owners in owned[pid]:
-                found |= owners
+            for p in owned[pid]:
+                owners = {p.get("parent_session_id"), p.get("owner_task_id")}
+                if str(p.get("notify_on_complete")).lower() == "true":
+                    notified |= owners
+                elif p.get("watch_patterns") or p.get("heartbeat_seconds"):
+                    watching |= owners
+                elif self._armed(p.get("session_id"), p.get("parent_session_id"), p.get("owner_task_id")):
+                    notified |= owners
         return notified, watching
+
+    def _armed(self, proc, parent, task):
+        """Whether the transcript of the owner, session ``parent`` or ``task``, says that ``proc`` will notify it. Hermes sets that
+        flag after it writes processes.json, and the file keeps `false` until another process starts or ends."""
+        rows = self._query("SELECT content FROM messages WHERE session_id IN (?, ?) AND role = 'tool' "
+                           "AND instr(content, ?) > 0", parent, task, proc)
+        return any(says_armed(content, proc) for content, in rows)
 
     def _announce(self, sid):
         """The first record of a turn, with the Hermes Desktop route to the session."""

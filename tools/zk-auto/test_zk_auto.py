@@ -587,6 +587,32 @@ class ZkAutoCase(unittest.TestCase):
         self.spawned.extend(run.pids)
         return run
 
+    def shift(self, path, name, seconds=301):
+        data = json.loads(path.read_text())
+        for entry in data if isinstance(data, list) else [data]:
+            if entry.get(name):
+                entry[name] -= seconds
+        path.write_text(json.dumps(data))
+
+    def five_minutes(self):
+        for path in self.state_dir.glob("*/*/stopped.json"):
+            self.shift(path, "quiet")
+        for path in self.state_dir.glob("*/*/pending.json"):
+            self.shift(path, "seen")
+
+    def settle(self, run):
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))), "a turn still runs")
+        return run
+
+    def transcript(self, sid, content, role="tool"):
+        """A row of the session's transcript in state.db."""
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
+        con.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, "
+                    "content TEXT)")
+        con.execute("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)", (sid, role, content))
+        con.commit()
+        con.close()
+
     def hermes_calls(self):
         return complete_records(self.root / "argv.log")
 
@@ -2953,6 +2979,46 @@ class MacPythonTests(ZkAutoCase):
                 (self.bin / "xcode-select").unlink(missing_ok=True)
 
 
+def started(proc, notify=True, **more):
+    """What Hermes gives the model when a command goes to the background, as its transcript keeps it."""
+    return json.dumps({"output": "Background process started", "session_id": proc, "pid": 1, "exit_code": 0,
+                       "error": None, "notify_on_complete": notify, **more})
+
+
+class ArmedJobTests(ZkAutoCase):
+    """With a one-shot wait of 0 a turn ends while its job runs, and processes.json does not say yet that the
+    job will notify the session: Hermes sets that flag after it writes the file."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.once()  # the first pass only records the end of the feed
+        self.board.add_issue("ZIR-1", creator_id=HUMAN)
+        self.settle(self.once())
+        self.board.issues["ZIR-1"]["status"] = "in_progress"
+        (self.sid,), = self.session_rows("SELECT id FROM sessions")
+        (self.home / "processes.json").write_text(json.dumps([
+            {"session_id": "proc_job", "pid": os.getpid(), "notify_on_complete": False, "watch_patterns": [],
+             "heartbeat_seconds": 0, "parent_session_id": self.sid}]))
+
+    def status(self):
+        run = self.zk("status", "--profile", PROFILE, "--max-running", "1")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout
+
+    def test_an_armed_job_holds_a_slot_and_its_session_is_not_woken(self):
+        self.transcript(self.sid, started("proc_job"))
+        self.board.add_issue("ZIR-2")
+        self.assertNotIn("stopped half way", self.status())
+        for _ in range(2):
+            self.assertEqual(self.settle(self.once("--max-running", "1")).pids, [])
+            self.five_minutes()
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-1/claim"])
+
+    def test_a_process_that_was_not_armed_leaves_the_session_stopped_half_way(self):
+        self.assertIn("stopped half way: waits 5 minutes", self.status())
+
+
 class HermesAdapterTests(ZkAutoCase):
     """What the bundled adapter answers when it is called on its own."""
 
@@ -3010,6 +3076,33 @@ class HermesAdapterTests(ZkAutoCase):
         found = self.answer("sessions", prefix="", key_re="s-.*")["sessions"]
         self.assertEqual({s["id"]: s.get("background", "cannot tell") for s in found},
                          {"s-watch": "cannot tell", "s-beat": "cannot tell", "s-both": True, "s-server": False})
+
+    def test_a_process_without_a_flag_counts_when_the_transcript_of_its_session_says_it_was_armed(self):
+        gone = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+        gone.wait()
+        sids = ("s-armed", "s-task", "s-moved", "s-hint", "s-server", "s-silent", "s-elsewhere", "s-listed",
+                "s-quoted", "s-dead")
+        for sid in sids:
+            self.seed_session(sid, sid)
+        owner = {sid: {"parent_session_id": sid} for sid in sids}
+        owner["s-task"] = {"parent_session_id": "", "owner_task_id": "s-task"}
+        (self.home / "processes.json").write_text(json.dumps(
+            [{"session_id": f"proc_{sid}", "pid": gone.pid if sid == "s-dead" else os.getpid(),
+              "notify_on_complete": False, **owner[sid]} for sid in sids]))
+        for sid in ("s-armed", "s-task", "s-dead"):
+            self.transcript(sid, started(f"proc_{sid}"))
+        self.transcript("s-moved", json.dumps({"output": "", "status": "yielded_to_background",
+                                               "session_id": "proc_s-moved", "notify_on_complete": True}))
+        self.transcript("s-hint", started("proc_s-hint") + "\n\n[Tool loop warning: a note after the result]")
+        self.transcript("s-silent", started("proc_s-silent", notify=False))
+        self.transcript("s-armed", started("proc_s-elsewhere"))  # the row of another session
+        # `process_manage list` has every process in one result: the server is beside a job that was armed
+        self.transcript("s-listed", json.dumps({"processes": [
+            {"session_id": "proc_s-listed", "status": "running"},
+            {"session_id": "proc_gone", "notify_on_complete": True}]}))
+        self.transcript("s-quoted", started("proc_s-quoted"), role="user")
+        found = self.answer("sessions", prefix="", key_re="s-.*")["sessions"]
+        self.assertEqual({s["id"] for s in found if s["background"]}, {"s-armed", "s-task", "s-moved", "s-hint"})
 
     def test_a_turn_that_hermes_opened_itself_and_a_running_subagent_are_background_work(self):
         for sid in ("s-queued", "s-notified", "s-ours", "s-over", "s-parent", "s-crashed", "s-returned"):
@@ -4482,23 +4575,6 @@ class BackgroundWorkTests(AdapterCase):
 
 class NobodyWaitsCase(AdapterCase):
     """Time is not slept: ``five_minutes`` moves the start of each wait in the state files into the past."""
-
-    def shift(self, path, name, seconds=301):
-        data = json.loads(path.read_text())
-        for entry in data if isinstance(data, list) else [data]:
-            if entry.get(name):
-                entry[name] -= seconds
-        path.write_text(json.dumps(data))
-
-    def five_minutes(self):
-        for path in self.state_dir.glob("*/*/stopped.json"):
-            self.shift(path, "quiet")
-        for path in self.state_dir.glob("*/*/pending.json"):
-            self.shift(path, "seen")
-
-    def settle(self, run):
-        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))), "a turn still runs")
-        return run
 
     def later(self, *extra):
         """The pass that sees how things are, and the one 5 minutes after it. Returns the second."""
