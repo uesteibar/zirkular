@@ -3422,23 +3422,21 @@ class JobMemoryTests(HermesAdapterCase):
 
     def test_a_memory_that_cannot_be_used_changes_nothing(self):
         cache = self.home / "cache"
+
+        def holding(text):
+            return lambda: (self.memory.parent.mkdir(parents=True), self.memory.write_text(text))
+
         breaks = {"the folder cannot be made": lambda: cache.write_text(""),
                   "the memory cannot be read or replaced": lambda: self.memory.mkdir(parents=True),
-                  "the memory holds something else": lambda: self.memory.write_text('{"pid": 1}'),
-                  "the memory is half a file": lambda: self.memory.write_text('[{"pid": '),
-                  "its entries are not jobs": lambda: self.memory.write_text('[1, {"pid": "x"}, {"pid": 0}]')}
+                  "the memory holds something else": holding('{"pid": 1}'),
+                  "the memory is half a file": holding('[{"pid": '),
+                  "its entries are not jobs": holding('[1, {"pid": "x"}, {"pid": 0}]')}
         for case, break_it in breaks.items():
             with self.subTest(case):
+                if cache.is_file():
+                    cache.unlink()
                 shutil.rmtree(cache, ignore_errors=True)
-                cache.unlink(missing_ok=True)
-                if case != "the folder cannot be made":
-                    self.memory.parent.mkdir(parents=True)
-                    if self.memory.is_dir():
-                        self.memory.rmdir()
-                if case == "the memory cannot be read or replaced":
-                    self.memory.mkdir()
-                else:
-                    break_it()
+                break_it()
                 self.write(self.job())
                 self.assertIs(self.background(), True)
 
