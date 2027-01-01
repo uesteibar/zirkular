@@ -487,7 +487,7 @@ if __name__ == "__main__":
 
 A zk-auto turn is a one-shot `hermes chat`. When the turn has a background command that will notify it, Hermes holds the turn open for `terminal.oneshot_completion_wait_seconds`, 600 by default. During that wait the turn takes no text, and zk-auto cannot start another one: a comment or a pause waits. So `install` sets the value to 0, and says the old one. The turn then ends at once, and the result of the command arrives as a new turn in the same session.
 
-If your watcher was installed before zk-auto set this, run `install` again.
+If your watcher was installed before zk-auto set this, run `install` again with the same options (`--router`, `--harness` and the limits), or set the value with the command below.
 
 - The setting is for the whole profile. Every one-shot run of it, also a message from another bot or a script, now answers before its background job ends.
 - If you start the watcher by hand and never ran `install`, set it yourself: `hermes -p NAME config set terminal.oneshot_completion_wait_seconds 0`.
