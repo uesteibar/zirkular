@@ -1,6 +1,15 @@
 {
   "releases": [
     {
+      "version": "0.7.0",
+      "date": "2027-01-01",
+      "changes": [
+        {"title": "Who is on it, at a glance", "text": "The assignee's picture shows a claim, work in progress or a wait for a free slot."},
+        {"title": "iPhone photos show", "text": "A HEIC photo you add now shows as a picture, not as a file."}
+      ],
+      "fixes": false
+    },
+    {
       "version": "0.6.0",
       "date": "2027-01-01",
       "changes": [
