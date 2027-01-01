@@ -56,6 +56,7 @@ import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.TABULAR
 import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkColors
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlinx.coroutines.delay
 
@@ -166,7 +167,7 @@ fun WaitingMark(
 
 /**
  * Compact ~50 dp issue row matching Linear's anatomy (`f001`–`f012`), the web's phone row CSS,
- * and the ZIR-88 claim ring & pause mark.
+ * the assignee avatar with its claim ring and badge, and the pause mark.
  */
 @Composable
 fun IssueRowItem(
@@ -334,10 +335,13 @@ fun IssueRowItem(
                 ZkIcon(ZkIcons.Ban, tint = c.t3, size = 14.dp, contentDescription = "Blocked")
             }
             if (showAssignee) {
-                AssigneeAvatar(issue, view, nowMs, surface = if (highlighted) c.sel else c.bg)
+                AssigneeAvatar(issue, view, nowMs, surface = c.behindRow(highlighted))
             }
         }
     }
 }
+
+/** The colour behind a row, which the avatar's badge cuts itself out with. */
+private fun ZkColors.behindRow(highlighted: Boolean) = if (highlighted) sel else bg
 
 private class RowCoordHolder(var coords: LayoutCoordinates? = null)
