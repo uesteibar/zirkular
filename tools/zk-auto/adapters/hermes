@@ -10,6 +10,8 @@ client has exited.
 Background: a session has it while it owns such a process or a running background subagent, and while the
 gateway runs a turn there that zk-auto did not start. A process notifies when processes.json says so, or,
 as Hermes does not write that flag there at once, when the tool result in its owner's transcript does.
+Each Python process on a profile rewrites processes.json from its own table, and so drops the jobs of the
+others: the adapter remembers those it has seen, in <profile home>/cache/zk-auto/jobs.json.
 
 Asking: a turn that needs a person (an OK for a protected file) makes the one-shot client exit 3 while
 the turn goes on in the gateway. Such a session is `asking` while state.db holds an open one-shot turn
@@ -36,6 +38,7 @@ The executable is $ZK_AUTO_HERMES, else `hermes` on PATH, else ~/.local/bin/herm
 Exit codes: 0 answered, 1 Hermes could not do it, 2 unknown verb or contract version.
 """
 
+import calendar
 import fcntl
 import json
 import os
@@ -59,6 +62,10 @@ EXE_VAR = "ZK_AUTO_HERMES"
 PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project created here
 PROJECT_LOCK = Path("cache", "zk-auto", "projects.lock")  # in the profile home: the projects are the profile's
 ONE_SHOT_WAIT = "terminal.oneshot_completion_wait_seconds"  # see "Setup" above
+JOBS = Path("cache", "zk-auto", "jobs.json")  # in the profile home: the background jobs seen, see `remembered`
+JOBS_LOCK = JOBS.with_suffix(".lock")
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+SPAWN_SLACK_SECONDS = 5  # between the start of a job's process and the `started_at` that Hermes writes
 PS_SECONDS = 10
 DRAIN_SECONDS = 10  # what `hermes chat` leaves running can go on printing on its stdout
 STEER_HELPER = Path(__file__).resolve().parent / "_hermes_steer.py"
@@ -170,6 +177,76 @@ def running(pids):
         return {pid for pid in pids if exists(pid)}
     states = (line.split() for line in ps.stdout.splitlines())
     return {int(pid) for pid, state, *_ in states if not state.startswith("Z")}
+
+
+def birth(pid):
+    """[boot, start] of the process that has ``pid``, which no later one with that PID has; None when it
+    cannot be read. On Linux: the boot's id and the ticks from the boot to the start (/proc/<pid>/stat, field
+    22, which is Hermes' `host_start_time`). Without /proc (macOS): "" and the start, a Unix time, from `ps`."""
+    try:
+        stat = Path("/proc", str(pid), "stat").read_bytes()
+        return [BOOT_ID.read_text().strip(), int(stat.rsplit(b")", 1)[1].split()[19])]
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        ps = subprocess.run([shutil.which("ps") or "/bin/ps", "-o", "lstart=", "-p", str(pid)], capture_output=True,
+                            text=True, timeout=PS_SECONDS, stdin=subprocess.DEVNULL,
+                            env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"})
+        return ["", calendar.timegm(time.strptime(ps.stdout.strip(), "%a %b %d %H:%M:%S %Y"))]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def is_job_of(entry, born):
+    """Whether the process born so is shown to be the one of this entry of processes.json. Its PID may have
+    been given to another one since the job ended, before anyone looked."""
+    if entry.get("pid_scope", "host") != "host":  # a PID of a sandbox: this host's process with it is another
+        return False
+    boot, start = born
+    if boot:
+        return entry.get("host_start_time") == start
+    spawned = entry.get("started_at")  # Hermes' `host_start_time` is from psutil there: other numbers
+    return isinstance(spawned, (int, float)) and start <= spawned + SPAWN_SLACK_SECONDS
+
+
+def memo(entry, pid, born):
+    """What is remembered of an entry: enough to know its process and to classify it, and nothing that says
+    what the job does."""
+    return {"pid": pid, "born": born,
+            **{field: entry.get(field) for field in ("session_id", "parent_session_id", "owner_task_id")},
+            "notify_on_complete": str(entry.get("notify_on_complete")).lower() == "true",
+            **{field: bool(entry.get(field)) for field in ("watch_patterns", "heartbeat_seconds")}}
+
+
+def remembered(path):
+    """The jobs in the memory. A missing file, or one that holds something else, has none; one that cannot be
+    read raises OSError."""
+    try:
+        jobs = json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return []
+    return [job for job in jobs if isinstance(job, dict) and isinstance(job.get("pid"), int) and job["pid"] > 0
+            ] if isinstance(jobs, list) else []
+
+
+def recall(written, jobs):
+    """(the jobs that run, what to remember): those of ``written``, which is processes.json by PID, and those
+    of the memory ``jobs`` that it has lost. A remembered job goes with its process."""
+    pids = written.keys() | {job["pid"] for job in jobs}
+    born = {pid: birth(pid) for pid in (running(pids) if pids else ())}
+    # Where the start cannot be read, the job is kept and does not count: its PID may be another's.
+    kept = {job.get("session_id") or job["pid"]: job for job in jobs
+            if job["pid"] in born and born[job["pid"]] in (job.get("born"), None)}
+    live, listed = [], set()
+    for pid in born.keys() & written.keys():
+        for entry in written[pid]:
+            name = entry.get("session_id") or pid
+            live.append(entry)
+            listed.add(name)
+            if born[pid] and is_job_of(entry, born[pid]):
+                kept[name] = memo(entry, pid, born[pid])
+    live += [job for name, job in kept.items() if name not in listed and born[job["pid"]]]
+    return live, list(kept.values())
 
 
 def says_armed(content, proc):
@@ -416,21 +493,37 @@ class Hermes:
             return []
 
     def _process_owners(self):
-        """Ids of the sessions that own a live background process, from processes.json: those that it will
-        notify (a worker, a wait), where the gateway opens a turn when it ends, and those where one opens
-        only if it prints something or as a heartbeat (a server)."""
-        owned = self._processes()
+        """Ids of the sessions that own a live background process: those that it will notify (a worker, a
+        wait), where the gateway opens a turn when it ends, and those where one opens only if it prints
+        something or as a heartbeat (a server)."""
         notified, watching = set(), set()
-        for pid in running(owned) if owned else ():
-            for p in owned[pid]:
-                owners = {p.get("parent_session_id"), p.get("owner_task_id")}
-                if str(p.get("notify_on_complete")).lower() == "true":
-                    notified |= owners
-                elif p.get("watch_patterns") or p.get("heartbeat_seconds"):
-                    watching |= owners
-                elif self._armed(p.get("session_id"), p.get("parent_session_id"), p.get("owner_task_id")):
-                    notified |= owners
+        for p in self._live_jobs():
+            owners = {p.get("parent_session_id"), p.get("owner_task_id")}
+            if str(p.get("notify_on_complete")).lower() == "true":
+                notified |= owners
+            elif p.get("watch_patterns") or p.get("heartbeat_seconds"):
+                watching |= owners
+            elif self._armed(p.get("session_id"), p.get("parent_session_id"), p.get("owner_task_id")):
+                notified |= owners
         return notified, watching
+
+    def _live_jobs(self):
+        """The background jobs whose process runs, from processes.json and from the memory, which takes in what
+        the file holds now. While the memory cannot be used: from the file alone."""
+        memory = self.home() / JOBS
+        try:
+            memory.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.home() / JOBS_LOCK, "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                jobs = remembered(memory)
+                live, kept = recall(self._processes(), jobs)  # read under the lock: the newest is written last
+                if kept != jobs:
+                    new = memory.with_suffix(".tmp")
+                    new.write_text(json.dumps(kept))
+                    os.replace(new, memory)
+        except OSError:
+            live, _ = recall(self._processes(), [])
+        return live
 
     def _processes(self):
         """{pid: its entries} of processes.json, ended processes included; none while it cannot be read."""

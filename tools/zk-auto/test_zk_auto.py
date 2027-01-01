@@ -3018,10 +3018,20 @@ class ArmedJobTests(ZkAutoCase):
     def test_a_process_that_was_not_armed_leaves_the_session_stopped_half_way(self):
         self.assertIn("stopped half way: waits 5 minutes", self.status())
 
+    def test_a_job_that_processes_json_loses_still_keeps_its_session_from_being_woken(self):
+        self.transcript(self.sid, started("proc_job"))
+        entry, = json.loads((self.home / "processes.json").read_text())
+        (self.home / "processes.json").write_text(json.dumps(
+            [{**entry, "host_start_time": start_ticks(os.getpid()), "started_at": time.time()}]))
+        self.assertNotIn("stopped half way", self.status())
+        (self.home / "processes.json").write_text("[]")  # another Hermes process wrote its own table
+        for _ in range(2):
+            self.assertNotIn("stopped half way", self.status())
+            self.assertEqual(self.settle(self.once("--max-running", "1")).pids, [])
+            self.five_minutes()
 
-class HermesAdapterTests(ZkAutoCase):
-    """What the bundled adapter answers when it is called on its own."""
 
+class HermesAdapterCase(ZkAutoCase):
     def ask(self, verb, **call):
         return subprocess.run([sys.executable, str(HERMES_ADAPTER), verb], capture_output=True, text=True, timeout=60,
                               env=self.env, input=json.dumps({"contract": 1, "profile": PROFILE, **call}))
@@ -3030,6 +3040,10 @@ class HermesAdapterTests(ZkAutoCase):
         run = self.ask(verb, **call)
         self.assertEqual(run.returncode, 0, run.stderr)
         return json.loads(run.stdout)
+
+
+class HermesAdapterTests(HermesAdapterCase):
+    """What the bundled adapter answers when it is called on its own."""
 
     def test_an_unknown_verb_or_contract_exits_2_with_one_line(self):
         for run in (self.ask("dance"), self.ask("describe", contract=2)):
@@ -3269,6 +3283,231 @@ def _record(stream, read=json.load):
 
 json.load = _record
 """
+
+
+def start_ticks(pid):
+    """Field 22 of /proc/<pid>/stat, which Hermes writes as `host_start_time` on Linux; None without /proc."""
+    try:
+        return int(pathlib.Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()[19])
+    except FileNotFoundError:
+        return None
+
+
+class JobMemoryTests(HermesAdapterCase):
+    """Each Python process on a profile rewrites processes.json from its own table, so a second one drops the
+    jobs of the gateway. The adapter remembers the jobs it has seen."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed_session("s-1", "s-1")
+        self.memory = self.home / "cache" / "zk-auto" / "jobs.json"
+
+    def sleeper(self):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.sleepers.append(p)
+        return p
+
+    def job(self, process=None, **more):
+        """An entry of processes.json as Hermes writes it, for a job that notifies session s-1."""
+        pid = (process or self.sleeper()).pid
+        return {"session_id": f"proc_{pid}", "pid": pid, "pid_scope": "host", "host_start_time": start_ticks(pid),
+                "started_at": time.time(), "parent_session_id": "s-1", "owner_task_id": "s-1",
+                "notify_on_complete": True, "watch_patterns": [], "heartbeat_seconds": 0, **more}
+
+    def write(self, *jobs):
+        (self.home / "processes.json").write_text(json.dumps(list(jobs)))
+
+    def background(self):
+        session, = self.answer("sessions", titles=["s-1"])["sessions"]
+        return session.get("background", "cannot tell")
+
+    def seen_then_lost(self, *jobs):
+        """What the adapter says once processes.json has lost jobs that a call saw there."""
+        self.write(*jobs)
+        self.background()
+        self.write()
+        return self.background()
+
+    def remembered(self):
+        return [job["session_id"] for job in json.loads(self.memory.read_text())]
+
+    def test_a_job_seen_once_counts_while_it_runs_also_after_processes_json_loses_it(self):
+        self.assertIs(self.seen_then_lost(self.job()), True)
+        self.assertIs(self.background(), True)
+        (self.home / "processes.json").unlink()
+        self.assertIs(self.background(), True)
+        (self.home / "processes.json").write_text("{")
+        self.assertIs(self.background(), True)
+
+    def test_a_job_that_no_call_saw_does_not_count(self):
+        self.write()
+        self.assertIs(self.background(), False)
+
+    def test_a_remembered_job_ends_with_its_process_and_is_forgotten(self):
+        for reaped in (True, False):  # gone, and a zombie
+            with self.subTest(reaped=reaped):
+                process = self.sleeper()
+                self.assertIs(self.seen_then_lost(self.job(process)), True)
+                process.kill()
+                if reaped:
+                    process.wait()
+                else:
+                    self.assertTrue(wait_for(lambda: ended(process.pid)))
+                self.assertIs(self.background(), False)
+                self.assertEqual(self.remembered(), [])
+
+    def test_a_remembered_job_does_not_count_for_another_process_with_its_pid(self):
+        job = self.job()
+        self.assertIs(self.seen_then_lost(job), True)
+        # a PID cannot be made to come round again: the memory is made to name an earlier process
+        entry, = json.loads(self.memory.read_text())
+        entry["born"][1] -= 1000
+        self.memory.write_text(json.dumps([entry]))
+        self.assertIs(self.background(), False)
+        self.assertEqual(self.remembered(), [])
+
+    def test_a_job_whose_pid_already_was_another_process_when_first_seen_is_not_remembered(self):
+        stale = self.job(started_at=time.time() - 3600)
+        if stale["host_start_time"] is not None:
+            stale["host_start_time"] -= 360000
+        self.write(stale)
+        self.assertIs(self.background(), True)  # the file is believed, as before
+        self.write()
+        self.assertIs(self.background(), False)
+
+    def test_a_job_whose_entry_does_not_say_when_it_started_is_not_remembered(self):
+        entry = self.job()
+        del entry["host_start_time"], entry["started_at"]
+        self.assertIs(self.seen_then_lost(entry), False)
+
+    def test_a_process_in_a_sandbox_is_not_remembered(self):
+        # its pid is one of the sandbox: the process of this host with that number is another
+        self.assertIs(self.seen_then_lost(self.job(pid_scope="sandbox", host_start_time=None)), False)
+
+    def test_a_remembered_job_is_classified_like_one_in_the_file(self):
+        quiet = {"notify_on_complete": False}
+        for case, more, expected in (("notifies", {}, True),
+                                     ("watches", {**quiet, "watch_patterns": ["ERROR"]}, "cannot tell"),
+                                     ("beats", {**quiet, "heartbeat_seconds": 60}, "cannot tell"),
+                                     ("a server", quiet, False)):
+            with self.subTest(case):
+                process = self.sleeper()
+                self.assertEqual(self.seen_then_lost(self.job(process, **more)), expected)
+                process.kill()
+                process.wait()
+
+    def test_a_remembered_job_counts_once_the_transcript_says_it_was_armed(self):
+        job = self.job(notify_on_complete=False)
+        self.assertIs(self.seen_then_lost(job), False)
+        self.transcript("s-1", started(job["session_id"]))
+        self.assertIs(self.background(), True)
+
+    def test_while_the_file_holds_the_job_its_entry_wins(self):
+        job = self.job()
+        self.write(job)
+        self.assertIs(self.background(), True)
+        changed = {**job, "notify_on_complete": False, "watch_patterns": ["ERROR"]}
+        self.write(changed)
+        self.assertEqual(self.background(), "cannot tell")
+        self.write()
+        self.assertEqual(self.background(), "cannot tell")
+
+    def test_it_keeps_nothing_that_says_what_the_job_does(self):
+        self.write(self.job(command="deploy --key hunter2", cwd="/srv/secret-place", watch_patterns=["sesame"],
+                            session_key="telegram:12345"))
+        self.background()
+        kept = self.memory.read_text()
+        for content in ("hunter2", "secret-place", "sesame", "12345"):
+            self.assertNotIn(content, kept)
+
+    def test_a_memory_that_cannot_be_used_changes_nothing(self):
+        cache = self.home / "cache"
+
+        def holding(text):
+            return lambda: (self.memory.parent.mkdir(parents=True), self.memory.write_text(text))
+
+        breaks = {"the folder cannot be made": lambda: cache.write_text(""),
+                  "the memory cannot be read or replaced": lambda: self.memory.mkdir(parents=True),
+                  "the memory holds something else": holding('{"pid": 1}'),
+                  "the memory is half a file": holding('[{"pid": '),
+                  "its entries are not jobs": holding('[1, {"pid": "x"}, {"pid": 0}]')}
+        for case, break_it in breaks.items():
+            with self.subTest(case):
+                if cache.is_file():
+                    cache.unlink()
+                shutil.rmtree(cache, ignore_errors=True)
+                break_it()
+                self.write(self.job())
+                self.assertIs(self.background(), True)
+
+    def test_a_remembered_job_whose_start_cannot_be_read_does_not_count_and_is_kept(self):
+        job = self.job()
+        self.assertIs(self.seen_then_lost(job), True)
+        hermes = mod_for_unit_tests(HERMES_ADAPTER)
+        adapter = hermes.Hermes(PROFILE)
+        adapter._home = self.home
+        with unittest.mock.patch.object(hermes, "birth", return_value=None):  # its PID may be another's by now
+            self.assertEqual(adapter.sessions({"titles": ["s-1"]})["sessions"][0]["background"], False)
+        self.assertEqual(self.remembered(), [job["session_id"]])
+
+    def test_a_write_that_fails_half_way_leaves_the_memory_whole(self):
+        self.write(self.job())
+        self.background()
+        before = self.memory.read_text()
+        self.write(self.job(), self.job())
+        hermes = mod_for_unit_tests(HERMES_ADAPTER)
+        adapter = hermes.Hermes(PROFILE)
+        adapter._home = self.home
+
+        def full_disk(path, text, *args, **kwargs):
+            with open(path, "w") as file:
+                file.write(text[:10])
+            raise OSError("No space left on device")
+
+        with unittest.mock.patch.object(hermes.Path, "write_text", full_disk):
+            self.assertEqual(adapter.sessions({"titles": ["s-1"]})["sessions"][0]["background"], True)
+        self.assertEqual(self.memory.read_text(), before)
+
+    def test_a_call_waits_for_the_one_that_writes_and_keeps_what_it_wrote(self):
+        first, second = self.job(), self.job()
+        self.write(first)
+        self.background()
+        theirs = self.memory.read_text()
+        self.memory.unlink()
+        self.write(second)
+        with open(self.memory.with_name("jobs.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            call = subprocess.Popen([sys.executable, str(HERMES_ADAPTER), "sessions"], env=self.env, text=True,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self.sleepers.append(call)
+            call.stdin.write(json.dumps({"contract": 1, "profile": PROFILE, "titles": ["s-1"]}))
+            call.stdin.close()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                call.wait(timeout=2)
+            self.memory.write_text(theirs)
+        with call.stdout:
+            self.assertEqual(call.wait(timeout=60), 0)
+        self.assertEqual(set(self.remembered()), {first["session_id"], second["session_id"]})
+
+    def test_the_start_of_a_process_is_the_same_without_proc_in_every_time_zone(self):
+        """macOS has no /proc: there `ps` says when a process started. Run here on both."""
+        hermes = mod_for_unit_tests(HERMES_ADAPTER)
+        process = self.sleeper()
+        births = []
+        for zone in ("UTC0", "XYZ-7"):
+            with unittest.mock.patch.object(hermes, "BOOT_ID", self.root / "no-boot-id"), \
+                    unittest.mock.patch.dict(os.environ, {"TZ": zone}):
+                births.append(hermes.birth(process.pid))
+        self.assertEqual(births[0], births[1])
+        boot, start = births[0]
+        self.assertEqual(boot, "")
+        self.assertLess(abs(start - time.time()), 30)
+        self.assertTrue(hermes.is_job_of({"started_at": time.time()}, births[0]))
+        for unproven in ({"started_at": time.time() - 3600}, {}):
+            self.assertFalse(hermes.is_job_of(unproven, births[0]))
+        process.kill()
+        process.wait()
+        self.assertIsNone(hermes.birth(process.pid))
 
 
 def template_adapter():
