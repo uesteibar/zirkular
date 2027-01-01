@@ -36,6 +36,8 @@ They run one session at a time, because the sessions of a project share its fold
 zk-auto install --profile NAME
 ```
 
+`install` also [sets the profile's one-shot wait to 0](#the-one-shot-wait).
+
 ### Claude Code
 
 - Tested with Claude Code 2.1.358.
@@ -123,7 +125,7 @@ Start it with `zk-auto --profile NAME watch`; `once` runs one pass, `status` sho
 It picks every issue that is assigned to the agent, in Todo, unclaimed and not paused, in every project the agent can see. `--project KEY` limits it, for tests.
 
 Install it as a service on Linux (systemd user units; for a Mac, see [On a Mac](#on-a-mac)):
-`zk-auto install --profile NAME` asks the adapter about the profile, checks the two variables and the token (`GET /api/me`), writes `zk-auto@.service`, then enables `zk-auto@NAME`.
+`zk-auto install --profile NAME` asks the adapter about the profile, checks the two variables and the token (`GET /api/me`), lets the adapter [set up its harness](#setup), writes `zk-auto@.service`, then enables `zk-auto@NAME`.
 Follow it with `journalctl --user -u zk-auto@NAME -f`; add `loginctl enable-linger` to keep it after logout.
 `zk-auto uninstall --profile NAME` stops it and removes the template when no profile uses it.
 On a host with neither `systemctl --user` nor `launchctl`, install prints the command to run in the foreground.
@@ -279,8 +281,8 @@ On a Mac the variable goes into the LaunchAgent of that profile.
 - An adapter that does not know the verb or the contract version exits 2, with one line on stderr that says so.
 - Any other non-zero exit means it could not answer. The last line on stderr is the reason in the log.
 - stdout is only for the answer. Print everything else on stderr: it goes to the log, or to `harness.log` during a `run`.
-- `describe`, `sessions` and `where` have 60 seconds, `archive` has 120. After that zk-auto kills the adapter and all it started. `run` has no limit.
-- If one of those four fails, the pass fails, zk-auto logs why and tries again on the next pass.
+- `describe`, `sessions` and `where` have 60 seconds, `archive` and `setup` have 120. After that zk-auto kills the adapter and all it started. `run` has no limit.
+- If `describe`, `sessions`, `where` or `archive` fails, the pass fails, zk-auto logs why and tries again on the next pass.
 - The version goes up when a change would break an adapter. A new optional field does not change it, so ignore the fields you do not know.
 
 ### `describe`
@@ -299,7 +301,20 @@ What the harness is. Called once when zk-auto starts, and by `install`: fail her
 - `background_wakes` (optional): `false` when background work does not open a new turn after the turn ends. The start prompt then tells the session to finish long work inside the turn. Without it, `true`.
 - `projects` (optional): the Zirkular project keys the harness can run. zk-auto never claims, starts or answers an issue of another project, and logs that once. Without it, every project.
 - `steers` (optional): `true` when the adapter has [`steer`](#steer). Without it zk-auto never calls it, and what arrives during a turn waits for it to end.
+- `setup` (optional): `true` when the adapter has [`setup`](#setup). Without it zk-auto never calls it.
 - `folders` (optional): the full paths of the folders the sessions work in. On a Mac, `install` makes no service when macOS would not let it read one of them (see [Folders that macOS protects](#folders-that-macos-protects)). Leave it out when you cannot know them.
+
+### `setup`
+
+Optional: only `install` calls it, and only when `describe` says `"setup": true`. It gets no fields but `contract` and `profile`. Use it for a setting of the harness that zk-auto needs. It runs after the checks of `install` and before a service is written or started.
+
+```json
+{"changed": "Toy: the wait is off now (was 600)"}
+```
+
+- `changed` (optional): one line that says what you changed. `install` prints it. Answer `{}` when there was nothing to change.
+- Every `install` calls it again, so a second call must change nothing.
+- When it fails, `install` fails with your reason and starts nothing.
 
 ### `sessions`
 
@@ -460,12 +475,23 @@ if __name__ == "__main__":
 - Two runs never create the same project: they take turns on `<profile home>/cache/zk-auto/projects.lock`.
 - `--model`, `provider` and `reasoning` become `hermes chat -m`, `--provider` and `--reasoning`.
 - `background` also covers a running background subagent, and a turn that the gateway opened itself, for example when background work ended (tables `async_delegations` and `session_admissions`, private schemas). A session with a process that has only `watch_patterns` or a heartbeat is one it cannot tell.
-- [`steer`](#steer) uses the gateway's `session.redirect`: a text that arrives while the model writes starts the request again with it, and one that arrives during a command moves the command to the background, without killing it. It runs [`adapters/_hermes_steer.py`](adapters/_hermes_steer.py) with Hermes' own Python (`hermes --run-module`), connects only to a gateway that already runs, and reads the session's transcript in `state.db` (table `messages`) before it says `delivered`, because `hermes chat` drops a text that the gateway took but the turn ended before reading. With no gateway, or an install whose `hermes` has no `--run-module`, nothing is sent and the events wait. A turn that has given its answer and only waits for its own background command (up to `terminal.oneshot_completion_wait_seconds`, 600 s by default) takes no text: Hermes answers `rejected`, and the events go in at a later pass or with the next wake.
+- [`steer`](#steer) uses the gateway's `session.redirect`: a text that arrives while the model writes starts the request again with it, and one that arrives during a command moves the command to the background, without killing it. It runs [`adapters/_hermes_steer.py`](adapters/_hermes_steer.py) with Hermes' own Python (`hermes --run-module`), connects only to a gateway that already runs, and reads the session's transcript in `state.db` (table `messages`) before it says `delivered`, because `hermes chat` drops a text that the gateway took but the turn ended before reading. With no gateway, or an install whose `hermes` has no `--run-module`, nothing is sent and the events wait. With [the one-shot wait](#the-one-shot-wait) above 0, a turn that only waits for its own background command takes no text: Hermes answers `rejected`, and the events go in at a later pass or with the next wake.
+- [`setup`](#setup) sets [the one-shot wait](#the-one-shot-wait) to 0.
 - A turn that needs a person (an OK for a protected file) makes `hermes chat` exit 3 while the gateway keeps the turn. The adapter reads Hermes' `session_admissions` table (a private schema): a session is `asking` while it has a one-shot turn `queued` or `started`. Exit 3 with no such turn is `failed`, with Hermes' words on how to recover.
 - A usage limit is a non-zero exit whose last stream-json `result` record says HTTP 429, "rate limit", "rate-limited", "usage limit" or "spend limit" in `text` or `error`.
 - The reset time is `failure_resets_at` (an epoch) if the record has it, else the "(in 1h 01m)" of the sentence "Limit resets at HH:MM (in 1h 01m).", else the next HH:MM in local time. That sentence is Hermes's own wording, not a documented contract. If it changes, zk-auto falls back to the backoff below.
 
 `--hermes PATH` is the old way to set `$ZK_AUTO_HERMES`. It still works in this release, hidden, and goes away in the next one.
+
+### The one-shot wait
+
+A zk-auto turn is a one-shot `hermes chat`. When the turn has a background command that will notify it, Hermes holds the turn open for `terminal.oneshot_completion_wait_seconds`, 600 by default. During that wait the turn takes no text, and zk-auto cannot start another one: a comment or a pause waits. So `install` sets the value to 0, and says the old one. The turn then ends at once, and the result of the command arrives as a new turn in the same session.
+
+If your watcher was installed before zk-auto set this, run `install` again.
+
+- The setting is for the whole profile. Every one-shot run of it, also a message from another bot or a script, now answers before its background job ends.
+- If you start the watcher by hand and never ran `install`, set it yourself: `hermes -p NAME config set terminal.oneshot_completion_wait_seconds 0`.
+- To undo it, set the old value that `install` said, or Hermes' default: `hermes -p NAME config set terminal.oneshot_completion_wait_seconds 600`. `uninstall` leaves the setting, and the next `install` sets 0 again.
 
 ## Usage limit
 
