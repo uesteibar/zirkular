@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+import _mailbox
+
 CONTRACT = 1
 CONFIG = "harness.json"
 SERVER = "zirkular"  # the name the README gives the MCP server: a refusal of its tools fails the turn
@@ -262,6 +264,7 @@ class Turn:
         self.sid = sid
         if not self.resumed:
             self.adapter.index.add(sid, self.request["title"], self.cwd, self.model_args)
+        self.adapter.session_started(sid)  # before zk-auto knows the id, so that `steer` finds it ready
         print(json.dumps({"session": sid}), flush=True)
 
     def refused(self, tool, zirkular):
@@ -317,6 +320,7 @@ class Adapter:
     name = label = claim_prefix = cli_name = variable = permission_help = None
     folders = ()
     can_archive, background_wakes = True, True
+    steers = False  # a subclass that has `steer` says True
     turn_class = Turn
 
     def __init__(self, profile):
@@ -343,6 +347,9 @@ class Adapter:
     def before_resume(self, turn, sid):
         """A check before a resumed turn: raises, or sets ``turn.gone``."""
 
+    def session_started(self, sid):
+        """The CLI said which session the turn runs in."""
+
     def after_turn(self, turn):
         pass
 
@@ -367,7 +374,7 @@ class Adapter:
         return {"name": self.label, "claim_prefix": self.claim_prefix, "parallel_safe": config["parallel"],
                 "can_archive": self.can_archive, "projects": sorted(config["projects"]),
                 "folders": sorted(set(config["projects"].values())),
-                "background_wakes": self.background_wakes}
+                "background_wakes": self.background_wakes, **({"steers": True} if self.steers else {})}
 
     def sessions(self, call):
         return {"sessions": [{"id": sid, **{k: row[k] for k in ("title", "started", "cwd")},
@@ -435,9 +442,45 @@ class Adapter:
         self.read_stderr(turn, line)
 
 
+class HookedAdapter(Adapter):
+    """A CLI that takes a hook, or an extension, with the command line of its turn. The hook reads a
+    mailbox that `steer` writes (see _mailbox.py). A subclass puts it in ``args``."""
+
+    steers = True
+    box = None  # the mailbox of the turn that runs here
+
+    def mailboxes(self):
+        return profile_dir(self.profile) / "steer" / self.name
+
+    def mailbox(self, sid):
+        return _mailbox.Box(self.mailboxes() / sid)
+
+    def turn(self, request):
+        # Set here, not in env(): what this process inherits (a turn that runs zk-auto) must lose.
+        os.environ.update({_mailbox.BASE_ENV: str(self.mailboxes()),
+                           _mailbox.PYTHON_ENV: sys.executable, _mailbox.HOOK_ENV: _mailbox.__file__})
+        try:
+            return super().turn(request)
+        finally:
+            if self.box:
+                self.box.close()
+
+    def session_started(self, sid):
+        self.box = self.mailbox(sid)
+        self.box.open()
+
+    def steer(self, call):
+        box = self.mailbox(call["session"]["id"])
+        name = call.get("receipt") or box.put(call["prompt"])
+        state = box.state(name) if name else _mailbox.LOST
+        if state == _mailbox.PENDING:
+            return {"delivered": False, "receipt": name}
+        return {"delivered": state == _mailbox.DONE}
+
+
 def main(build):
     """Answer the verb of the command line with the adapter that ``build(profile)`` returns."""
-    verbs = ("describe", "sessions", "run", "archive", "where")
+    verbs = ("describe", "sessions", "run", "archive", "where", *(["steer"] if getattr(build, "steers", False) else []))
     verb = sys.argv[1] if len(sys.argv) > 1 else ""
     if verb not in verbs:
         say(f"this adapter has no verb {verb!r}; it has {', '.join(verbs)}")

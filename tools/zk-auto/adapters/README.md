@@ -30,6 +30,22 @@ harness can change that output.
 Claude Code, Codex, OpenCode and Pi have no list of sessions that zk-auto can read. Their adapters keep
 one in `sessions-<harness>.json`, next to `harness.json`.
 
+### Events during a turn
+
+Claude Code, Codex, OpenCode and Pi have [`steer`](../README.md#steer): what happens on the issue while a turn
+runs goes into that turn. [T3 Code](#t3-code) does not.
+
+- zk-auto sends into the turns that it runs. It does not see a turn that you opened in the session yourself.
+- The events stay until the model got them. A turn that ends first leaves them for the next one.
+
+Claude Code, Codex and Pi do it alike. `steer` writes the text into `steer/` of the profile, and a hook that
+the adapter adds to its own turns gives it to the model. Your settings and your own hooks stay as they are.
+
+- The text goes in after a tool call. A turn that calls no more tools, because it writes its last answer or
+  only waits for background work, takes nothing.
+- The tool calls of a subagent do not take it.
+- One delivery is at most 8000 bytes. A longer text waits for the end of the turn.
+
 ### Permissions
 
 An adapter never turns a permission check off. You decide what a session can do, with the settings of
@@ -51,6 +67,9 @@ The adapters see a Zirkular tool by the server name `zirkular`: keep that name.
   `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS` and `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` when the
   environment does not set them. The default limit of a foreground command rises with it.
 - A usage limit has its reset time, and zk-auto waits for it.
+- [During a turn](#events-during-a-turn): a `PostToolBatch` hook, from a plugin given with `--plugin-dir`. The
+  model sees the text as feedback of a hook, not as a message from you. With `--bare` in `args` no hook runs,
+  and the events wait.
 - Done: Claude Code has no archive. The adapter forgets the session, and the conversation stays on disk.
 
 ## Codex
@@ -62,6 +81,10 @@ The adapters see a Zirkular tool by the server name `zirkular`: keep that name.
   `[mcp_servers.zirkular.tools.delete_issue]` with `approval_mode = "approve"`.
 - Background work does not wake the session after its turn. The start prompt says so.
 - A usage limit has its reset time when Codex prints one.
+- [During a turn](#events-during-a-turn): a `PostToolUse` hook given with `-c`, trusted for that run with the
+  hash that `codex app-server` lists for it. That is one more call before each turn. zk-auto learns that the
+  model got the text only when the turn ends. A Codex that does not list the hook gets nothing, and the
+  events wait.
 - Done: `codex archive`. A reopened issue gets a new session.
 
 ## OpenCode
@@ -72,6 +95,10 @@ The adapters see a Zirkular tool by the server name `zirkular`: keep that name.
 - A model is `provider/model`, and the effort is its variant. An effort without a model is not used.
 - Background commands wake the session.
 - A usage limit has its reset time when the provider gives one.
+- [During a turn](#events-during-a-turn): `steer` puts the text into the session's inbox over the API of the
+  background service, which hands it to the model at its next step. One that comes during the last answer
+  adds a step to the turn. Without a running service (`opencode service start`), or with `--standalone` in
+  `args`, nothing is sent and the events wait. A new session takes nothing before its first response.
 - Done: the session is archived through the OpenCode API.
 
 ## Pi
@@ -83,6 +110,8 @@ The adapters see a Zirkular tool by the server name `zirkular`: keep that name.
 - A provider that comes from an extension needs the extension in `args`: `["-e", "/path/of/extension.ts"]`.
 - Background work does not wake the session after its turn. The start prompt says so.
 - A usage limit has its reset time when the provider gives one.
+- [During a turn](#events-during-a-turn): an extension given with `-e` sends the text as a steering message
+  after a tool call.
 - Done: Pi has no archive. The adapter forgets the session, and the conversation stays on disk.
 
 ## T3 Code
@@ -92,6 +121,8 @@ By Marcio Barrios, in [#71](https://github.com/uesteibar/zirkular/pull/71).
 - A turn is `t3 thread start --wait`, then `t3 thread send --wait`. T3 Code keeps the threads.
 - `harness.json` also takes `"provider"`: the T3 provider of a model that comes with none. A model is used
   only together with a provider. Old installs: rename `t3.json` to `harness.json`.
+- No [`steer`](../README.md#steer): the `t3` CLI only queues a message for a busy thread, and the `steer` mode
+  of the T3 server needs an MCP client that a person approves. What arrives during a turn waits for its end.
 - T3 Code runs threads with full access by default. The adapter changes no permission.
 - While a thread waits for your answer inside T3 Code, zk-auto holds comments and mentions back.
 - A usage limit has its reset time when the provider gives one.
@@ -104,4 +135,4 @@ By Marcio Barrios, in [#71](https://github.com/uesteibar/zirkular/pull/71).
 
 The default. See [the zk-auto README](../README.md#the-hermes-adapter). It needs no `harness.json`.
 `install` changes one setting of the profile: [the one-shot wait](../README.md#the-one-shot-wait).
-It is the only one here with [`steer`](../README.md#steer): with the others, what arrives during a turn waits for it to end.
+It has [`steer`](../README.md#steer) too: [how](../README.md#the-hermes-adapter).

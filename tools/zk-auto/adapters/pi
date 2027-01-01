@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """The Pi adapter of zk-auto: each session is a `pi -p` session in the folder of its project.
-See adapters/README.md for the setup. Tested with Pi 1.11.0.
+See adapters/README.md for the setup. Tested with Pi 1.11.0 and 1.12.0.
 """
 import sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a checkout
 import _cli
 
 THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 GONE = "No session found matching"
+# An extension that only the turns of zk-auto load: how `steer` reaches the model.
+STEER_EXTENSION = str(Path(__file__).resolve().parent / "_steer_pi.mjs")
 
 
-class Pi(_cli.Adapter):
+class Pi(_cli.HookedAdapter):
     name = claim_prefix = cli_name = "pi"
     label, variable = "Pi", "ZK_AUTO_PI"
     background_wakes = False  # `pi -p` ends with its turn, and Pi has no background shell
@@ -20,7 +23,7 @@ class Pi(_cli.Adapter):
         sid = turn.request.get("session")
         target = ["--session", sid] if sid else ["--name", turn.request["title"]]
         # No --approve: trust in the project folder is the owner's choice, through "args".
-        return ["-p", "--mode", "json", *config_args, *model_args, *target]
+        return ["-p", "--mode", "json", "-e", STEER_EXTENSION, *config_args, *model_args, *target]
 
     def model_args(self, request):
         args = []

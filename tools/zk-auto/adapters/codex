@@ -9,13 +9,19 @@ import threading
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a checkout
 import _cli
+import _mailbox
 
 GONE = ("no rollout found", "is archived")  # what `exec resume` says of a thread it cannot resume
 ARCHIVE_REFUSED = "failed to archive session"  # an unknown thread, or one that is archived already
-NAME_SECONDS = 20
+APP_SERVER_SECONDS = 20
+# The hooks of `steer` (see _mailbox.py), given to one run with -c: the owner's hooks stay as they are.
+HOOK_COMMAND = f'"${_mailbox.PYTHON_ENV}" -I "${_mailbox.HOOK_ENV}"'
+HOOK_FLAGS = tuple(
+    word for event in (_mailbox.CALL_EVENT, _mailbox.END_EVENT)
+    for word in ("-c", f'hooks.{event}=[{{hooks=[{{type="command",command={json.dumps(HOOK_COMMAND)}}}]}}]'))
 
 
-class Codex(_cli.Adapter):
+class Codex(_cli.HookedAdapter):
     name = claim_prefix = cli_name = "codex"
     label, variable = "Codex", "ZK_AUTO_CODEX"
     background_wakes = False  # `codex exec` ends with its turn
@@ -27,7 +33,7 @@ class Codex(_cli.Adapter):
         flags = ["--json", "--skip-git-repo-check"]
         # `resume` has no -C, and only the flags before it reach the thread.
         target = ["resume", *flags, sid] if sid else [*flags, "-C", turn.cwd]
-        return ["exec", *config_args, *model_args, *target, "-"]
+        return ["exec", *self.hook_flags(turn), *config_args, *model_args, *target, "-"]
 
     def model_args(self, request):
         args = ["-m", request["model"]] if request.get("model") else []
@@ -74,40 +80,58 @@ class Codex(_cli.Adapter):
     def set_title(self, turn):
         """`exec` has no flag for the name of a thread; `app-server` has a method. A title is not
         worth a failed turn: without it the adapter still knows the session by its index."""
+        try:
+            self.app_server(turn, "thread/name/set", {"threadId": turn.sid, "name": turn.request["title"]})
+        except (OSError, ValueError) as error:
+            _cli.say(f"could not set the title of the Codex thread: {error}")
+
+    def hook_flags(self, turn):
+        """The hooks of `steer` for this run, and the trust they need: Codex skips a hook that nobody
+        trusted, and knows it by the hash that `hooks/list` gives. Without them, what arrives during
+        the turn waits for its end."""
+        try:
+            listed = self.app_server(turn, "hooks/list", {"cwds": [turn.cwd]}, HOOK_FLAGS)
+            trusted = [f'{json.dumps(hook["key"])}={{trusted_hash={json.dumps(hook["currentHash"])}}}'
+                       for entry in listed["data"] for hook in entry["hooks"] if hook.get("command") == HOOK_COMMAND]
+        except (OSError, ValueError, KeyError) as error:
+            _cli.say(f"nothing can be sent into this turn: Codex did not list its hooks: {error}")
+            return []
+        return [*HOOK_FLAGS, "-c", f"hooks.state={{{','.join(trusted)}}}"] if trusted else []
+
+    def app_server(self, turn, method, params, flags=()):
+        """The result of one request to `codex app-server`. Raises OSError without one."""
         messages = (
             {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "zk-auto", "version": "1"}}},
             {"method": "initialized"},
-            {"id": 2, "method": "thread/name/set",
-             "params": {"threadId": turn.sid, "name": turn.request["title"]}},
+            {"id": 2, "method": method, "params": params},
         )
-        process = None
+        process = subprocess.Popen([turn.cli, "app-server", *flags], cwd=turn.cwd, env=_cli.child_env(turn.cli),
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, text=True)
+        watchdog = threading.Timer(APP_SERVER_SECONDS, process.kill)
+        watchdog.daemon = True
+        watchdog.start()
         try:
-            process = subprocess.Popen([turn.cli, "app-server"], cwd=turn.cwd, env=_cli.child_env(turn.cli),
-                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       stderr=subprocess.DEVNULL, text=True)
-            watchdog = threading.Timer(NAME_SECONDS, process.kill)
-            watchdog.daemon = True
-            watchdog.start()
             for message in messages:
                 process.stdin.write(json.dumps(message) + "\n")
                 process.stdin.flush()
-                if "id" in message and not self.reply(process, message["id"]):
-                    raise OSError("`codex app-server` did not answer")
-            watchdog.cancel()
-        except (OSError, ValueError) as error:
-            _cli.say(f"could not set the title of the Codex thread: {error}")
+                if "id" in message:
+                    result = self.reply(process, message["id"])
+            return result
         finally:
-            if process:
-                process.kill()
-                process.wait()
+            watchdog.cancel()
+            process.kill()
+            process.wait()
 
     def reply(self, process, request_id):
         """Read until the answer to ``request_id``; notifications come between."""
         for line in process.stdout:
             answer = json.loads(line)
+            if answer.get("id") == request_id and "result" in answer:
+                return answer["result"]
             if answer.get("id") == request_id:
-                return "result" in answer
-        return False
+                break
+        raise OSError("`codex app-server` did not answer")
 
     def archive_session(self, cli, sid):
         code, _, err = _cli.capture(cli, ["archive", sid])

@@ -85,7 +85,7 @@ zk-auto install --profile NAME --harness opencode
 
 ### Pi
 
-- Tested with Pi 1.11.0.
+- Tested with Pi 1.11.0 and 1.12.0.
 - Pi has no permission checks: a session can do what you can do on this computer.
 - Put the MCP server in `~/.pi/agent/mcp.json`. Pi reads `.pi/mcp.json` of a folder only when you trust it (`"args": ["--approve"]`).
 
@@ -131,7 +131,7 @@ Follow it with `journalctl --user -u zk-auto@NAME -f`; add `loginctl enable-ling
 On a host with neither `systemctl --user` nor `launchctl`, install prints the command to run in the foreground.
 
 Each issue is claimed first (session `hermes:SLUG/KEY`, where `SLUG` is the workspace; label `zk-auto`, 24 h; another harness has its own prefix), then a detached run starts the session titled `SLUG/KEY`. If another watcher claimed it first, it is skipped. Once the harness names its session, zk-auto renews the claim with the link to it, which the issue panel shows as an "Open" link. Later renewals omit it and the server keeps it.
-While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn [go into it](#steer) when the harness can do that (Hermes can); else they wait for it to end.
+While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn [go into it](#steer) when the harness can do that ([all bundled ones but T3 Code](adapters/README.md#events-during-a-turn)); else they wait for it to end.
 A pass renews such a claim once it has less than half of its 24 h left (each renewal is an event on the issue), and takes back one that lapsed, so an answer days later still wakes the session. That holds for every issue that is in no `--status` and not Done, Canceled or in Backlog, paused ones too. In a `--status` (Todo) a lapsed claim starts the issue again. A renewal that fails is logged; if the claim had lapsed, the events wait.
 `--max-running N` (default 2) counts sessions on a turn plus sessions with a live background process that will notify them, in all projects together.
 A person's reply needs no free slot, under `--max-running` or `--max-per-project`: when what wakes a session holds a comment, a reply or an answered request from a person (not an agent), it runs on the next pass, also among other events. So does an [answer without a claim](#nobody-waits). The session then counts, so the number of sessions can pass the limit, and nothing that must wait for a slot starts until it is under the limit again. These still wait: new starts, saved turns, events by agents only, status, pause, description and other changes, and a session that [stopped half way](#nobody-waits). A reply does not pass a usage limit wait or a session that waits on a harness approval. On a harness that runs [one session at a time](#harness-adapters) it waits like the rest.
