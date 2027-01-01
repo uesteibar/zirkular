@@ -41,6 +41,7 @@ print(json.dumps({"type": "agent_settled"}))
 HERMES_ADAPTER = ZK_AUTO.parent / "adapters" / "hermes"
 PROFILE = "agent-a"
 TOKEN = "zkt_test_secret_token"
+ONE_SHOT_WAIT = "terminal.oneshot_completion_wait_seconds"
 ME = "m_agent"
 HUMAN = "u_human"
 OTHER = "u_other"
@@ -119,6 +120,19 @@ elif argv[:2] == ["project", "create"]:
     slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-_") or "project"
     save_projects(projects() + [{"slug": slug, "name": name, "folders": folders}])
     print(f"Created project {slug} (p_2)")
+elif argv[:2] in (["config", "get"], ["config", "set"]):
+    path = os.path.join(HOME, "settings.json")
+    settings = json.load(open(path)) if os.path.exists(path) else {}
+    if argv[1] == "get":  # a key that nobody set prints its default
+        print(settings.get(argv[2], {"terminal.oneshot_completion_wait_seconds": "600.0"}[argv[2]]))
+    elif os.environ.get("FAKE_HERMES_CONFIG_SET") == "refused":
+        print("\u2717 config.yaml cannot be written", file=sys.stderr)
+        sys.exit(1)
+    elif os.environ.get("FAKE_HERMES_CONFIG_SET") == "managed":  # a package manager owns it: says so, exits 0
+        print("Cannot set configuration values: this Hermes is managed.", file=sys.stderr)
+    else:
+        json.dump({**settings, argv[2]: argv[3]}, open(path, "w"))
+        print(f"\u2713 Set {argv[2]} = {argv[3]}")
 elif argv[:1] == ["chat"]:
     workdir = option("--in")
     title = option("-c")
@@ -578,6 +592,17 @@ class ZkAutoCase(unittest.TestCase):
 
     def chats(self):
         return [c for c in self.hermes_calls() if c.get("kind") == "chat"]
+
+    def hold_for(self, seconds):
+        """Set the profile's one-shot wait, as the fake `hermes config` keeps it."""
+        (self.home / "settings.json").write_text(json.dumps({ONE_SHOT_WAIT: seconds}))
+
+    def one_shot_wait(self):
+        path = self.home / "settings.json"
+        return json.loads(path.read_text())[ONE_SHOT_WAIT] if path.exists() else None
+
+    def config_sets(self):
+        return [c["argv"] for c in self.hermes_calls() if c.get("argv", [])[:2] == ["config", "set"]]
 
     def wait_chats(self, n):
         self.assertTrue(wait_for(lambda: len(self.chats()) >= n), f"expected {n} chat(s), got {self.chats()}")
@@ -2646,6 +2671,48 @@ class InstallTests(ZkAutoCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn("drop --url", run.stderr)
 
+    def test_install_sets_the_one_shot_wait_to_0_and_says_the_old_value(self):
+        for old, said in ((None, "600.0"), ("43200", "43200")):  # never set, and set by someone
+            with self.subTest(old=old):
+                (self.home / "settings.json").unlink(missing_ok=True)
+                if old:
+                    self.hold_for(old)
+                run = self.zk("install", "--profile", PROFILE)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(self.one_shot_wait(), "0")
+                self.assertRegex(run.stdout, rf"{ONE_SHOT_WAIT}.* 0 .*was {said}\b")
+
+    def test_install_leaves_a_one_shot_wait_of_0_alone_and_says_nothing(self):
+        for zero in ("0", "0.0"):
+            with self.subTest(zero=zero):
+                self.hold_for(zero)
+                run = self.zk("install", "--profile", PROFILE)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertNotIn(ONE_SHOT_WAIT, run.stdout)
+                self.assertEqual(self.config_sets(), [])
+
+    def test_a_one_shot_wait_that_cannot_be_set_fails_the_install_and_starts_nothing(self):
+        for how, held, why in (("refused", "600.0", "config.yaml cannot be written"),
+                               ("managed", "600.0", "is still 600.0"),
+                               ("", "soon", "not a number")):
+            with self.subTest(why=why):
+                self.hold_for(held)
+                run = self.zk("install", "--profile", PROFILE, "--max-running", "3",
+                              env={"FAKE_HERMES_CONFIG_SET": how})
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(why, run.stderr)
+                self.assertFalse(self.unit_dir().exists())
+                self.assertEqual(self.systemctl_calls(), [])
+                self.assertFalse((self.home / "zk-auto-limits.json").exists())
+
+    def test_status_once_and_uninstall_leave_the_one_shot_wait(self):
+        self.hold_for("43200")
+        for command in ("status", "once", "uninstall"):
+            with self.subTest(command=command):
+                run = self.zk(command, "--profile", PROFILE)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual((self.one_shot_wait(), self.config_sets()), ("43200", []))
+
     def test_without_systemctl_install_prints_the_foreground_command(self):
         (self.bin / "systemctl").unlink()
         run = self.zk("install", "--profile", PROFILE)
@@ -2653,6 +2720,7 @@ class InstallTests(ZkAutoCase):
         self.assertIn("no `systemctl --user`", run.stdout)
         self.assertIn(f"{ZK_AUTO} watch --profile {PROFILE}", run.stdout)
         self.assertFalse(self.unit_dir().exists())
+        self.assertEqual(self.one_shot_wait(), "0")
 
 
 class MacInstallTests(ZkAutoCase):
@@ -2769,6 +2837,12 @@ class MacInstallTests(ZkAutoCase):
         (self.root / "launchd.json").write_text("{}")
         self.assertEqual(self.zk("uninstall", "--profile", PROFILE).returncode, 0)
         self.assertFalse(self.plist.exists())
+
+    def test_a_one_shot_wait_that_cannot_be_set_writes_no_agent(self):
+        run = self.zk("install", "--profile", PROFILE, env={"FAKE_HERMES_CONFIG_SET": "refused"})
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertFalse(self.plist.exists())
+        self.assertEqual(self.launchctl_calls(), [])
 
     def test_install_says_why_launchd_did_not_take_it(self):
         run = self.zk("install", "--profile", PROFILE, env={"FAKE_LAUNCHD_REFUSES": "1"})
@@ -3125,8 +3199,9 @@ class AdapterCase(ZkAutoCase):
     def adapter(self, code=""):
         """Write the template; ``code`` replaces some of its functions."""
         head, main = template_adapter().split('if __name__ == "__main__":')
-        # `steer` is optional, so the template has none: a test that writes one gets it among the verbs.
-        main = main.replace('"where": where}', '"where": where, **({"steer": steer} if "steer" in globals() else {})}')
+        # `steer` and `setup` are optional, so the template has none: a test that writes one gets it among the verbs.
+        main = main.replace('"where": where}', '"where": where, '
+                            '**{verb: globals()[verb] for verb in ("steer", "setup") if verb in globals()}}')
         self.cmd.write_text(head.replace("/usr/bin/env python3", sys.executable, 1) + RECORD_CALLS + code
                             + '\n\nif __name__ == "__main__":' + main)
         self.cmd.chmod(0o755)
@@ -3431,6 +3506,48 @@ def turn(call, sid):
             self.turn_over(name)
         given = {c["key"]: {k: c[k] for k in ("model", "provider", "reasoning") if k in c} for c in self.calls("run")}
         self.assertEqual(given, {"ZIR-1": {"model": "big", "provider": "acme", "reasoning": "high"}, "ZIR-2": {}})
+
+    def install_toy(self, setup="", declared=True):
+        """`install` on a toy adapter that answers ``describe`` with ``declared`` as "setup"."""
+        self.adapter(f"""
+def describe(call):
+    return {{"name": "Toy", "claim_prefix": "toy", "parallel_safe": True, "can_archive": True,
+             **({{}} if {declared!r} is None else {{"setup": {declared!r}}})}}
+
+def setup(call):
+    {setup or "return {}"}
+""")
+        return self.zk("install", "--profile", PROFILE, "--harness-cmd", str(self.cmd))
+
+    def service(self):
+        return self.fake_user_home / ".config" / "systemd" / "user" / "zk-auto@.service"
+
+    def test_install_calls_setup_only_when_the_adapter_says_it_has_it(self):
+        for declared in (None, False):
+            with self.subTest(declared=declared):
+                run = self.install_toy(declared=declared)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(self.calls("setup"), [])
+        run = self.install_toy()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.calls("setup"), [{"verb": "setup", "contract": 1, "profile": PROFILE}])
+
+    def test_install_prints_what_setup_changed(self):
+        quiet = self.install_toy()
+        told = self.install_toy('return {"changed": "Toy: turned the wait off"}')
+        self.assertEqual(told.returncode, 0, told.stderr)
+        self.assertEqual(told.stdout.replace("Toy: turned the wait off\n", "", 1), quiet.stdout)
+        self.assertNotEqual(told.stdout, quiet.stdout)
+
+    def test_a_failed_setup_fails_the_install_with_the_reason_and_starts_nothing(self):
+        for setup, declared, why in (('sys.exit("the toy config is locked")', True, "the toy config is locked"),
+                                     ('return {"changed": 5}', True, "changed must be"),
+                                     ("", "yes", "setup must be true or false")):
+            with self.subTest(why=why):
+                run = self.install_toy(setup, declared)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(why, run.stderr)
+                self.assertFalse(self.service().exists())
 
     def test_a_harness_that_is_not_parallel_safe_runs_one_session_at_a_time(self):
         self.adapter("""
