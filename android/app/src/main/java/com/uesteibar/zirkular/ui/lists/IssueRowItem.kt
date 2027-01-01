@@ -1,6 +1,5 @@
 package com.uesteibar.zirkular.ui.lists
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -30,12 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -49,9 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Progress
@@ -62,11 +52,11 @@ import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
 import com.uesteibar.zirkular.ui.ctxmenu.awaitIssueLongPress
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
-import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.TABULAR
 import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkColors
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlinx.coroutines.delay
 
@@ -81,64 +71,6 @@ fun rememberNowMs(): Long {
         }
     }
     return now
-}
-
-/**
- * Assignee avatar (human initials/photo, agent glyph, or dashed ring when unassigned) with a
- * dotted ring around it while someone holds the issue, as on the web. A stale claim shows nothing.
- */
-@Composable
-fun IssueAvatarWithClaim(
-    member: Member?,
-    hasActiveClaim: Boolean,
-    modifier: Modifier = Modifier,
-    size: Dp = 22.dp,
-) {
-    val c = Zk.colors
-    Box(
-        modifier
-            .size(size)
-            .semantics {
-                if (hasActiveClaim) contentDescription = "Active claim"
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (member != null) {
-            ZkAvatar(member, size = size)
-        } else {
-            val ringColor = c.t4.copy(alpha = 0.7f)
-            Canvas(Modifier.size(size)) {
-                val stroke = 1.3.dp.toPx()
-                val inset = 1.dp.toPx()
-                drawCircle(
-                    color = ringColor,
-                    radius = (this.size.minDimension - stroke) / 2f - inset,
-                    style = Stroke(
-                        width = stroke,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.4.dp.toPx(), 2.2.dp.toPx())),
-                    ),
-                )
-            }
-        }
-        if (hasActiveClaim) ClaimRing(around = size, agent = member?.isAgent == true)
-    }
-}
-
-/** The ring lies outside the avatar and takes no room of its own. */
-@Composable
-private fun ClaimRing(around: Dp, agent: Boolean) {
-    val color = Zk.colors.t2
-    Canvas(Modifier.wrapContentSize(unbounded = true).size(around + 6.dp)) {
-        val stroke = 1.5.dp.toPx()
-        val radius = if (agent) 9.dp.toPx() else size.minDimension / 2f
-        drawRoundRect(
-            color,
-            topLeft = Offset(stroke / 2, stroke / 2),
-            size = Size(size.width - stroke, size.height - stroke),
-            cornerRadius = CornerRadius(radius),
-            style = Stroke(stroke, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.1f, 3.dp.toPx()))),
-        )
-    }
 }
 
 /** Pause mark: a quiet pause glyph on rows (ZIR-88 demo) and a quiet pill on board cards. */
@@ -235,7 +167,7 @@ fun WaitingMark(
 
 /**
  * Compact ~50 dp issue row matching Linear's anatomy (`f001`–`f012`), the web's phone row CSS,
- * and the ZIR-88 claim ring & pause mark.
+ * the assignee avatar with its claim ring and badge, and the pause mark.
  */
 @Composable
 fun IssueRowItem(
@@ -260,8 +192,6 @@ fun IssueRowItem(
     val c = Zk.colors
     val haptic = LocalHapticFeedback.current
     val status = statusOverride ?: issueStatusOf(issue.status)
-    val assignee = issue.assigneeId?.let { view.members[it] }
-    val hasActiveClaim = activeClaim(issue, nowMs) != null
     val isPaused = !issue.pausedBy.isNullOrEmpty()
     val waiting = marks.waitingByIssue[issue.key]
     val isBlocked = issue.key in marks.hasOpenBlockers
@@ -395,7 +325,6 @@ fun IssueRowItem(
             if (isPaused) {
                 PausedMark(compact = true)
             }
-            ActivityMark(issue, nowMs, compact = true)
             if (waiting != null) {
                 WaitingMark(waiting, view.members[waiting.who]?.short, compact = true)
             }
@@ -406,14 +335,13 @@ fun IssueRowItem(
                 ZkIcon(ZkIcons.Ban, tint = c.t3, size = 14.dp, contentDescription = "Blocked")
             }
             if (showAssignee) {
-                IssueAvatarWithClaim(
-                    member = assignee,
-                    hasActiveClaim = hasActiveClaim,
-                    size = 22.dp,
-                )
+                AssigneeAvatar(issue, view, nowMs, surface = c.behindRow(highlighted))
             }
         }
     }
 }
+
+/** The colour behind a row, which the avatar's badge cuts itself out with. */
+private fun ZkColors.behindRow(highlighted: Boolean) = if (highlighted) sel else bg
 
 private class RowCoordHolder(var coords: LayoutCoordinates? = null)

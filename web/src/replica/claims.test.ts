@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeClaim, claimSummary, claimTip, isStale } from './claims'
+import { activeClaim, claimSummary, isStale } from './claims'
 import type { Claim, Issue, Member } from './types'
 
 const NOW = 10_000_000
@@ -34,8 +34,4 @@ describe('claims', () => {
     expect(claimSummary(claim({ renewed_at: NOW }), undefined, NOW)).toBe('someone · PM chat · renewed just now')
   })
 
-  it('words the avatar tooltip as who, which chat, and how long ago it was renewed', () => {
-    expect(claimTip(claim({ renewed_at: NOW - 2 * 3600_000 }), tenex, NOW)).toBe('Claimed by Tenex · PM chat · 2h')
-    expect(claimTip(claim({ label: null, renewed_at: NOW - 5 * 60_000 }), tenex, NOW)).toBe('Claimed by Tenex · 5m')
-  })
 })
