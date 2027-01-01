@@ -61,7 +61,6 @@ import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.lists.ActivityGlyph
-import com.uesteibar.zirkular.ui.lists.activityLabel
 import com.uesteibar.zirkular.ui.lists.activityOf
 import com.uesteibar.zirkular.ui.pickers.Property
 import com.uesteibar.zirkular.ui.repeat.RepeatTarget
@@ -238,7 +237,7 @@ private fun QuietLine(
 @Composable
 private fun ActivityRow(issue: Issue, ctx: IssueContext) {
     val activity = activityOf(issue, ctx.now) ?: return
-    val says = if (activity.working) "${ctx.name(activity.member)} is working now" else activityLabel(activity)
+    val says = if (activity.working) "${ctx.name(activity.member)} is working now" else "Queued"
     PanelLine(
         listOfNotNull(says, activity.reason).joinToString(" · "),
         fixed = rel(activity.since, ctx.now),

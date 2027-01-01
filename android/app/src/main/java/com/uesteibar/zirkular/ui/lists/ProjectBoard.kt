@@ -1302,7 +1302,7 @@ private fun TrackedBoardCard(
 /**
  * Board card with Linear's soft lift and Zirkular monochrome metadata:
  * key (+ project icon on multi-project views), parent crumb, assignee avatar + active claim ring,
- * status glyph + title, and quiet meta chips (sub-issue progress, blockers, paused, activity, waiting,
+ * status glyph + title, and quiet meta chips (sub-issue progress, blockers, paused, waiting,
  * epic, due date, labels).
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -1324,8 +1324,6 @@ fun BoardCard(
     val c = Zk.colors
     val shape = CARD_SHAPE
     val status = issueStatusOf(issue.status)
-    val assignee = issue.assigneeId?.let { view.members[it] }
-    val hasActiveClaim = activeClaim(issue, nowMs) != null
     val isPaused = !issue.pausedBy.isNullOrEmpty()
     val waiting = marks.waitingByIssue[issue.key]
     val epic = issue.epicId?.let { view.epics[it] }
@@ -1334,7 +1332,7 @@ fun BoardCard(
     val isBlocked = issue.key in marks.hasOpenBlockers
 
     val due = dueOf(issue, now.zone)
-    val hasMeta = isPaused || activityOf(issue, nowMs) != null || waiting != null || epic != null || due != null ||
+    val hasMeta = isPaused || waiting != null || epic != null || due != null ||
         issue.labels.isNotEmpty() || subProgress != null || isBlocked
 
     val borderColor = when {
@@ -1343,6 +1341,7 @@ fun BoardCard(
         else -> c.line2
     }
     val borderWidth = if (highlighted) 1.5.dp else 1.dp
+    val surface = if (highlighted && !lifted) c.hover else c.surface
     val surfaceMod = if (lifted) {
         Modifier
             .zkFloating(shape, lift = ZkLift.Card, color = c.surface)
@@ -1367,7 +1366,7 @@ fun BoardCard(
                 spotColor = c.shadow,
             )
             .clip(shape)
-            .background(if (highlighted) c.hover else c.surface)
+            .background(surface)
             .border(borderWidth, borderColor, shape)
     }
 
@@ -1395,11 +1394,7 @@ fun BoardCard(
             if (showLock) {
                 ZkIcon(ZkIcons.Lock, tint = c.t3, size = 13.dp, contentDescription = "Agent-owned")
             }
-            IssueAvatarWithClaim(
-                member = assignee,
-                hasActiveClaim = hasActiveClaim,
-                size = 22.dp,
-            )
+            AssigneeAvatar(issue, view, nowMs, surface)
         }
 
         Spacer(Modifier.height(7.dp))
@@ -1441,7 +1436,6 @@ fun BoardCard(
                 if (isPaused) {
                     PausedMark(compact = false)
                 }
-                ActivityMark(issue, nowMs, compact = false)
                 if (waiting != null) {
                     WaitingMark(waiting, view.members[waiting.who]?.short, compact = false)
                 }
