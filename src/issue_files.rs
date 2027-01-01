@@ -7,14 +7,18 @@
 use std::collections::HashSet;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use axum::body::Bytes;
 use futures_util::{Stream, StreamExt};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::Semaphore;
 
+use crate::apply::{file_name, MAX_NAME_CHARS};
 use crate::error::{Error, Result};
+use crate::heif;
 
 /// Where the files live inside the data directory.
 pub const DIR: &str = "issue-files";
@@ -48,6 +52,9 @@ const READ_CHUNK: usize = 64 * 1024;
 /// What a URL and a header keep of a file name.
 const MAX_SLUG_CHARS: usize = 100;
 const FALLBACK_NAME: &str = "file";
+const JPEG_SUFFIX: &str = ".jpg";
+/// Extensions of a converted photo's name that `JPEG_SUFFIX` takes the place of.
+const REPLACED_EXTENSIONS: [&str; 5] = ["heic", "heif", "hif", "jpg", "jpeg"];
 
 /// Types a browser may show inline, by what the first bytes say. Nothing else is,
 /// SVG and HTML included: they can run script.
@@ -65,7 +72,7 @@ const INLINE_TYPES: [&str; 8] = [
 const MP4_BRANDS: [&[u8]; 9] = [
     b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ",
 ];
-const AVIF_BRANDS: [&[u8]; 2] = [b"avif", b"avis"];
+pub(crate) const AVIF_BRANDS: [&[u8]; 2] = [b"avif", b"avis"];
 const QUICKTIME_BRAND: &[u8] = b"qt  ";
 const WEBM_DOCTYPE: &[u8] = b"webm";
 
@@ -90,17 +97,9 @@ pub fn detect_type(head: &[u8]) -> &'static str {
         } else {
             OCTET_STREAM
         }
-    } else if head.len() >= 12 && &head[4..8] == b"ftyp" {
-        let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let boxed = &head[8..size.clamp(12, head.len())];
-        let brands = boxed
-            .chunks(4)
-            .enumerate()
-            // The second word is a version number, not a brand.
-            .filter(|(i, c)| *i != 1 && c.len() == 4)
-            .map(|(_, c)| c);
+    } else {
         let mut kind = OCTET_STREAM;
-        for brand in brands {
+        for brand in ftyp_brands(head) {
             if AVIF_BRANDS.contains(&brand) {
                 return "image/avif";
             }
@@ -111,9 +110,26 @@ pub fn detect_type(head: &[u8]) -> &'static str {
             }
         }
         kind
-    } else {
-        OCTET_STREAM
     }
+}
+
+/// The brands an ISO media file (MP4, AVIF, HEIF) says it is, the major one
+/// first. None for any other file.
+pub(crate) fn ftyp_brands(head: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let boxed = match head {
+        [a, b, c, d, b'f', b't', b'y', b'p', ..] if head.len() >= 12 => {
+            let size = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+            &head[8..size.clamp(12, head.len())]
+        }
+        _ => &[],
+    };
+    let (words, _) = boxed.as_chunks::<4>();
+    words
+        .iter()
+        .enumerate()
+        // The second word is a version number, not a brand.
+        .filter(|(i, _)| *i != 1)
+        .map(|(_, brand)| brand.as_slice())
 }
 
 pub fn is_inline(content_type: &str) -> bool {
@@ -277,6 +293,24 @@ pub fn max_bytes_from(value: Option<&str>) -> Result<u64> {
     }
 }
 
+/// `photo.heic` → `photo.jpg`, no longer than a name may be.
+fn jpeg_name(name: &str) -> String {
+    let stem = match name.rsplit_once('.') {
+        Some((stem, extension))
+            if !stem.is_empty()
+                && REPLACED_EXTENSIONS
+                    .iter()
+                    .any(|e| extension.eq_ignore_ascii_case(e)) =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    let room = MAX_NAME_CHARS - JPEG_SUFFIX.len();
+    let stem: String = stem.chars().take(room).collect();
+    format!("{stem}{JPEG_SUFFIX}")
+}
+
 /// A file that was written and hashed but is not in place yet. Dropping it
 /// removes the temp file, so every early return and every dropped connection
 /// cleans up.
@@ -285,6 +319,7 @@ pub struct Staged {
     pub sha256: String,
     pub size: u64,
     pub content_type: &'static str,
+    heif: bool,
     placed: bool,
 }
 
@@ -302,6 +337,9 @@ pub struct IssueFiles {
     /// Held while a file is put in place and its row is written, and while the
     /// sweep runs: the sweep never sees a file whose row is about to be written.
     pub lock: tokio::sync::Mutex<()>,
+    /// Held by the one HEIC conversion that decodes at a time: a 12 MP photo
+    /// takes about 80 MB.
+    converting: Arc<Semaphore>,
 }
 
 /// An open file with the length to serve and where it starts.
@@ -320,6 +358,7 @@ impl IssueFiles {
             root,
             max_bytes,
             lock: tokio::sync::Mutex::new(()),
+            converting: Arc::new(Semaphore::new(1)),
         })
     }
 
@@ -348,6 +387,7 @@ impl IssueFiles {
             sha256: String::new(),
             size: 0,
             content_type: OCTET_STREAM,
+            heif: false,
             placed: false,
         };
         let mut file = tokio::io::BufWriter::new(file);
@@ -369,7 +409,41 @@ impl IssueFiles {
         file.flush().await.map_err(io)?;
         staged.sha256 = crate::auth::hex(&hasher.finalize());
         staged.content_type = detect_type(&head);
+        staged.heif = heif::is_still(&head);
         Ok(staged)
+    }
+
+    /// What an upload is stored as, and under which name: a HEIC photo as a
+    /// JPEG, anything else as it came. A HEIC that cannot be converted stays as
+    /// it came too: an upload never fails because of this.
+    pub async fn as_picture(&self, staged: Staged, name: String) -> (Staged, String) {
+        // A name that is refused stays refused.
+        let Ok(called) = file_name(&name) else {
+            return (staged, name);
+        };
+        if !staged.heif {
+            return (staged, name);
+        }
+        match self.jpeg_of(&staged.path).await {
+            Ok(jpeg) => (jpeg, jpeg_name(&called)),
+            Err(why) => {
+                tracing::warn!("a HEIC is stored as it came: {why}");
+                (staged, name)
+            }
+        }
+    }
+
+    async fn jpeg_of(&self, heic: &Path) -> std::result::Result<Staged, heif::Failure> {
+        let turn = self.converting.clone().acquire_owned().await?;
+        let heic = heic.to_path_buf();
+        // Off the async runtime. The turn goes with the work, which runs on when
+        // the request is dropped, and a panic in the decoder comes back as an error.
+        let jpeg = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            heif::to_jpeg(&std::fs::read(heic)?)
+        })
+        .await??;
+        Ok(self.stage_bytes(jpeg.into()).await?)
     }
 
     /// Put a staged file under its hash. When the same bytes are already there

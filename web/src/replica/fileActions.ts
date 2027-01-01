@@ -5,6 +5,7 @@ import { showToast, showUndo } from '../ui/toast'
 import { deleting, undoable, type Undoable } from './actions'
 import { KIND } from './reducer'
 import type { IssueFile } from './types'
+import { heldByText } from './files'
 import { commit, commitAfter, localEvent, receiveAnswer, useReplica } from './store'
 
 /** A file on its way up: what the screen shows under the issue's files while it goes. */
@@ -83,7 +84,7 @@ export function uploadPending(scope: string, file: File, inline: boolean) {
     false,
     (o) => api.uploadPendingFile(file, o),
     (sent) => {
-      const waiting: PendingFile = { ...sent.file, issue_key: '', scope, inline }
+      const waiting: PendingFile = { ...sent.file, issue_key: '', scope, inline: heldByText(inline, sent.file) }
       useUploads.setState((s) => ({ pending: { ...s.pending, [waiting.id]: waiting } }))
       return waiting
     },

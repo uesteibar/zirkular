@@ -32,6 +32,14 @@ class FilesTest {
     }
 
     @Test
+    fun `a HEIC photo on the phone is a picture, and one the server stored as it came is a file`() {
+        assertEquals(MediaKind.Image, mediaKind("image/heic", "IMG_0001.HEIC"))
+        assertEquals(MediaKind.Image, mediaKind("image/heif", "photo"))
+        listOf("a.heic", "a.heif", "a.HIF").forEach { assertEquals(MediaKind.Image, mediaKind("", it)) }
+        assertNull(mediaKind(file(name = "IMG_0001.heic", type = "application/octet-stream")))
+    }
+
+    @Test
     fun `sizes read in the largest unit that fits`() {
         assertEquals("0 B", formatSize(0))
         assertEquals("1023 B", formatSize(1023))

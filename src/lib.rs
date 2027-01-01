@@ -13,6 +13,7 @@ pub mod decision;
 pub mod error;
 pub mod events;
 pub mod fetch;
+mod heif;
 pub mod hub;
 pub mod issue_files;
 pub mod mcp;

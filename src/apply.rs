@@ -14,7 +14,7 @@ mod inbox;
 mod issue_files;
 mod notifications;
 mod once;
-pub(crate) use issue_files::file_name;
+pub(crate) use issue_files::{file_name, MAX_NAME_CHARS};
 mod links;
 mod personal;
 #[cfg(test)]

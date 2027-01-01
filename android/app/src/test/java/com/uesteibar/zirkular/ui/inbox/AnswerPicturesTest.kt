@@ -112,6 +112,16 @@ class AnswerPicturesTest {
     }
 
     @Test
+    fun `a HEIC photo goes up for an answer, and shows as the picture the server made of it`() {
+        open(TEXT)
+        add(TEXT, 1, type = "image/heic")
+        arrives(1, type = "image/jpeg")
+
+        assertEquals(emptyList<String>(), toasts)
+        assertEquals(mapOf("text" to BlockValue.FreeText(shown(1))), answerTo(WHY).first)
+    }
+
+    @Test
     fun `a picture alone as own words replaces the choices, and goes as the note of a decision`() {
         open(WORDS)
         add(WORDS, 1)

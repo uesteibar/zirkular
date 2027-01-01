@@ -52,6 +52,16 @@ describe('mediaKind', () => {
     expect(mediaKind({ type: '', name: 'clip.MOV' })).toBe('video')
     expect(mediaKind({ type: '', name: 'photo.jpeg' })).toBe('image')
   })
+
+  it('reads a HEIC photo about to be uploaded as a picture: the server makes a JPEG of it', () => {
+    expect(mediaKind({ type: 'image/heic', name: 'IMG_0001.HEIC' })).toBe('image')
+    expect(mediaKind({ type: 'image/heif', name: 'photo' })).toBe('image')
+    for (const name of ['a.heic', 'a.heif', 'a.HIF']) expect(mediaKind({ type: '', name })).toBe('image')
+  })
+
+  it('leaves a HEIC the server stored as it came a file, not a broken picture', () => {
+    expect(mediaKind({ type: 'application/octet-stream', name: 'IMG_0001.heic' })).toBeNull()
+  })
 })
 
 describe('formatSize', () => {

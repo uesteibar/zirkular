@@ -1589,7 +1589,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Upload a file (base64, up to about 5 MB). With `key` it goes on that issue (then `add_comment` `attachments: [id]`). Without `key` it waits for an issue you are about to create: pass its `id` in `create_issue` `files`.",
+        description = "Upload a file (base64, up to about 5 MB; HEIC becomes JPEG). With `key` it goes on that issue (then `add_comment` `attachments: [id]`). Without `key` it waits for an issue you are about to create: pass its `id` in `create_issue` `files`.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

@@ -8,6 +8,7 @@ use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tower::ServiceExt;
 use zirkular::apply::apply;
@@ -1084,4 +1085,273 @@ async fn the_sweep_drops_pending_files_after_a_day_and_keeps_bytes_another_file_
         ana.get(young["url"].as_str().unwrap()).await.bytes.as_ref(),
         PNG
     );
+}
+
+// HEIC photos are stored as JPEG. The fixtures are made up: `tests/fixtures/heic/make.py`.
+
+/// 64×48, the left half `RUST` and the right half `BLUE`.
+const HEIC: &[u8] = include_bytes!("fixtures/heic/halves.heic");
+const RUST: [u8; 3] = [200, 100, 50];
+const BLUE: [u8; 3] = [50, 100, 200];
+const WHITE: [u8; 3] = [255, 255, 255];
+const ROOMY: u64 = 1 << 20;
+
+struct Jpeg {
+    width: usize,
+    height: usize,
+    rgb: Vec<u8>,
+    icc: Option<Vec<u8>>,
+}
+
+impl Jpeg {
+    fn read(bytes: &[u8]) -> Jpeg {
+        use zune_jpeg::zune_core::bytestream::ZCursor;
+        let mut decoder = zune_jpeg::JpegDecoder::new(ZCursor::new(bytes));
+        let rgb = decoder.decode().expect("a JPEG");
+        let (width, height) = decoder.dimensions().unwrap();
+        Jpeg {
+            width,
+            height,
+            rgb,
+            icc: decoder.icc_profile(),
+        }
+    }
+
+    /// Both encoders lose a little, so colours are close rather than equal.
+    fn assert_colour(&self, x: usize, y: usize, want: [u8; 3]) {
+        let at = (y * self.width + x) * 3;
+        let got = &self.rgb[at..at + 3];
+        let close = got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 4);
+        assert!(close, "({x}, {y}) is {got:?}, not {want:?}");
+    }
+}
+
+/// Upload a HEIC and read back what the server keeps and serves.
+async fn stored(ana: &Client, key: &str, name: &str, bytes: &[u8]) -> (Value, Bytes) {
+    let reply = ana.upload(key, name, bytes).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let file = reply.json()["file"].clone();
+    let served = ana.get(file["url"].as_str().unwrap()).await;
+    assert_eq!(served.status, StatusCode::OK);
+    (file, served.bytes)
+}
+
+async fn converted(bytes: &[u8]) -> Jpeg {
+    let app = Client::with_limit(ROOMY);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+    let (file, served) = stored(&ana, &key, "photo.heic", bytes).await;
+    assert_eq!(file["type"], "image/jpeg", "{file}");
+    Jpeg::read(&served)
+}
+
+#[tokio::test]
+async fn a_heic_photo_is_stored_as_a_jpeg_that_shows_in_line() {
+    let app = Client::with_limit(ROOMY);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+
+    let (file, served) = stored(&ana, &key, "IMG 1.HEIC", HEIC).await;
+    assert_eq!(file["name"], "IMG 1.jpg");
+    assert_eq!(file["type"], "image/jpeg");
+    assert_eq!(file["size"], served.len());
+    let sha256: String = Sha256::digest(&served)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(file["sha256"], sha256);
+    let url = file["url"].as_str().unwrap();
+    assert!(url.ends_with("/IMG-1.jpg"), "{url}");
+    assert_eq!(file["markdown"], format!("![IMG 1.jpg]({url})"));
+    let jpeg = Jpeg::read(&served);
+    assert_eq!((jpeg.width, jpeg.height), (64, 48));
+    jpeg.assert_colour(8, 24, RUST);
+    jpeg.assert_colour(56, 24, BLUE);
+    assert_eq!(on_disk(&app.dir()).len(), 1, "the HEIC is not kept");
+}
+
+#[tokio::test]
+async fn a_heic_waiting_for_its_issue_is_converted_too() {
+    let app = Client::with_limit(ROOMY);
+    let ana = app.human("Ana", "ana@example.com").await;
+
+    let reply = ana
+        .raw(
+            "POST",
+            "/api/files?name=shot.heif",
+            Body::from(HEIC),
+            &[],
+            false,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let file = reply.json()["file"].clone();
+    assert_eq!(file["name"], "shot.jpg");
+    assert_eq!(file["type"], "image/jpeg");
+    let served = ana.get(file["url"].as_str().unwrap()).await;
+    assert_eq!(served.header("content-type"), "image/jpeg");
+    assert_eq!(Jpeg::read(&served.bytes).width, 64);
+}
+
+#[tokio::test]
+async fn a_jpeg_name_fits_whatever_the_heic_was_called() {
+    let app = Client::with_limit(ROOMY);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+    // The longest name a file may have.
+    let long = "a".repeat(255);
+
+    for (sent, kept) in [
+        ("photo.JPG", "photo.jpg".to_string()),
+        ("v1.2 draft", "v1.2 draft.jpg".to_string()),
+        (".heic", ".heic.jpg".to_string()),
+        (long.as_str(), format!("{}.jpg", &long[4..])),
+    ] {
+        let (file, _) = stored(&ana, &key, sent, HEIC).await;
+        assert_eq!(file["name"], kept, "{sent}");
+    }
+    let too_long = format!("{long}a");
+    let refused = ana.upload(&key, &too_long, HEIC).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_rotated_photo_is_stored_upright() {
+    let jpeg = converted(include_bytes!("fixtures/heic/rotated.heic")).await;
+    assert_eq!((jpeg.width, jpeg.height), (48, 64));
+    jpeg.assert_colour(24, 8, RUST);
+    jpeg.assert_colour(24, 56, BLUE);
+}
+
+#[tokio::test]
+async fn the_colour_profile_travels_with_the_picture() {
+    let heic: &[u8] = include_bytes!("fixtures/heic/p3-icc.heic");
+    // The `colr` box holding it: length, `colr`, `prof`, the profile.
+    let at = heic.windows(8).position(|w| w == b"colrprof").unwrap();
+    let length = u32::from_be_bytes(heic[at - 4..at].try_into().unwrap()) as usize;
+    let profile = &heic[at + 8..at - 4 + length];
+
+    assert_eq!(converted(heic).await.icc.as_deref(), Some(profile));
+}
+
+#[tokio::test]
+async fn display_p3_without_a_profile_is_converted_to_srgb() {
+    let jpeg = converted(include_bytes!("fixtures/heic/p3-nclx.heic")).await;
+    assert_eq!(jpeg.icc, None);
+    // `RUST` read as Display P3, written in sRGB.
+    jpeg.assert_colour(8, 24, [215, 93, 31]);
+}
+
+#[tokio::test]
+async fn transparency_becomes_white() {
+    let jpeg = converted(include_bytes!("fixtures/heic/alpha.heic")).await;
+    jpeg.assert_colour(8, 32, RUST);
+    jpeg.assert_colour(56, 32, WHITE);
+}
+
+#[tokio::test]
+async fn a_tiled_photo_is_put_together() {
+    let jpeg = converted(include_bytes!("fixtures/heic/grid.heic")).await;
+    assert_eq!((jpeg.width, jpeg.height), (192, 128));
+    jpeg.assert_colour(40, 100, RUST);
+    jpeg.assert_colour(150, 20, BLUE);
+}
+
+#[tokio::test]
+async fn where_and_with_what_a_photo_was_taken_is_not_kept() {
+    let heic: &[u8] = include_bytes!("fixtures/heic/exif.heic");
+    let has = |bytes: &[u8], word: &[u8]| bytes.windows(word.len()).any(|w| w == word);
+    assert!(has(heic, b"FIXTURE-CAMERA"));
+    let app = Client::with_limit(ROOMY);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+
+    let (_, served) = stored(&ana, &key, "photo.heic", heic).await;
+    assert!(!has(&served, b"FIXTURE-CAMERA") && !has(&served, b"Exif"));
+}
+
+#[tokio::test]
+async fn a_heic_that_cannot_be_converted_is_stored_as_it_came() {
+    let huge: &[u8] = include_bytes!("fixtures/heic/huge.heic");
+    // The same picture, claiming to be small: its stream still codes 100 MP.
+    let mut modest = huge.to_vec();
+    let ispe = modest.windows(4).position(|w| w == b"ispe").unwrap();
+    // `ispe`, four bytes of version and flags, then the width and the height.
+    modest[ispe + 8..ispe + 16].copy_from_slice(&[0, 0, 0, 64, 0, 0, 0, 64]);
+    let mut damaged = HEIC.to_vec();
+    let mdat = damaged.windows(4).position(|w| w == b"mdat").unwrap();
+    damaged[mdat + 4..].fill(0xA5);
+
+    let app = Client::with_limit(ROOMY);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+    for (what, bytes) in [
+        ("truncated", &HEIC[..HEIC.len() / 2]),
+        ("damaged", damaged.as_slice()),
+        ("over 100 megapixels", huge),
+        ("over 100 megapixels, claiming less", modest.as_slice()),
+        ("HDR", include_bytes!("fixtures/heic/hdr.heic").as_slice()),
+    ] {
+        let (file, served) = stored(&ana, &key, "x.heic", bytes).await;
+        assert_eq!(file["name"], "x.heic", "{what}");
+        assert_eq!(file["type"], "application/octet-stream", "{what}");
+        assert_eq!(served.as_ref(), bytes, "{what}");
+        let markdown = file["markdown"].as_str().unwrap();
+        assert!(markdown.starts_with("[x.heic]("), "{what}: {markdown}");
+    }
+}
+
+#[tokio::test]
+async fn a_video_sequence_or_an_avif_is_not_taken_for_a_photo() {
+    // Pictures the server could convert, under brands that say something else.
+    let mut sequence = HEIC.to_vec();
+    sequence[8..12].copy_from_slice(b"msf1");
+    let mut avif = HEIC.to_vec();
+    let miaf = avif.windows(4).position(|w| w == b"miaf").unwrap();
+    avif[miaf..miaf + 4].copy_from_slice(b"avif");
+
+    let app = Client::with_limit(ROOMY);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+    for (bytes, kind) in [
+        (&sequence, "application/octet-stream"),
+        (&avif, "image/avif"),
+    ] {
+        let (file, served) = stored(&ana, &key, "x.heic", bytes).await;
+        assert_eq!(file["type"], kind);
+        assert_eq!(served.as_ref(), bytes.as_slice());
+    }
+}
+
+#[tokio::test]
+async fn a_heic_whose_jpeg_would_be_over_the_limit_is_stored_as_it_came() {
+    let app = Client::with_limit(HEIC.len() as u64);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+
+    let (file, served) = stored(&ana, &key, "x.heic", HEIC).await;
+    assert_eq!(file["type"], "application/octet-stream");
+    assert_eq!(served.as_ref(), HEIC);
+    assert_eq!(on_disk(&app.dir()).len(), 1, "no temp file stays");
+}
+
+#[tokio::test]
+async fn a_heic_sent_again_with_its_key_is_the_first_one() {
+    let app = Client::with_limit(ROOMY);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+    let path = format!("/api/issues/{key}/files?name=a.heic");
+    let send = || {
+        ana.raw(
+            "POST",
+            &path,
+            Body::from(HEIC),
+            &[("idempotency-key", "k-1")],
+            false,
+        )
+    };
+
+    let (first, again) = (send().await, send().await);
+    assert_eq!(again.status, StatusCode::CREATED, "{:?}", again.json());
+    assert_eq!(again.json()["file"]["id"], first.json()["file"]["id"]);
 }

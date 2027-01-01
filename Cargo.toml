@@ -48,12 +48,15 @@ form_urlencoded = "1.2"
 flate2 = "1.1"
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }
 similar = "3.3.0"
+heic-rs = { version = "0.2.2", default-features = false, features = ["std"] }
+jpeg-encoder = "0.7.1"
 
 [dev-dependencies]
 http-body-util = "0.1.5"
 proptest = "1.12.0"
 tempfile = "3.27.0"
 tower = "0.5.3"
+zune-jpeg = "0.5.19"
 
 # Line tables are enough for a panic's backtrace and halve `target`. Dependencies are built once and
 # then run by every test, so they are worth optimising: edits rebuild faster and tests run faster.
