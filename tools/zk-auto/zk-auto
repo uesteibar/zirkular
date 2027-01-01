@@ -168,7 +168,7 @@ HARNESSES = ("hermes", "t3-code", "pi", "claude-code", "codex", "opencode")  # t
 ADAPTERS = Path(__file__).resolve().parent / "adapters"
 DEFAULT_HARNESS = HARNESSES[0]
 HERMES_ENV = "ZK_AUTO_HERMES"  # what the old --hermes option sets, for the default adapter
-VERB_TIMEOUT = {"describe": 60, "sessions": 60, "where": 60, "archive": 120, "steer": 60}  # seconds; `run` has none
+VERB_TIMEOUT = {"describe": 60, "sessions": 60, "where": 60, "archive": 120, "steer": 60, "setup": 120}  # seconds; `run` has none
 DRAIN_SECONDS = 10  # what an adapter leaves running can go on printing on its stdout
 EXIT_UNSUPPORTED = 2  # an adapter that does not know the verb or the contract version
 ENDED, ASKING, USAGE_LIMIT, FAILED = OUTCOMES = ("ended", "asking", "usage_limit", "failed")
@@ -752,10 +752,10 @@ class Harness:
             self._check("describe", isinstance(answer.get(name), (str, type(None))), f"{name} must be a path")
         for name in ("parallel_safe", "can_archive"):
             self._check("describe", isinstance(answer.get(name), bool), f"{name} must be true or false")
-        background_wakes = answer.get("background_wakes", True)
-        self._check("describe", isinstance(background_wakes, bool), "background_wakes must be true or false")
-        steers = answer.get("steers", False)
-        self._check("describe", isinstance(steers, bool), "steers must be true or false")
+        flags = {name: answer.get(name, default)
+                 for name, default in (("background_wakes", True), ("steers", False), ("setup", False))}
+        for name, flag in flags.items():
+            self._check("describe", isinstance(flag, bool), f"{name} must be true or false")
         projects = answer.get("projects")
         self._check("describe", projects is None or (isinstance(projects, list) and all(isinstance(p, str) for p in projects)),
                     "projects must be a list of Zirkular project keys, or left out")
@@ -767,9 +767,16 @@ class Harness:
         self.folders = folders  # where the sessions work, as far as the adapter knows
         self.name, self.claim_prefix = answer["name"], answer["claim_prefix"]
         self.parallel_safe, self.can_archive = answer["parallel_safe"], answer["can_archive"]
-        self.background_wakes, self.steers = background_wakes, steers
+        self.background_wakes, self.steers, self.has_setup = flags["background_wakes"], flags["steers"], flags["setup"]
         self.home = Path(answer.get("home") or config_dir() / "zk-auto" / self.profile).expanduser()
         self.env_file = Path(answer.get("env_file") or self.home / ".env").expanduser()
+
+    def setup(self):
+        """Let the adapter set up its harness for zk-auto, when it has that verb. What it changed, in one
+        line, or None."""
+        changed = self._call("setup").get("changed") if self.has_setup else None
+        self._check("setup", isinstance(changed, (str, type(None))), "changed must be one line of text")
+        return changed
 
     def sessions(self, **which):
         """{title: Session} of the live sessions ``which`` asks for; the newest one of each title."""
@@ -3133,6 +3140,9 @@ def check_profile(args):
 
 def install(args):
     harness = check_profile(args)
+    changed = harness.setup()  # before anything is written: when it fails, nothing starts
+    if changed:
+        print(changed)
     save_limits(args, harness)
     unreadable = unreadable_by_a_service(harness.folders) if on_a_mac() else []
     if unreadable:

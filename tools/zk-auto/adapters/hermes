@@ -8,7 +8,8 @@ background processes, so a notifying background process still opens a new turn a
 client has exited.
 
 Background: a session has it while it owns such a process or a running background subagent, and while the
-gateway runs a turn there that zk-auto did not start.
+gateway runs a turn there that zk-auto did not start. A process notifies when processes.json says so, or,
+as Hermes does not write that flag there at once, when the tool result in its owner's transcript does.
 
 Asking: a turn that needs a person (an OK for a protected file) makes the one-shot client exit 3 while
 the turn goes on in the gateway. Such a session is `asking` while state.db holds an open one-shot turn
@@ -18,6 +19,11 @@ Steering: `steer` gives a text to the turn that runs in a session, through the g
 one. It needs Hermes' own Python, so _hermes_steer.py runs under `hermes --run-module`. The gateway
 takes a text before the model reads it, and drops it when the turn ends first, so only state.db's
 transcript says `delivered`.
+
+Setup: a one-shot `hermes chat` holds its turn for a notifying background process, 600 s by default,
+and the running turn takes no text then. `setup`, which `zk-auto install` calls, sets the profile's
+`terminal.oneshot_completion_wait_seconds` to 0: the turn ends at once, and the result opens a new
+turn in the same session.
 
 Projects: one Hermes project per Zirkular project, matched by name (case and punctuation do not
 matter; "Building Admin" matches `building-admin`). A missing one is created on the first issue, with
@@ -47,11 +53,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 CONTRACT = 1
-VERBS = ("describe", "sessions", "run", "archive", "where", "steer")
+VERBS = ("describe", "sessions", "run", "archive", "where", "steer", "setup")
 EXIT_FAILED, EXIT_UNSUPPORTED = 1, 2
 EXE_VAR = "ZK_AUTO_HERMES"
 PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project created here
 PROJECT_LOCK = Path("cache", "zk-auto", "projects.lock")  # in the profile home: the projects are the profile's
+ONE_SHOT_WAIT = "terminal.oneshot_completion_wait_seconds"  # see "Setup" above
 PS_SECONDS = 10
 DRAIN_SECONDS = 10  # what `hermes chat` leaves running can go on printing on its stdout
 STEER_HELPER = Path(__file__).resolve().parent / "_hermes_steer.py"
@@ -165,6 +172,16 @@ def running(pids):
     return {int(pid) for pid, state, *_ in states if not state.startswith("Z")}
 
 
+def says_armed(content, proc):
+    """Whether this tool result is about ``proc`` and says it will notify. Only the result's own fields count:
+    the list of all processes has the others in it. Hermes may add a note after the JSON."""
+    try:
+        result = json.JSONDecoder().raw_decode(content)[0]
+    except ValueError:
+        return False
+    return isinstance(result, dict) and (result.get("session_id"), result.get("notify_on_complete")) == (proc, True)
+
+
 class Hermes:
     PROJECT_ROW = re.compile(r"^[* ] (\S+)\s+(.+?)\s+\[\d+ folder\(s\)\]\s*$")
     SESSION_ANNOUNCE = re.compile(rb"^Session: (\S+)")
@@ -178,7 +195,18 @@ class Hermes:
     # -- verbs --
     def describe(self, call):
         return {"name": "Hermes", "claim_prefix": "hermes", "home": str(self.home()),
-                "parallel_safe": True, "can_archive": True, "steers": True}
+                "parallel_safe": True, "can_archive": True, "steers": True, "setup": True}
+
+    def setup(self, call):
+        said, seconds = self._one_shot_wait()
+        if seconds == 0:
+            return {}
+        self._config("set", ONE_SHOT_WAIT, "0")
+        now, seconds = self._one_shot_wait()  # a managed install refuses `config set` and still exits 0
+        if seconds != 0:
+            raise HermesError(f"`hermes config set` changed nothing: {ONE_SHOT_WAIT} of profile {self.profile} "
+                              f"is still {now}. Set it to 0 where this Hermes is configured")
+        return {"changed": f"Hermes profile {self.profile}: {ONE_SHOT_WAIT} set to 0 (was {said})"}
 
     def sessions(self, call):
         titles = call.get("titles")
@@ -323,6 +351,22 @@ class Hermes:
     def _hermes(self, *argv):
         return self._exec("-p", self.profile, *argv)
 
+    def _config(self, verb, *argv):
+        """What `hermes config <verb>` prints for the profile."""
+        run = self._hermes("config", verb, *argv)
+        if run.returncode != 0:
+            why = " ".join(run.stderr.split())[:200]  # zk-auto keeps one line
+            raise HermesError(f"`hermes config {verb}` of {argv[0]} exited {run.returncode}: {why}")
+        return run.stdout.strip()
+
+    def _one_shot_wait(self):
+        """The profile's one-shot wait, as Hermes prints it and in seconds."""
+        said = self._config("get", ONE_SHOT_WAIT)
+        try:
+            return said, float(said)
+        except ValueError:
+            raise HermesError(f"`hermes config get {ONE_SHOT_WAIT}` printed {said!r}, not a number") from None
+
     def home(self):
         """The profile's folder, as `hermes profile show` prints it (it fails when the profile is missing)."""
         if self._home is None:
@@ -375,27 +419,41 @@ class Hermes:
         """Ids of the sessions that own a live background process, from processes.json: those that it will
         notify (a worker, a wait), where the gateway opens a turn when it ends, and those where one opens
         only if it prints something or as a heartbeat (a server)."""
+        owned = self._processes()
+        notified, watching = set(), set()
+        for pid in running(owned) if owned else ():
+            for p in owned[pid]:
+                owners = {p.get("parent_session_id"), p.get("owner_task_id")}
+                if str(p.get("notify_on_complete")).lower() == "true":
+                    notified |= owners
+                elif p.get("watch_patterns") or p.get("heartbeat_seconds"):
+                    watching |= owners
+                elif self._armed(p.get("session_id"), p.get("parent_session_id"), p.get("owner_task_id")):
+                    notified |= owners
+        return notified, watching
+
+    def _processes(self):
+        """{pid: its entries} of processes.json, ended processes included; none while it cannot be read."""
         try:
             procs = json.loads((self.home() / "processes.json").read_text())
         except (OSError, ValueError):
-            return set(), set()
-        notified, watching, owned = set(), set(), {}
+            return {}
+        owned = {}
         for p in procs if isinstance(procs, list) else []:
-            notifies = str(p.get("notify_on_complete")).lower() == "true"
-            if not (notifies or p.get("watch_patterns") or p.get("heartbeat_seconds")):
-                continue
             try:
                 pid = int(p.get("pid"))
             except (ValueError, TypeError):
                 continue
-            if pid <= 0:  # to `kill` those are groups of processes
-                continue
-            owned.setdefault(pid, []).append(
-                (notified if notifies else watching, {p.get("parent_session_id"), p.get("owner_task_id")}))
-        for pid in running(owned) if owned else ():
-            for found, owners in owned[pid]:
-                found |= owners
-        return notified, watching
+            if pid > 0:  # to `kill` the others are groups of processes
+                owned.setdefault(pid, []).append(p)
+        return owned
+
+    def _armed(self, proc, parent, task):
+        """Whether the transcript of the owner, session ``parent`` or ``task``, says that ``proc`` will notify it. Hermes sets that
+        flag after it writes processes.json, and the file keeps `false` until another process starts or ends."""
+        rows = self._query("SELECT content FROM messages WHERE session_id IN (?, ?) AND role = 'tool' "
+                           "AND instr(content, ?) > 0", parent, task, proc)
+        return any(says_armed(content, proc) for content, in rows)
 
     def _announce(self, sid):
         """The first record of a turn, with the Hermes Desktop route to the session."""

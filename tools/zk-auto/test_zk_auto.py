@@ -41,6 +41,7 @@ print(json.dumps({"type": "agent_settled"}))
 HERMES_ADAPTER = ZK_AUTO.parent / "adapters" / "hermes"
 PROFILE = "agent-a"
 TOKEN = "zkt_test_secret_token"
+ONE_SHOT_WAIT = "terminal.oneshot_completion_wait_seconds"
 ME = "m_agent"
 HUMAN = "u_human"
 OTHER = "u_other"
@@ -119,6 +120,19 @@ elif argv[:2] == ["project", "create"]:
     slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-_") or "project"
     save_projects(projects() + [{"slug": slug, "name": name, "folders": folders}])
     print(f"Created project {slug} (p_2)")
+elif argv[:2] in (["config", "get"], ["config", "set"]):
+    path = os.path.join(HOME, "settings.json")
+    settings = json.load(open(path)) if os.path.exists(path) else {}
+    if argv[1] == "get":  # a key that nobody set prints its default
+        print(settings.get(argv[2], {"terminal.oneshot_completion_wait_seconds": "600.0"}[argv[2]]))
+    elif os.environ.get("FAKE_HERMES_CONFIG_SET") == "refused":
+        print("\u2717 config.yaml cannot be written", file=sys.stderr)
+        sys.exit(1)
+    elif os.environ.get("FAKE_HERMES_CONFIG_SET") == "managed":  # a package manager owns it: says so, exits 0
+        print("Cannot set configuration values: this Hermes is managed.", file=sys.stderr)
+    else:
+        json.dump({**settings, argv[2]: argv[3]}, open(path, "w"))
+        print(f"\u2713 Set {argv[2]} = {argv[3]}")
 elif argv[:1] == ["chat"]:
     workdir = option("--in")
     title = option("-c")
@@ -573,11 +587,48 @@ class ZkAutoCase(unittest.TestCase):
         self.spawned.extend(run.pids)
         return run
 
+    def shift(self, path, name, seconds=301):
+        data = json.loads(path.read_text())
+        for entry in data if isinstance(data, list) else [data]:
+            if entry.get(name):
+                entry[name] -= seconds
+        path.write_text(json.dumps(data))
+
+    def five_minutes(self):
+        for path in self.state_dir.glob("*/*/stopped.json"):
+            self.shift(path, "quiet")
+        for path in self.state_dir.glob("*/*/pending.json"):
+            self.shift(path, "seen")
+
+    def settle(self, run):
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))), "a turn still runs")
+        return run
+
+    def transcript(self, sid, content, role="tool"):
+        """A row of the session's transcript in state.db."""
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
+        con.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, "
+                    "content TEXT)")
+        con.execute("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)", (sid, role, content))
+        con.commit()
+        con.close()
+
     def hermes_calls(self):
         return complete_records(self.root / "argv.log")
 
     def chats(self):
         return [c for c in self.hermes_calls() if c.get("kind") == "chat"]
+
+    def hold_for(self, seconds):
+        """Set the profile's one-shot wait, as the fake `hermes config` keeps it."""
+        (self.home / "settings.json").write_text(json.dumps({ONE_SHOT_WAIT: seconds}))
+
+    def one_shot_wait(self):
+        path = self.home / "settings.json"
+        return json.loads(path.read_text())[ONE_SHOT_WAIT] if path.exists() else None
+
+    def config_sets(self):
+        return [c["argv"] for c in self.hermes_calls() if c.get("argv", [])[:2] == ["config", "set"]]
 
     def wait_chats(self, n):
         self.assertTrue(wait_for(lambda: len(self.chats()) >= n), f"expected {n} chat(s), got {self.chats()}")
@@ -2646,6 +2697,48 @@ class InstallTests(ZkAutoCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn("drop --url", run.stderr)
 
+    def test_install_sets_the_one_shot_wait_to_0_and_says_the_old_value(self):
+        for old, said in ((None, "600.0"), ("43200", "43200")):  # never set, and set by someone
+            with self.subTest(old=old):
+                (self.home / "settings.json").unlink(missing_ok=True)
+                if old:
+                    self.hold_for(old)
+                run = self.zk("install", "--profile", PROFILE)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(self.one_shot_wait(), "0")
+                self.assertRegex(run.stdout, rf"{ONE_SHOT_WAIT}.* 0 .*was {said}\b")
+
+    def test_install_leaves_a_one_shot_wait_of_0_alone_and_says_nothing(self):
+        for zero in ("0", "0.0"):
+            with self.subTest(zero=zero):
+                self.hold_for(zero)
+                run = self.zk("install", "--profile", PROFILE)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertNotIn(ONE_SHOT_WAIT, run.stdout)
+                self.assertEqual(self.config_sets(), [])
+
+    def test_a_one_shot_wait_that_cannot_be_set_fails_the_install_and_starts_nothing(self):
+        for how, held, why in (("refused", "600.0", "config.yaml cannot be written"),
+                               ("managed", "600.0", "is still 600.0"),
+                               ("", "soon", "not a number")):
+            with self.subTest(why=why):
+                self.hold_for(held)
+                run = self.zk("install", "--profile", PROFILE, "--max-running", "3",
+                              env={"FAKE_HERMES_CONFIG_SET": how})
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(why, run.stderr)
+                self.assertFalse(self.unit_dir().exists())
+                self.assertEqual(self.systemctl_calls(), [])
+                self.assertFalse((self.home / "zk-auto-limits.json").exists())
+
+    def test_status_once_and_uninstall_leave_the_one_shot_wait(self):
+        self.hold_for("43200")
+        for command in ("status", "once", "uninstall"):
+            with self.subTest(command=command):
+                run = self.zk(command, "--profile", PROFILE)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual((self.one_shot_wait(), self.config_sets()), ("43200", []))
+
     def test_without_systemctl_install_prints_the_foreground_command(self):
         (self.bin / "systemctl").unlink()
         run = self.zk("install", "--profile", PROFILE)
@@ -2653,6 +2746,7 @@ class InstallTests(ZkAutoCase):
         self.assertIn("no `systemctl --user`", run.stdout)
         self.assertIn(f"{ZK_AUTO} watch --profile {PROFILE}", run.stdout)
         self.assertFalse(self.unit_dir().exists())
+        self.assertEqual(self.one_shot_wait(), "0")
 
 
 class MacInstallTests(ZkAutoCase):
@@ -2770,6 +2864,12 @@ class MacInstallTests(ZkAutoCase):
         self.assertEqual(self.zk("uninstall", "--profile", PROFILE).returncode, 0)
         self.assertFalse(self.plist.exists())
 
+    def test_a_one_shot_wait_that_cannot_be_set_writes_no_agent(self):
+        run = self.zk("install", "--profile", PROFILE, env={"FAKE_HERMES_CONFIG_SET": "refused"})
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertFalse(self.plist.exists())
+        self.assertEqual(self.launchctl_calls(), [])
+
     def test_install_says_why_launchd_did_not_take_it(self):
         run = self.zk("install", "--profile", PROFILE, env={"FAKE_LAUNCHD_REFUSES": "1"})
         self.assertEqual(run.returncode, 1)
@@ -2879,6 +2979,46 @@ class MacPythonTests(ZkAutoCase):
                 (self.bin / "xcode-select").unlink(missing_ok=True)
 
 
+def started(proc, notify=True, **more):
+    """What Hermes gives the model when a command goes to the background, as its transcript keeps it."""
+    return json.dumps({"output": "Background process started", "session_id": proc, "pid": 1, "exit_code": 0,
+                       "error": None, "notify_on_complete": notify, **more})
+
+
+class ArmedJobTests(ZkAutoCase):
+    """With a one-shot wait of 0 a turn ends while its job runs, and processes.json does not say yet that the
+    job will notify the session: Hermes sets that flag after it writes the file."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.once()  # the first pass only records the end of the feed
+        self.board.add_issue("ZIR-1", creator_id=HUMAN)
+        self.settle(self.once())
+        self.board.issues["ZIR-1"]["status"] = "in_progress"
+        (self.sid,), = self.session_rows("SELECT id FROM sessions")
+        (self.home / "processes.json").write_text(json.dumps([
+            {"session_id": "proc_job", "pid": os.getpid(), "notify_on_complete": False, "watch_patterns": [],
+             "heartbeat_seconds": 0, "parent_session_id": self.sid}]))
+
+    def status(self):
+        run = self.zk("status", "--profile", PROFILE, "--max-running", "1")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout
+
+    def test_an_armed_job_holds_a_slot_and_its_session_is_not_woken(self):
+        self.transcript(self.sid, started("proc_job"))
+        self.board.add_issue("ZIR-2")
+        self.assertNotIn("stopped half way", self.status())
+        for _ in range(2):
+            self.assertEqual(self.settle(self.once("--max-running", "1")).pids, [])
+            self.five_minutes()
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-1/claim"])
+
+    def test_a_process_that_was_not_armed_leaves_the_session_stopped_half_way(self):
+        self.assertIn("stopped half way: waits 5 minutes", self.status())
+
+
 class HermesAdapterTests(ZkAutoCase):
     """What the bundled adapter answers when it is called on its own."""
 
@@ -2936,6 +3076,33 @@ class HermesAdapterTests(ZkAutoCase):
         found = self.answer("sessions", prefix="", key_re="s-.*")["sessions"]
         self.assertEqual({s["id"]: s.get("background", "cannot tell") for s in found},
                          {"s-watch": "cannot tell", "s-beat": "cannot tell", "s-both": True, "s-server": False})
+
+    def test_a_process_without_a_flag_counts_when_the_transcript_of_its_session_says_it_was_armed(self):
+        gone = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+        gone.wait()
+        sids = ("s-armed", "s-task", "s-moved", "s-hint", "s-server", "s-silent", "s-elsewhere", "s-listed",
+                "s-quoted", "s-dead")
+        for sid in sids:
+            self.seed_session(sid, sid)
+        owner = {sid: {"parent_session_id": sid} for sid in sids}
+        owner["s-task"] = {"parent_session_id": "", "owner_task_id": "s-task"}
+        (self.home / "processes.json").write_text(json.dumps(
+            [{"session_id": f"proc_{sid}", "pid": gone.pid if sid == "s-dead" else os.getpid(),
+              "notify_on_complete": False, **owner[sid]} for sid in sids]))
+        for sid in ("s-armed", "s-task", "s-dead"):
+            self.transcript(sid, started(f"proc_{sid}"))
+        self.transcript("s-moved", json.dumps({"output": "", "status": "yielded_to_background",
+                                               "session_id": "proc_s-moved", "notify_on_complete": True}))
+        self.transcript("s-hint", started("proc_s-hint") + "\n\n[Tool loop warning: a note after the result]")
+        self.transcript("s-silent", started("proc_s-silent", notify=False))
+        self.transcript("s-armed", started("proc_s-elsewhere"))  # the row of another session
+        # `process_manage list` has every process in one result: the server is beside a job that was armed
+        self.transcript("s-listed", json.dumps({"processes": [
+            {"session_id": "proc_s-listed", "status": "running"},
+            {"session_id": "proc_gone", "notify_on_complete": True}]}))
+        self.transcript("s-quoted", started("proc_s-quoted"), role="user")
+        found = self.answer("sessions", prefix="", key_re="s-.*")["sessions"]
+        self.assertEqual({s["id"] for s in found if s["background"]}, {"s-armed", "s-task", "s-moved", "s-hint"})
 
     def test_a_turn_that_hermes_opened_itself_and_a_running_subagent_are_background_work(self):
         for sid in ("s-queued", "s-notified", "s-ours", "s-over", "s-parent", "s-crashed", "s-returned"):
@@ -3125,8 +3292,9 @@ class AdapterCase(ZkAutoCase):
     def adapter(self, code=""):
         """Write the template; ``code`` replaces some of its functions."""
         head, main = template_adapter().split('if __name__ == "__main__":')
-        # `steer` is optional, so the template has none: a test that writes one gets it among the verbs.
-        main = main.replace('"where": where}', '"where": where, **({"steer": steer} if "steer" in globals() else {})}')
+        # `steer` and `setup` are optional, so the template has none: a test that writes one gets it among the verbs.
+        main = main.replace('"where": where}', '"where": where, '
+                            '**{verb: globals()[verb] for verb in ("steer", "setup") if verb in globals()}}')
         self.cmd.write_text(head.replace("/usr/bin/env python3", sys.executable, 1) + RECORD_CALLS + code
                             + '\n\nif __name__ == "__main__":' + main)
         self.cmd.chmod(0o755)
@@ -3431,6 +3599,48 @@ def turn(call, sid):
             self.turn_over(name)
         given = {c["key"]: {k: c[k] for k in ("model", "provider", "reasoning") if k in c} for c in self.calls("run")}
         self.assertEqual(given, {"ZIR-1": {"model": "big", "provider": "acme", "reasoning": "high"}, "ZIR-2": {}})
+
+    def install_toy(self, setup="", declared=True):
+        """`install` on a toy adapter that answers ``describe`` with ``declared`` as "setup"."""
+        self.adapter(f"""
+def describe(call):
+    return {{"name": "Toy", "claim_prefix": "toy", "parallel_safe": True, "can_archive": True,
+             **({{}} if {declared!r} is None else {{"setup": {declared!r}}})}}
+
+def setup(call):
+    {setup or "return {}"}
+""")
+        return self.zk("install", "--profile", PROFILE, "--harness-cmd", str(self.cmd))
+
+    def service(self):
+        return self.fake_user_home / ".config" / "systemd" / "user" / "zk-auto@.service"
+
+    def test_install_calls_setup_only_when_the_adapter_says_it_has_it(self):
+        for declared in (None, False):
+            with self.subTest(declared=declared):
+                run = self.install_toy(declared=declared)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(self.calls("setup"), [])
+        run = self.install_toy()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.calls("setup"), [{"verb": "setup", "contract": 1, "profile": PROFILE}])
+
+    def test_install_prints_what_setup_changed(self):
+        quiet = self.install_toy()
+        told = self.install_toy('return {"changed": "Toy: turned the wait off"}')
+        self.assertEqual(told.returncode, 0, told.stderr)
+        self.assertEqual(told.stdout.replace("Toy: turned the wait off\n", "", 1), quiet.stdout)
+        self.assertNotEqual(told.stdout, quiet.stdout)
+
+    def test_a_failed_setup_fails_the_install_with_the_reason_and_starts_nothing(self):
+        for setup, declared, why in (('sys.exit("the toy config is locked")', True, "the toy config is locked"),
+                                     ('return {"changed": 5}', True, "changed must be"),
+                                     ("", "yes", "setup must be true or false")):
+            with self.subTest(why=why):
+                run = self.install_toy(setup, declared)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(why, run.stderr)
+                self.assertFalse(self.service().exists())
 
     def test_a_harness_that_is_not_parallel_safe_runs_one_session_at_a_time(self):
         self.adapter("""
@@ -4365,23 +4575,6 @@ class BackgroundWorkTests(AdapterCase):
 
 class NobodyWaitsCase(AdapterCase):
     """Time is not slept: ``five_minutes`` moves the start of each wait in the state files into the past."""
-
-    def shift(self, path, name, seconds=301):
-        data = json.loads(path.read_text())
-        for entry in data if isinstance(data, list) else [data]:
-            if entry.get(name):
-                entry[name] -= seconds
-        path.write_text(json.dumps(data))
-
-    def five_minutes(self):
-        for path in self.state_dir.glob("*/*/stopped.json"):
-            self.shift(path, "quiet")
-        for path in self.state_dir.glob("*/*/pending.json"):
-            self.shift(path, "seen")
-
-    def settle(self, run):
-        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))), "a turn still runs")
-        return run
 
     def later(self, *extra):
         """The pass that sees how things are, and the one 5 minutes after it. Returns the second."""

@@ -103,4 +103,5 @@ By Marcio Barrios, in [#71](https://github.com/uesteibar/zirkular/pull/71).
 ## Hermes
 
 The default. See [the zk-auto README](../README.md#the-hermes-adapter). It needs no `harness.json`.
+`install` changes one setting of the profile: [the one-shot wait](../README.md#the-one-shot-wait).
 It is the only one here with [`steer`](../README.md#steer): with the others, what arrives during a turn waits for it to end.
