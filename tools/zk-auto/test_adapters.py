@@ -6,6 +6,8 @@ Run: python3 tools/zk-auto/test_adapters.py
 """
 import json
 import os
+import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -23,7 +25,7 @@ UUID = "00000000-0000-4000-8000-000000000001"
 # A fake CLI: it answers from the rules of replay.json and records what it got. The rule with the
 # most words of the command line wins, then the newest.
 FAKE_CLI = """#!{python}
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 here = Path({here!r})
 argv = sys.argv[1:]
@@ -38,7 +40,8 @@ if argv[:1] == ["app-server"] and rules:
         message = json.loads(line)
         log({{"argv": argv, "rpc": message}})
         if "id" in message:
-            print(json.dumps({{"id": message["id"], "result": {{}}}}), flush=True)
+            result = rules[-1]["rpc"].get(message["method"], {{}})
+            print(json.dumps({{"id": message["id"], "result": result}}), flush=True)
     sys.exit()
 if argv[:2] == ["--run-module", "cProfile"] and (here / "modules").exists():  # Hermes runs a file in its own Python
     log({{"argv": argv, "home": os.environ.get("HERMES_HOME")}})
@@ -49,15 +52,24 @@ if argv[:2] == ["--run-module", "cProfile"] and (here / "modules").exists():  # 
     sys.exit()
 stdin = "" if sys.stdin.isatty() else sys.stdin.read()
 log({{"argv": argv, "cwd": os.getcwd(), "stdin": stdin,
-     "env": {{k: v for k, v in os.environ.items() if k.startswith(("BASH_", "CLAUDE_"))}}}})
+     "env": {{k: v for k, v in os.environ.items() if k.startswith(("BASH_", "CLAUDE_", "ZK_AUTO_"))}}}})
 if not rules:
     sys.exit("fake CLI: no rule for " + " ".join(argv))
 rule = max(enumerate(rules), key=lambda r: (len(r[1]["match"]), r[0]))[1]
 out, err = rule["stdout"], rule["stderr"]
 if rule["unique"]:  # each process gets its own session id
     out = out.replace(rule["unique"], rule["unique"] + "-" + str(os.getpid()))
-sys.stdout.write(out)
 sys.stderr.write(err)
+if rule["hold"]:  # the turn goes on, before its last line, until the test makes the file "go"
+    lines = out.splitlines(True)
+    out = lines.pop()
+    sys.stdout.write("".join(lines))
+    sys.stdout.flush()
+    for _ in range(3000):
+        if (here / "go").exists():
+            break
+        time.sleep(0.01)
+sys.stdout.write(out)
 sys.exit(rule["exit"])
 """
 
@@ -109,7 +121,7 @@ class AdapterCase(unittest.TestCase):
     def save_rules(self):
         (self.root / "replay.json").write_text(json.dumps(self.rules))
 
-    def replay(self, *match, fixture=None, stdout="", stderr="", exit=0, unique=None):
+    def replay(self, *match, fixture=None, stdout="", stderr="", exit=0, unique=None, hold=False, rpc=None):
         """Answer command lines that contain ``match``. A ``fixture`` is a recording of this CLI:
         ``NAME.jsonl`` or ``NAME.out`` for stdout, and ``NAME.err`` for stderr."""
         if fixture:
@@ -117,7 +129,8 @@ class AdapterCase(unittest.TestCase):
             read = lambda *names: "".join((folder / n).read_text() for n in names if (folder / n).exists())
             stdout = read(f"{fixture}.jsonl", f"{fixture}.out", f"{fixture}.json") + stdout
             stderr = read(f"{fixture}.err") + stderr
-        self.rules.append({"match": list(match), "stdout": stdout, "stderr": stderr, "exit": exit, "unique": unique})
+        self.rules.append({"match": list(match), "stdout": stdout, "stderr": stderr, "exit": exit, "unique": unique,
+                           "hold": hold, "rpc": rpc or {}})
         self.save_rules()
 
     def calls(self, *match):
@@ -204,7 +217,8 @@ class CliAdapterTests:
     def test_describe(self):
         self.assertEqual(self.answer("describe"), {
             "name": self.LABEL, "claim_prefix": self.CLAIM_PREFIX, "parallel_safe": False, "can_archive": True,
-            "projects": ["ACME"], "folders": [str(self.folder)], "background_wakes": self.BACKGROUND_WAKES})
+            "projects": ["ACME"], "folders": [str(self.folder)], "background_wakes": self.BACKGROUND_WAKES,
+            "steers": True})
 
     def test_parallel_turns_are_the_owners_choice(self):
         self.config(parallel=True)
@@ -357,7 +371,7 @@ class CliAdapterTests:
         errors = stderr.read_text() if stderr.exists() else ""
         for tool, ends in (("add_comment", "ended"), ("get_issue", "failed")):  # a read leaves the person with nothing
             with self.subTest(tool=tool):
-                self.rules.clear()
+                self.rules = [rule for rule in self.rules if rule["match"] != list(self.RUN)]
                 self.replay(*self.RUN, stdout="".join(refused[:1] + self.spoken(tool) + refused[1:]), stderr=errors)
                 _, outcome, log = self.turn()
                 self.assertEqual(outcome["outcome"], ends, log)
@@ -387,10 +401,106 @@ class CliAdapterTests:
             self.assertEqual(len(done.stderr.strip().splitlines()), 1, "it says why in one line")
 
 
-class ClaudeCodeTests(CliAdapterTests, AdapterCase):
+class HookedSteerTests:
+    """`steer` for a CLI that reads a mailbox from inside its turn. A subclass says what its CLI runs at a
+    tool call (``TOOL``) and at the end of an answer (``END``), as the command line of the turn declares
+    it. ``given`` runs that, and returns what the model gets from it."""
+
+    TOOL, END = "PostToolBatch", "Stop"
+    NEXT_TOOL_CONFIRMS = True  # the event of a tool call comes once for each request to the model
+
+    def running(self):
+        """A turn that goes on until ``finish``."""
+        self.arrange(hold=True)
+        process = self.start_adapter("run", **self.request())
+        self.addCleanup(self.finish, process)
+        self.sid = json.loads(process.stdout.readline())["session"]
+        return process
+
+    def finish(self, process):
+        """Let the turn end, and return its outcome."""
+        (self.root / "go").touch()
+        if process.returncode is None:
+            self.ended = process.communicate(timeout=60)
+        return json.loads(self.ended[0].splitlines()[-1])
+
+    def steer(self, **what):
+        return self.answer("steer", session={"id": self.sid, "title": "ACME-1"}, title="ACME-1", **what)
+
+    def send(self, text):
+        """``text`` is on its way: returns the receipt."""
+        answer = self.steer(prompt=text)
+        self.assertEqual((answer["delivered"], "receipt" in answer), (False, True), answer)
+        return answer["receipt"]
+
+    def given(self, event, **more):
+        call = self.turn_calls()[-1]
+        done = subprocess.run(
+            self.reader(call["argv"], event), capture_output=True, text=True, timeout=30, env={**self.env, **call["env"]},
+            input=json.dumps({"session_id": self.sid, "hook_event_name": event, **more}))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] if done.stdout else None
+
+    def test_text_sent_into_a_turn_is_delivered_once_the_model_answered_after_it(self):
+        process = self.running()
+        receipt = self.send("Ana replied")
+        self.assertEqual(self.given(self.TOOL), "Ana replied")
+        self.assertEqual(self.steer(receipt=receipt), {"delivered": False, "receipt": receipt}, "taken is not read")
+        self.assertIsNone(self.given(self.END))
+        self.assertEqual(self.finish(process), {"outcome": "ended"})
+        self.assertEqual(self.steer(receipt=receipt), {"delivered": True})
+
+    def test_a_turn_that_ends_before_the_model_read_the_text_gives_it_back(self):
+        process = self.running()
+        taken = self.send("Ana replied")
+        self.given(self.TOOL)
+        never_taken = self.send("Ben paused the issue")
+        self.finish(process)
+        for receipt in (taken, never_taken):
+            self.assertEqual(self.steer(receipt=receipt), {"delivered": False})
+
+    def test_a_later_tool_call_confirms_only_where_it_proves_a_new_request(self):
+        """Codex runs its hook for each call of a batch, so the next one may come before the request."""
+        process = self.running()
+        receipt = self.send("Ana replied")
+        self.given(self.TOOL)
+        self.given(self.TOOL)
+        self.finish(process)
+        self.assertEqual(self.steer(receipt=receipt), {"delivered": self.NEXT_TOOL_CONFIRMS})
+
+    def test_nothing_goes_into_a_session_with_no_turn(self):
+        self.sid = self.started()
+        self.assertEqual(self.steer(prompt="Ana replied"), {"delivered": False})
+
+    def test_a_text_too_long_for_the_context_waits_for_the_end_of_the_turn(self):
+        self.running()
+        self.assertEqual(self.steer(prompt="x" * 9000), {"delivered": False})
+
+    def test_what_does_not_fit_at_one_tool_call_goes_in_at_the_next(self):
+        self.running()
+        self.send("a" * 5000)
+        self.send("b" * 5000)
+        self.assertEqual([self.given(self.TOOL), self.given(self.TOOL)], ["a" * 5000, "b" * 5000])
+
+
+class SubagentSteerTests:
+    def test_a_subagent_gets_nothing(self):
+        self.running()
+        self.send("Ana replied")
+        self.assertIsNone(self.given(self.TOOL, agent_id="a1"))
+        self.assertEqual(self.given(self.TOOL), "Ana replied")
+
+
+class ClaudeCodeTests(HookedSteerTests, SubagentSteerTests, CliAdapterTests, AdapterCase):
     NAME, CLI, LABEL, CLAIM_PREFIX = "claude-code", "claude", "Claude Code", "claude-code"
     VARIABLE, RUN, RESUME = "ZK_AUTO_CLAUDE_CODE", ("-p",), ("--resume",)
     LIMIT_LINES = ('"rejected"',)
+
+    def reader(self, argv, event):
+        """The command of the plugin that the turn loads."""
+        plugin = Path(argv[argv.index("--plugin-dir") + 1])
+        [group] = json.loads((plugin / "hooks" / "hooks.json").read_text())["hooks"][event]
+        return ["/bin/sh", "-c", group["hooks"][0]["command"]]
 
     def spoken(self, tool):
         call = {"type": "tool_use", "id": "toolu_1", "name": f"mcp__zirkular__{tool}"}
@@ -465,7 +575,7 @@ class ClaudeCodeTests(CliAdapterTests, AdapterCase):
         self.assertEqual(self.rows(), [])
 
 
-class CodexTests(CliAdapterTests, AdapterCase):
+class CodexTests(HookedSteerTests, SubagentSteerTests, CliAdapterTests, AdapterCase):
     NAME, CLI, LABEL, CLAIM_PREFIX = "codex", "codex", "Codex", "codex"
     VARIABLE, RUN, RESUME = "ZK_AUTO_CODEX", ("exec",), ("resume",)
     LIMIT_LINES = ('"type":"error","message":"You',)  # `turn.failed` ends the turn: this one can be a retry
@@ -475,10 +585,23 @@ class CodexTests(CliAdapterTests, AdapterCase):
         return [json.dumps({"type": "item.completed", "item": item}) + "\n"]
 
     BACKGROUND_WAKES = False
+    TOOL, NEXT_TOOL_CONFIRMS = "PostToolUse", False
+
+    def reader(self, argv, event):
+        """The command of the hook that the turn gets with -c."""
+        [flag] = [word for word in argv if word.startswith(f"hooks.{event}=")]
+        return ["/bin/sh", "-c", json.loads(re.search(r'command=(".*")\}\]', flag).group(1))]
+
+    def test_codex_is_told_to_trust_these_hooks_for_this_run(self):
+        """Codex skips a hook nobody trusted, and trusts one by the hash that `hooks/list` gives."""
+        self.started()
+        [flag] = [word for word in self.turn_calls()[0]["argv"] if word.startswith("hooks.state=")]
+        self.assertEqual(flag, 'hooks.state={"/<session-flags>/config.toml:post_tool_use:0:0"={trusted_hash="sha256:aa"},'
+                               '"/<session-flags>/config.toml:stop:0:0"={trusted_hash="sha256:bb"}}')
 
     def setUp(self):
         super().setUp()
-        self.replay("app-server")
+        self.replay("app-server", rpc={"hooks/list": json.loads((FIXTURES / "codex" / "hooks.json").read_text())})
 
     def names(self):
         return [c["rpc"]["params"] for c in self.calls("app-server") if c["rpc"]["method"] == "thread/name/set"]
@@ -572,6 +695,57 @@ class OpenCodeTests(CliAdapterTests, AdapterCase):
     NAME, CLI, LABEL, CLAIM_PREFIX = "opencode", "opencode", "OpenCode", "opencode"
     VARIABLE, RUN, RESUME, SID = "ZK_AUTO_OPENCODE", ("run",), ("--session",), "ses_acme00000000000000000001"
     LIMIT_LINES = ('"type":"error"',)
+
+    MESSAGE = "msg_acme0000000000000000000002"
+
+    def server(self, status="steer-status", active="steer-active", inbox="steer-inbox", messages="steer-messages-unanswered",
+               form='{"data":[]}', permission='{"data":[]}'):
+        """The background service of OpenCode, with the session in it."""
+        of = f"/api/session/{self.SID}"
+        self.rules.clear()
+        self.replay("service", "status", fixture=status)
+        for path, answer in (("/api/session/active", active), (f"{of}/inbox", inbox), (f"{of}/message?limit=200", messages)):
+            self.replay("api", "get", path, **({"stdout": answer} if "{" in answer else {"fixture": answer}))
+        self.replay("api", "get", f"{of}/form", stdout=form)
+        self.replay("api", "get", f"{of}/permission", stdout=permission)
+        self.replay("api", "post", f"{of}/prompt", fixture="steer-prompt")
+        self.replay("api", "delete", f"{of}/inbox/{self.MESSAGE}")
+
+    def steer(self, **what):
+        return self.answer("steer", session={"id": self.SID, "title": "ACME-1"}, title="ACME-1", **what)
+
+    def test_a_text_goes_to_the_running_session_as_a_steer_that_starts_no_turn(self):
+        self.server()
+        self.assertEqual(self.steer(prompt="Ana replied"), {"delivered": False, "receipt": self.MESSAGE})
+        [post] = self.calls("api", "post")
+        self.assertEqual(json.loads(post["argv"][post["argv"].index("--data") + 1]),
+                         {"text": "Ana replied", "delivery": "steer", "resume": False})
+
+    def test_delivered_only_once_the_model_answered_after_the_message(self):
+        taken = '{"data":[]}'
+        self.server(inbox=taken)
+        self.assertEqual(self.steer(receipt=self.MESSAGE), {"delivered": False, "receipt": self.MESSAGE})
+        self.server(inbox=taken, messages="steer-messages")
+        self.assertEqual(self.steer(receipt=self.MESSAGE), {"delivered": True})
+        self.assertEqual(self.calls("api", "post"), [], "a receipt is never sent again")
+
+    def test_a_turn_that_ended_before_it_read_the_text_takes_it_out_of_the_inbox(self):
+        """Else the next prompt of the session would carry it a second time."""
+        self.server(active='{"data":{}}')
+        self.assertEqual(self.steer(receipt=self.MESSAGE), {"delivered": False})
+        self.assertEqual(len(self.calls("api", "delete")), 1)
+
+    def test_nothing_is_sent_to_a_session_that_cannot_take_it(self):
+        self.server(status="steer-status-stopped")  # `api` would start a service
+        self.assertEqual(self.steer(prompt="Ana replied"), {"delivered": False})
+        self.assertEqual(self.calls("api"), [])
+        for name, server in (("no running turn", {"active": '{"data":{}}'}),
+                             ("a form waits for a person", {"form": '{"data":[{"id":"frm_1"}]}'}),
+                             ("a permission waits for a person", {"permission": '{"data":[{"id":"per_1"}]}'})):
+            with self.subTest(name):
+                self.server(**server)
+                self.assertEqual(self.steer(prompt="Ana replied"), {"delivered": False})
+                self.assertEqual(self.calls("api", "post"), [])
 
     def spoken(self, tool):
         """As in ok.jsonl, where the `execute` tool made the call."""
@@ -669,11 +843,53 @@ class OpenCodeTests(CliAdapterTests, AdapterCase):
         self.assertEqual(len(self.rows()), 1)
 
 
-class PiTests(CliAdapterTests, AdapterCase):
+# Runs the extension of the turn as Pi does at the end of one message of the model, and prints what it sends.
+PI_DRIVER = """
+const {default: extension} = await import(process.argv[1]);
+const event = JSON.parse(await new Promise((done) => {
+  let text = ""; process.stdin.on("data", (more) => text += more).on("end", () => done(text));
+}));
+const handlers = {};
+extension({
+  on: (name, handler) => handlers[name] = handler,
+  sendUserMessage: (text, options) => {
+    if (options.deliverAs !== "steer") throw new Error("only a steer goes into the running turn");
+    console.log(JSON.stringify({hookSpecificOutput: {additionalContext: text}}));
+  },
+});
+await handlers.turn_end({message: {role: "assistant", stopReason: event.stopReason ?? "stop"},
+                         toolResults: event.hook_event_name === "Stop" ? [] : [{}]},
+                        {sessionManager: {getSessionId: () => event.session_id}});
+"""
+
+
+def node_program():
+    """The node program itself, not a shim that needs the HOME of the user; None without node."""
+    found = shutil.which("node")
+    return subprocess.run([found, "-p", "process.execPath"], capture_output=True, text=True).stdout.strip() if found else None
+
+
+class PiTests(HookedSteerTests, CliAdapterTests, AdapterCase):
     NAME, CLI, LABEL, CLAIM_PREFIX = "pi", "pi", "Pi", "pi"
     VARIABLE, RUN, RESUME = "ZK_AUTO_PI", ("-p",), ("--session",)
     LIMIT_LINES = ('"stopReason":"error"',)
     BACKGROUND_WAKES = False
+    TOOL = "turn_end"
+    node = node_program()
+
+    def reader(self, argv, event):
+        """The extension of the turn, run by node. Without node these tests are skipped."""
+        if not self.node:
+            self.skipTest("node is not installed")
+        extension = argv[argv.index("-e") + 1]
+        return [self.node, "--input-type=module", "-e", PI_DRIVER, extension]
+
+    def test_a_call_of_the_model_that_failed_confirms_nothing(self):
+        self.running()
+        receipt = self.send("Ana replied")
+        self.given(self.TOOL)
+        self.given(self.END, stopReason="error")
+        self.assertEqual(self.steer(receipt=receipt), {"delivered": False, "receipt": receipt})
 
     def test_a_new_session_has_the_title_and_streams_json(self):
         self.started()

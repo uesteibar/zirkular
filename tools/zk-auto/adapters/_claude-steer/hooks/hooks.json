@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$ZK_AUTO_PYTHON\" -I \"$ZK_AUTO_HOOK\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$ZK_AUTO_PYTHON\" -I \"$ZK_AUTO_HOOK\""
+          }
+        ]
+      }
+    ]
+  }
+}

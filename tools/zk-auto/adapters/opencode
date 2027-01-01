@@ -13,12 +13,15 @@ import _cli
 REFUSED = re.compile(r"permission requested: (\S+) .*auto-rejecting")
 ZIRKULAR_TOOL = re.compile(_cli.SERVER + r"[._](\w+)")  # `zirkular.add_comment`, or `zirkular_add_comment`
 NOT_FOUND = ("SessionNotFoundError", "HTTP 404")
+NEWEST = "message?limit=200"  # of a session, as many as one call gives; a receipt is asked at each pass
+SERVICE_URL = "http"          # what `service status` prints when the background service runs
 
 
 class OpenCode(_cli.Adapter):
     name = claim_prefix = cli_name = "opencode"
     label, variable = "OpenCode", "ZK_AUTO_OPENCODE"
     folders = ("~/.opencode/bin",)
+    steers = True
     permission_help = ('Allow the Zirkular tools: add {"action": "zirkular*", "resource": "*", "effect": "allow"} '
                        'to "permissions" in opencode.json')
 
@@ -85,6 +88,48 @@ class OpenCode(_cli.Adapter):
         if refused:
             tool = refused.group(1)
             turn.refused(tool, tool.startswith(f"{_cli.SERVER}_"))
+
+    def steer(self, call):
+        """The service has an inbox of each session. A "steer" message there goes into the running turn
+        at its next step, and `resume: false` keeps it from starting one."""
+        cli, sid = self.cli(), call["session"]["id"]
+        if not _cli.capture(cli, ["service", "status"])[1].startswith(SERVICE_URL):
+            return {"delivered": False}  # `api` would start a service
+        if call.get("receipt"):
+            return self.arrived(cli, sid, call["receipt"])
+        if not self.working(cli, sid) or self.api(cli, "get", sid, "form") or self.api(cli, "get", sid, "permission"):
+            return {"delivered": False}  # no turn, or one that waits on a person
+        data = json.dumps({"text": call["prompt"], "delivery": "steer", "resume": False})
+        return {"delivered": False, "receipt": self.api(cli, "post", sid, "prompt", "--data", data)["id"]}
+
+    def arrived(self, cli, sid, message):
+        """What became of ``message``: it is read once the model began an answer after it."""
+        on_way = {"delivered": False, "receipt": message}
+        if any(entry["id"] == message for entry in self.api(cli, "get", sid, "inbox")):
+            if self.working(cli, sid):
+                return on_way
+            self.api(cli, "delete", sid, f"inbox/{message}")  # else the next prompt brings it a second time
+            return {"delivered": False}
+        answered = False
+        for entry in self.api(cli, "get", sid, NEWEST):  # newest first
+            if entry["id"] == message:
+                return on_way if not answered and self.working(cli, sid) else {"delivered": answered}
+            answered = answered or (
+                entry["type"] == "assistant" and "firstToken" in entry["time"] and not entry.get("error"))
+        return {"delivered": False}
+
+    def working(self, cli, sid):
+        code, out, err = _cli.capture(cli, ["api", "get", "/api/session/active"])
+        return sid in self.data(code, out, err)
+
+    def api(self, cli, method, sid, path, *more):
+        """The ``data`` of one request about the session ``sid``; None for an empty answer."""
+        return self.data(*_cli.capture(cli, ["api", method, f"/api/session/{sid}/{path}", *more]))
+
+    def data(self, code, out, err):
+        if code != 0:
+            raise _cli.AdapterError(f"OpenCode did not answer: {(err or out).strip()}")
+        return json.loads(out)["data"] if out.strip() else None
 
     def archive_session(self, cli, sid):
         code, out, err = _cli.capture(cli, ["api", "patch", f"/api/session/{sid}", "--data",

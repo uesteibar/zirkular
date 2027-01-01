@@ -3,9 +3,13 @@
 its project. See adapters/README.md for the setup. Tested with Claude Code 2.1.358.
 """
 import sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a checkout
 import _cli
+
+# A plugin of two hooks that only the turns of zk-auto load: how `steer` reaches the model.
+STEER_PLUGIN = str(Path(__file__).resolve().parent / "_claude-steer")
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # `claude -p` stops a background command after 10 minutes, and waits no longer for a subagent.
@@ -29,7 +33,7 @@ class Turn(_cli.Turn):
         self.calls = {}  # tool_use id: the Zirkular tool it called
 
 
-class ClaudeCode(_cli.Adapter):
+class ClaudeCode(_cli.HookedAdapter):
     turn_class = Turn
     name = claim_prefix = "claude-code"
     label, cli_name, variable = "Claude Code", "claude", "ZK_AUTO_CLAUDE_CODE"
@@ -43,7 +47,8 @@ class ClaudeCode(_cli.Adapter):
     def args(self, turn, model_args, config_args):
         sid = turn.request.get("session")
         target = ["--resume", sid] if sid else ["--name", turn.request["title"]]
-        return ["-p", "--output-format", "stream-json", "--verbose", *config_args, *model_args, *target]
+        return ["-p", "--output-format", "stream-json", "--verbose", "--plugin-dir", STEER_PLUGIN,
+                *config_args, *model_args, *target]
 
     def model_args(self, request):
         args = ["--model", request["model"]] if request.get("model") else []
