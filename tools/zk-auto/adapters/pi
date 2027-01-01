@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The Pi adapter of zk-auto: each session is a `pi -p` session in the folder of its project.
-See adapters/README.md for the setup. Tested with Pi 1.11.0.
+See adapters/README.md for the setup. Tested with Pi 1.11.0 and 1.12.0.
 """
 import sys
 from pathlib import Path
