@@ -4,8 +4,6 @@ import { Icon } from '../ui/icons'
 import { useMember } from '../ui/people'
 import { rel, useNow } from '../ui/time'
 
-const STATE_LABEL = { working: 'Working', queued: 'Queued' }
-
 /** What the agent of `issue` does now, if it is known to do anything. */
 export function useActivity(issue: Issue): AgentActivity | undefined {
   const now = useNow()
@@ -16,14 +14,19 @@ function StateIcon({ state }: Pick<AgentActivity, 'state'>) {
   return state === 'working' ? <Icon name="loader" className="spin" /> : <Icon name="hourglass" />
 }
 
-/** On a card or a row: a turn runs now, or work waits for a free slot. */
-export function ActivityMark({ issue }: { issue: Issue }) {
-  const activity = useActivity(issue)
-  if (!activity) return null
+/** On the corner of the assignee avatar: a turning arc while a turn runs, a clock while work waits for a slot. */
+export function ActivityBadge({ state }: Pick<AgentActivity, 'state'>) {
   return (
-    <span className={'activity-mark ' + activity.state}>
-      <StateIcon state={activity.state} />
-      <span>{STATE_LABEL[activity.state]}</span>
+    <span className={'av-badge ' + state} aria-hidden="true">
+      {state === 'working' ? (
+        <svg viewBox="0 0 11 11">
+          <circle cx="5.5" cy="5.5" r="2.6" strokeDasharray="11 6" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 8 8">
+          <path d="M4 2v2.2l1.4 1" />
+        </svg>
+      )}
     </span>
   )
 }
@@ -38,7 +41,7 @@ export function ActivityLine({ issue }: { issue: Issue }) {
     <div className="activity-line">
       <span className="al-main">
         <StateIcon state={activity.state} />
-        <span>{activity.state === 'working' ? `${who?.short ?? 'Agent'} is working now` : STATE_LABEL.queued}</span>
+        <span>{activity.state === 'working' ? `${who?.short ?? 'Agent'} is working now` : 'Queued'}</span>
         <span className="al-time">{rel(activity.since, now)}</span>
       </span>
       {activity.reason && <span className="al-why">{activity.reason}</span>}

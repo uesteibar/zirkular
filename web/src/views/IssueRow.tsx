@@ -16,8 +16,8 @@ import { abs, shortDate, useNow } from '../ui/time'
 import { LaneHeader } from './board/LaneHeader'
 import { laneData, laneDefs, laneKey, type Lane } from './board/lanes'
 import type { PageDisplay } from './saved/usePage'
-import { ActivityMark } from './AgentActivity'
-import { ClaimDot } from './Claim'
+import { ActivityBadge, useActivity } from './AgentActivity'
+import { assigneeState } from './assigneeState'
 import { DueChip } from './DueChip'
 import { ParentCrumb, RelationMarks } from './issue/RelationMarks'
 
@@ -28,6 +28,7 @@ export function MenuButton({
   className,
   title,
   label,
+  tip,
   children,
 }: {
   kind: IssueMenuKind
@@ -35,6 +36,8 @@ export function MenuButton({
   className: string
   title?: string
   label?: string
+  /** The app's tooltip, in place of the browser's `title`. */
+  tip?: string
   children: ReactNode
 }) {
   return (
@@ -42,6 +45,7 @@ export function MenuButton({
       className={className}
       title={title}
       aria-label={label}
+      data-tip={tip}
       data-menu={kind}
       onClick={(e: MouseEvent<HTMLButtonElement>) => {
         e.preventDefault()
@@ -51,6 +55,34 @@ export function MenuButton({
     >
       {children}
     </button>
+  )
+}
+
+/**
+ * The assignee's avatar on a card or row: a ring while the issue is claimed, a badge while its agent works or waits.
+ * With either one, the tooltip and the label say it in words.
+ */
+export function AssigneeButton({ issue }: { issue: Issue }) {
+  const now = useNow()
+  const assignee = useMember(issue.assignee_id)
+  const reported = useActivity(issue)
+  const members = useReplica((s) => s.view.members)
+  const { claimed, activity, words } = assigneeState(issue, reported, members, now)
+  const plain = assignee ? `Assignee: ${assignee.name}. Change` : 'Assign'
+  const said = words && (assignee ? `Assignee: ${words}. Change` : `${words}. Assign`)
+  return (
+    <MenuButton
+      kind="assignee"
+      issueKey={issue.key}
+      className="hit av-btn"
+      title={words ? undefined : (assignee ? 'Assignee: ' + assignee.name : 'Assign') + ' (A)'}
+      label={said ?? plain}
+      tip={words ?? undefined}
+    >
+      <AvById id={issue.assignee_id} />
+      {claimed && <span className="claim-ring" />}
+      {activity && <ActivityBadge state={activity} />}
+    </MenuButton>
   )
 }
 
@@ -85,7 +117,6 @@ function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean }) {
   const navigate = useNavigate()
   const waiting = useReplica((s) => pendingOnIssue(s.view, issue.key).length > 0)
   const epic = useReplica((s) => (issue.epic_id ? s.view.epics[issue.epic_id] : undefined))
-  const assignee = useMember(issue.assignee_id)
   const label = STATUS_LABEL[issue.status]
   return (
     <div
@@ -114,7 +145,6 @@ function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean }) {
         <span className="r-text">{issue.title}</span>
         <ParentCrumb issueKey={issue.key} />
         {issue.paused_by && <PausedMark issue={issue} />}
-        <ActivityMark issue={issue} />
         {waiting && <WaitingMark issueKey={issue.key} />}
         <RelationMarks issueKey={issue.key} />
       </span>
@@ -136,16 +166,7 @@ function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean }) {
           <Icon name="plus" />
         </MenuButton>
       </span>
-      <MenuButton
-        kind="assignee"
-        issueKey={issue.key}
-        className="hit av-btn"
-        title={(assignee ? 'Assignee: ' + assignee.name : 'Assign') + ' (A)'}
-        label={assignee ? `Assignee: ${assignee.name}. Change` : 'Assign'}
-      >
-        <AvById id={issue.assignee_id} />
-        <ClaimDot issue={issue} />
-      </MenuButton>
+      <AssigneeButton issue={issue} />
       <span className="time" data-tip={'Created ' + abs(issue.created_at)}>
         {shortDate(issue.created_at)}
       </span>

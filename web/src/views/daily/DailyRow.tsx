@@ -10,14 +10,11 @@ import { openDuePicker } from '../../ui/DueDatePicker'
 import { dueLabel, dueOf, isClosed, isOverdue, type Due } from '../../ui/dueDate'
 import { Icon, StatusIcon } from '../../ui/icons'
 import { openMenu, type MenuItem } from '../../ui/menu'
-import { AvById, useMember } from '../../ui/people'
 import { ProjectIcon } from '../../ui/ProjectIcon'
 import { reducedMotion } from '../../ui/state'
 import { useNow } from '../../ui/time'
-import { ActivityMark } from '../AgentActivity'
-import { ClaimDot } from '../Claim'
 import { dueTip } from '../DueChip'
-import { MenuButton, PausedMark, WaitingMark } from '../IssueRow'
+import { AssigneeButton, MenuButton, PausedMark, WaitingMark } from '../IssueRow'
 import { ParentCrumb, RelationMarks } from '../issue/RelationMarks'
 import { addDays, nextMonday } from './days'
 
@@ -99,7 +96,6 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
     const parent = parentOf(s.view, issue.key)
     return parent !== null && s.view.issues[parent] !== undefined
   })
-  const assignee = useMember(issue.assignee_id)
   const wrap = useRef<HTMLDivElement>(null)
   const row = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; dx: number; id: number } | null>(null)
@@ -238,7 +234,6 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
           {issue.recurrence_id && <Icon name="repeat" className="d-rep" />}
           <ParentCrumb issueKey={issue.key} />
           {issue.paused_by && <PausedMark issue={issue} />}
-          <ActivityMark issue={issue} />
           {waiting && <WaitingMark issueKey={issue.key} />}
           <RelationMarks issueKey={issue.key} />
         </span>
@@ -285,16 +280,7 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
             </button>
           )}
         </span>
-        <MenuButton
-          kind="assignee"
-          issueKey={issue.key}
-          className="hit av-btn"
-          title={(assignee ? 'Assignee: ' + assignee.name : 'Assign') + ' (A)'}
-          label={assignee ? `Assignee: ${assignee.name}. Change` : 'Assign'}
-        >
-          <AvById id={issue.assignee_id} />
-          <ClaimDot issue={issue} />
-        </MenuButton>
+        <AssigneeButton issue={issue} />
         <button
           className="calbtn"
           data-menu="due"

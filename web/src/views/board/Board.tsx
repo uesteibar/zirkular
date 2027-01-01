@@ -1,5 +1,3 @@
-import { ActivityMark, useActivity } from '../AgentActivity'
-import { ClaimDot } from '../Claim'
 import { Fragment, useLayoutEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { useSession } from '../../session'
@@ -9,13 +7,12 @@ import type { Issue, Status } from '../../replica/types'
 import { path } from '../../shell/routes'
 import { requestNewIssue } from '../../shell/Topbar'
 import { Icon, StatusIcon } from '../../ui/icons'
-import { AvById, useMember } from '../../ui/people'
 import { ProjectIcon } from '../../ui/ProjectIcon'
 import { isMobile, useUi } from '../../ui/state'
 import type { PageDisplay } from '../saved/usePage'
 import { useNow } from '../../ui/time'
 import { DueChip } from '../DueChip'
-import { MenuButton, PausedMark, WaitingMark } from '../IssueRow'
+import { AssigneeButton, MenuButton, PausedMark, WaitingMark } from '../IssueRow'
 import { ParentCrumb, RelationMarks, useHasMarks } from '../issue/RelationMarks'
 import { LaneHeader } from './LaneHeader'
 import { BOARD_COLUMNS, laneData, laneDefs, laneKey, openingColumn } from './lanes'
@@ -152,12 +149,10 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
   const navigate = useNavigate()
   const waiting = useReplica((s) => pendingOnIssue(s.view, issue.key).length > 0)
   const epic = useReplica((s) => (issue.epic_id ? s.view.epics[issue.epic_id] : undefined))
-  const assignee = useMember(issue.assignee_id)
   const label = STATUS_LABEL[issue.status as Status]
   const showEpic = !!epic && !hideEpic
   const hasMarks = useHasMarks(issue.key, true)
-  const active = !!useActivity(issue)
-  const hasMeta = active || !!issue.paused_by || waiting || hasMarks || showEpic || !!issue.due_date || issue.labels.length > 0
+  const hasMeta = !!issue.paused_by || waiting || hasMarks || showEpic || !!issue.due_date || issue.labels.length > 0
   return (
     <div
       className="kcard"
@@ -174,16 +169,7 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
           {issue.key}
         </span>
         <ParentCrumb issueKey={issue.key} />
-        <MenuButton
-          kind="assignee"
-          issueKey={issue.key}
-          className="hit av-btn"
-          title={(assignee ? 'Assignee: ' + assignee.name : 'Assign') + ' (A)'}
-          label={assignee ? `Assignee: ${assignee.name}. Change` : 'Assign'}
-        >
-          <AvById id={issue.assignee_id} />
-          <ClaimDot issue={issue} />
-        </MenuButton>
+        <AssigneeButton issue={issue} />
       </div>
       <div className="k-main">
         <MenuButton
@@ -201,7 +187,6 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
         <div className="k-meta">
           <RelationMarks issueKey={issue.key} hidePullRequests />
           {issue.paused_by && <PausedMark issue={issue} />}
-          <ActivityMark issue={issue} />
           {waiting && <WaitingMark issueKey={issue.key} />}
           {showEpic && (
             <MenuButton kind="epic" issueKey={issue.key} className="chip" title="Epic (E)">
