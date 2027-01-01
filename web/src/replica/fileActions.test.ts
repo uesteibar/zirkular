@@ -165,6 +165,13 @@ describe('files waiting for an issue that is not made yet', () => {
     expect(files()).toEqual({})
   })
 
+  it('one that was to show in the text but is no picture after all is listed as a file of the dialog, not dropped', async () => {
+    const kept: IssueFile = { ...waiting('a_1', 'IMG_0001.heic'), type: 'application/octet-stream' }
+    vi.spyOn(api, 'uploadPendingFile').mockResolvedValueOnce({ events: [], file: kept })
+    await uploadPending(SCOPE, new File(['x'], 'IMG_0001.heic', { type: 'image/heic' }), true)
+    expect(useUploads.getState().pending['a_1']).toMatchObject({ inline: false })
+  })
+
   it('a refusal is told, and leaves nothing for the dialog', async () => {
     vi.spyOn(api, 'uploadPendingFile').mockRejectedValue(new ApiError(413, 'too_large', 'That file is over the 50 MB limit'))
     expect(await uploadPending(SCOPE, png(), true)).toBeNull()

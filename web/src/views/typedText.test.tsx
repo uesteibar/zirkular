@@ -480,6 +480,18 @@ describe('an answer that fails while a dialog is open', () => {
   })
 })
 
+describe('a HEIC photo pasted into a comment that the server stored as it came', () => {
+  it('is a file of the comment, not a picture missing from its text', async () => {
+    const stored = { ...plan, name: 'IMG_0001.heic', type: 'application/octet-stream' }
+    vi.spyOn(api, 'uploadFile').mockResolvedValue({ events: [{ ...added, payload: stored }], file: stored })
+    await mount(<CommentBox issueKey="ACM-1" />)
+    const files = [new File(['x'], stored.name, { type: 'image/heic' })]
+    await act(async () => void editor().view.someProp('handlePaste', (paste) => paste(editor().view, { clipboardData: { files, getData: () => '' }, preventDefault: () => {} } as never, null as never)))
+    expect([...host.querySelectorAll('.composer-chip .name')].map((c) => c.textContent)).toEqual([stored.name])
+    expect(editor().getText()).toBe('')
+  })
+})
+
 describe('one answer of several that fails to send', () => {
   const rs = () => ['r1', 'r2'].map((id) => useReplica.getState().view.requests[id]!)
   const Bundled = () => <BundleCard ids={['r1', 'r2']} me="u1" />

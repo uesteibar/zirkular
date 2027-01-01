@@ -91,6 +91,7 @@ async fn upload_pending(
     check_declared_size(&files, &headers)?;
     let name = crate::apply::file_name(&name)?;
     let staged = files.stage(body.into_data_stream()).await?;
+    let (staged, name) = files.as_picture(staged, name).await;
     let pending = PendingFile {
         id: format!("a_{}", crate::auth::random_hex(6)),
         name,
@@ -150,6 +151,7 @@ async fn upload(
     blocking(move || visible_issue(&*store, &viewer, &checked)).await?;
 
     let staged = files.stage(body.into_data_stream()).await?;
+    let (staged, name) = files.as_picture(staged, name).await;
     let command = Command::AddAttachment {
         issue_key: key,
         comment_id: comment,

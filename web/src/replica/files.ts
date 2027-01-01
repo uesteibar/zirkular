@@ -30,10 +30,13 @@ export function fileIdOfUrl(url: string): string | null {
 
 export type MediaKind = 'image' | 'video'
 
-/** What the server serves inline (and so what a page may show): raster pictures and video. Nothing else is shown, only linked. */
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'])
+/**
+ * What the server serves inline (and so what a page may show): raster pictures and video. Nothing else is shown, only linked.
+ * HEIC is here for a file still on this device: the server makes a JPEG of it, and never answers with a HEIC type.
+ */
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif'])
 const VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime'])
-const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif'])
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'hif'])
 const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov'])
 
 /**
@@ -53,6 +56,12 @@ export function mediaKind(file: Pick<IssueFile, 'type' | 'name'>): MediaKind | n
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB']
 const KILO = 1024
 const ROUND_ABOVE = 10
+
+/**
+ * Whether the text decides if an upload is wanted: it was to show there (`inline`), and what came back can. A HEIC the
+ * server could not convert is a plain file, which the text never took.
+ */
+export const heldByText = (inline: boolean, uploaded: Pick<IssueFile, 'type' | 'name'>) => inline && mediaKind(uploaded) !== null
 
 export function formatSize(bytes: number): string {
   let value = bytes

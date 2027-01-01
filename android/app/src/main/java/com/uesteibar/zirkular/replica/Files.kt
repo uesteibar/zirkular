@@ -8,9 +8,10 @@ const val FILE_ROUTE = "/api/files"
 private val FILE_URL = Regex("""^/api/files/(a_[0-9a-f]+)/[^/?#\s]+$""")
 private val REFERENCE = Regex("""\]\((/api/files/a_[0-9a-f]+/[^/?#\s)]+)\)""")
 
-private val IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif")
+// HEIC is here for a file still on the phone: the server makes a JPEG of it, and never answers with a HEIC type.
+private val IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/heic", "image/heif")
 private val VIDEO_TYPES = setOf("video/mp4", "video/webm", "video/quicktime")
-private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "avif")
+private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "heif", "hif")
 private val VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov")
 
 private val SIZE_UNITS = listOf("B", "KB", "MB", "GB")

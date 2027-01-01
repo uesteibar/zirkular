@@ -1,5 +1,6 @@
 //! The MCP endpoint, driven with raw JSON-RPC over HTTP through the real router.
 
+use base64::Engine;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -2324,6 +2325,23 @@ async fn a_write_sent_again_with_its_key_is_answered_with_the_first_over_mcp_and
     let asked = history.to_string();
     assert!(asked.contains("idempotency_key"), "{asked}");
     assert!(!asked.contains("sent_sha256"), "{asked}");
+}
+
+#[tokio::test]
+async fn a_heic_photo_uploaded_over_mcp_is_a_jpeg_shown_in_line() {
+    let server = Server::new();
+    let (_, forge, _, issue) = with_an_issue(&server).await;
+    let heic = include_bytes!("fixtures/heic/halves.heic");
+    let data = base64::engine::general_purpose::STANDARD.encode(heic);
+    let args = json!({"key": issue, "name": "IMG_1.heic", "data": data});
+
+    let file = server.ok(&forge, "upload_file", args).await["file"].clone();
+    assert_eq!(file["name"], "IMG_1.jpg");
+    assert_eq!(file["type"], "image/jpeg");
+    assert!(
+        file["markdown"].as_str().unwrap().starts_with("!["),
+        "{file}"
+    );
 }
 
 #[tokio::test]

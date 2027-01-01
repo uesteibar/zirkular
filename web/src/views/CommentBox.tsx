@@ -5,7 +5,7 @@ import { COMMENT_PLACEHOLDER } from '../editor/placeholder'
 import { TableTools } from '../editor/TableTools'
 import { markdownOf, prependMarkdown, sentMarkdown, setMarkdown, useRichEditor } from '../editor/useRichEditor'
 import { discardHeld, holdFile, releaseFiles, uploadFile, useUploads } from '../replica/fileActions'
-import { fileHref, formatSize } from '../replica/files'
+import { fileHref, formatSize, heldByText } from '../replica/files'
 import { Icon } from '../ui/icons'
 import { pickFiles } from '../ui/pickFiles'
 import { SendButton } from './composerParts'
@@ -52,7 +52,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
   const keep = async (file: File, inline: boolean) => {
     const uploaded = await uploadFile(issueKey, file, { hold: true })
     if (uploaded) {
-      changeHeld([...heldNow.current, { file: uploaded, inline }])
+      changeHeld([...heldNow.current, { file: uploaded, inline: heldByText(inline, uploaded) }])
       write()
     }
     return uploaded
