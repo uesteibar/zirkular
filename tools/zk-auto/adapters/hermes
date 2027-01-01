@@ -419,18 +419,7 @@ class Hermes:
         """Ids of the sessions that own a live background process, from processes.json: those that it will
         notify (a worker, a wait), where the gateway opens a turn when it ends, and those where one opens
         only if it prints something or as a heartbeat (a server)."""
-        try:
-            procs = json.loads((self.home() / "processes.json").read_text())
-        except (OSError, ValueError):
-            return set(), set()
-        owned = {}
-        for p in procs if isinstance(procs, list) else []:
-            try:
-                pid = int(p.get("pid"))
-            except (ValueError, TypeError):
-                continue
-            if pid > 0:  # to `kill` the others are groups of processes
-                owned.setdefault(pid, []).append(p)
+        owned = self._processes()
         notified, watching = set(), set()
         for pid in running(owned) if owned else ():
             for p in owned[pid]:
@@ -442,6 +431,22 @@ class Hermes:
                 elif self._armed(p.get("session_id"), p.get("parent_session_id"), p.get("owner_task_id")):
                     notified |= owners
         return notified, watching
+
+    def _processes(self):
+        """{pid: its entries} of processes.json, ended processes included; none while it cannot be read."""
+        try:
+            procs = json.loads((self.home() / "processes.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        owned = {}
+        for p in procs if isinstance(procs, list) else []:
+            try:
+                pid = int(p.get("pid"))
+            except (ValueError, TypeError):
+                continue
+            if pid > 0:  # to `kill` the others are groups of processes
+                owned.setdefault(pid, []).append(p)
+        return owned
 
     def _armed(self, proc, parent, task):
         """Whether the transcript of the owner, session ``parent`` or ``task``, says that ``proc`` will notify it. Hermes sets that
