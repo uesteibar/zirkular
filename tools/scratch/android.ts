@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "no
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import type { Check } from "./doctor.ts";
 import { builtAt, isFree, isKey, newest, rest, ROOT, run, runLong, running, say, SCRATCH, stop, TIMEZONE, type Env } from "./server.ts";
 
 const AVD = process.env.ZK_AVD ?? "zk_pixel";
@@ -137,9 +138,13 @@ function driver(serial: string, slug: string) {
 }
 export type Phone = ReturnType<typeof driver>;
 
-async function build() {
+function apkIsStale() {
   const sources = ["app/src/main", "app/src/debug", "changelog.json", "app/build.gradle.kts", "build.gradle.kts", "gradle.properties", "gradle"].map((f) => join(ROOT, "android", f));
-  if (newest(sources.filter(existsSync)) <= builtAt(APK)) return;
+  return newest(sources.filter(existsSync)) > builtAt(APK);
+}
+
+async function build() {
+  if (!apkIsStale()) return;
   say("building the Android app...");
   await runLong("./gradlew", ["assembleDebug", "-q"], join(ROOT, "android"));
 }
@@ -191,7 +196,12 @@ export const android = {
     as ??= Object.keys(env.people)[0]!;
     const phone = driver(`emulator-${state.port}`, env.slug);
     if (state.installed !== builtAt(APK)) {
-      await phone.adb("install", "-r", APK);
+      await phone.adb("install", "-r", APK).catch(async (e: Error) => {
+        if (!e.message.includes("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) throw e;
+        // The virtual device came with the app signed by another key. This emulator keeps nothing, so that one can go.
+        await phone.adb("uninstall", PACKAGE);
+        await phone.adb("install", APK);
+      });
       writeState((state = { ...state, installed: builtAt(APK) }));
     }
     const { port } = new URL(env.base);
@@ -213,4 +223,17 @@ export const android = {
     return driver(`emulator-${state.port}`, state.slug);
   },
   down: stopEmulator,
+  /** Whether the emulator of this checkout runs, reaches `env` and has the current app. Reads only. */
+  check(env: Env): Check {
+    const no = (state: Check["state"], said: string): Check => ({ name: "android", state, said });
+    const s = readState();
+    if (!s || !running(s.pid, mark(s))) return no("off", "no emulator runs (just scratch android up)");
+    const adb = (...args: string[]) => spawnSync("adb", ["-s", `emulator-${s.port}`, ...args], { encoding: "utf8" }).stdout ?? "";
+    const again = "run just scratch android up";
+    if (adb("get-state").trim() !== "device") return no("fail", `emulator-${s.port} does not answer adb: run just scratch down, then just scratch android up`);
+    if (apkIsStale() || s.installed !== builtAt(APK)) return no("fail", `the installed app is not the build of these sources: ${again}`);
+    if (!s.paired.startsWith(`${env.base} `)) return no("fail", `the app is not signed in to ${env.base}: ${again}`);
+    if (!adb("reverse", "--list").includes(`tcp:${new URL(env.base).port} `)) return no("fail", `the emulator has no route to the server: ${again}`);
+    return no("ok", `emulator-${s.port}: current app, signed in`);
+  },
 };

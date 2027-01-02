@@ -1,12 +1,13 @@
 // `just scratch <command>`: the kit from the command line. The same parts as a library: lib.ts.
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { android, down, open, SCRATCH, up, type Env } from "./lib.ts";
+import { android, doctor, down, open, SCRATCH, up, type Env } from "./lib.ts";
 
 const HELP = `just scratch <command>: a throwaway Zirkular on demo data, to look at a change and to try it.
 
   up [--fresh] [--before]      Build what changed and start the server. Its data stays until --fresh.
                                --before also starts origin/main, on a copy of the same data.
+  doctor                       Read only: is what runs current, up and signed in? Fails when it is not.
   down                         Stop the servers and the emulator of this checkout.
   shot <place> <name>          target/pr/<name>-1440.png and <name>-390.png. Prints page errors and overflow.
       --phone | --desktop      only that size        --dark           ask for the dark theme
@@ -90,6 +91,15 @@ const commands: Record<string, { words: number; takes?: Option[]; does: (words: 
     does: async () => {
       const stopped = [await android.down(), ...(await down())].filter(Boolean);
       console.log(stopped.length ? `stopped ${stopped.join(", ")}` : "nothing was running");
+    },
+  },
+  doctor: {
+    words: 0,
+    does: async () => {
+      for (const { state, name, said } of await doctor()) {
+        console.log(`${state.padEnd(6)}${name.padEnd(9)}${said}`);
+        if (state === "fail") process.exitCode = 1;
+      }
     },
   },
   shot: { words: 2, takes: ["phone", "desktop", "dark", "as", "wait", "click", "before"], does: ([place, name], on) => shot(place!, name!, on) },

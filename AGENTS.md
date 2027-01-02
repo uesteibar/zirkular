@@ -7,6 +7,7 @@ A tracker for humans and agents: a Rust server (REST is the source of truth, MCP
 - [PRODUCT.md](PRODUCT.md): scope, users and design direction, for a product or design question.
 - [LAWS.md](LAWS.md): for a server change, the laws it touches. A change that breaks a law does not merge, and most laws have no test.
 - [tools/scratch/README.md](tools/scratch/README.md): a throwaway server, pictures or an emulator.
+- [.claude/skills/verify/SKILL.md](.claude/skills/verify/SKILL.md): to prove a change the way a user would, and the map of the main features.
 - The README of the part you change (`android/`, `desktop/`, `tools/zk-auto/`), and `docs/deploy.md` for deploy scripts.
 
 ## Rules

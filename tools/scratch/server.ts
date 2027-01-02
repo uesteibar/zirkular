@@ -103,13 +103,20 @@ export function newest(paths: string[]): number {
 export const builtAt = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
 /** Cargo writes what a binary was made from beside it. A copied `target` names another checkout there. */
-function binaryIsStale(root: string, binary: string) {
+export function binaryIsStale(root: string, binary: string) {
   if (!existsSync(binary) || !existsSync(`${binary}.d`)) return true;
   const [target, sources] = readFileSync(`${binary}.d`, "utf8").trim().split(": ") as [string, string];
   if (target !== binary) return true;
   // A debug binary reads web/dist from the disk, and .git changes with every commit.
   const code = sources.split(/(?<!\\) /).filter((f) => !f.startsWith(join(root, "web")) && !f.startsWith(join(root, ".git")));
   return newest([...code, join(root, "Cargo.toml"), join(root, "Cargo.lock")]) > builtAt(binary);
+}
+
+/** Whether the web app of a checkout is older than its sources, or not built. */
+export function webIsStale(root: string) {
+  const web = join(root, "web");
+  const sources = ["src", "public", "index.html", "vite.config.ts", "package-lock.json"].map((f) => join(web, f));
+  return newest(sources) > builtAt(join(web, "dist/index.html"));
 }
 
 /** Builds the web app and the debug binary of a checkout, when their sources changed. */
@@ -119,8 +126,7 @@ async function build(root: string) {
     say("installing the web dependencies...");
     await runLong("npm", ["ci"], web);
   }
-  const sources = ["src", "public", "index.html", "vite.config.ts", "package-lock.json"].map((f) => join(web, f));
-  if (newest(sources) > builtAt(join(web, "dist/index.html"))) {
+  if (webIsStale(root)) {
     say("building the web app...");
     await runLong("npm", ["run", "build"], web);
   }
@@ -159,12 +165,12 @@ function mainTree() {
   return MAIN;
 }
 
-const readEnv = (dir: string): Env | null =>
+export const readEnv = (dir: string): Env | null =>
   existsSync(join(dir, "env.json")) ? JSON.parse(readFileSync(join(dir, "env.json"), "utf8")) : null;
 
 const writeEnv = (dir: string, env: Env) => writeFileSync(join(dir, "env.json"), JSON.stringify(env, null, 2), { mode: 0o600 });
 
-const mark = (home: string) => `--home ${home} serve`;
+export const mark = (home: string) => `--home ${home} serve`;
 
 async function serve(dir: string, binary: string, wanted?: number) {
   const home = join(dir, "home");
