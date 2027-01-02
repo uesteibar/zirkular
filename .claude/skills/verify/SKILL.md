@@ -13,7 +13,7 @@ server or seed of your own. Run the commands from the root of your worktree.
 
 ```sh
 just scratch up --fresh              # builds what changed, empty data, migrations and the demo seed
-source ~/Android/env.sh              # only for the phone, where `adb` is not on the PATH already
+# The phone needs `adb` and `emulator` on the `PATH`, `ANDROID_HOME`, JDK 21 and a virtual device `zk_pixel`.
 just scratch android up              # emulator-<port>, debug app, signed in as unai
 ```
 
