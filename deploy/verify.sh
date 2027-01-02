@@ -35,8 +35,8 @@ export -f law_shard
 part lint 'cargo fmt --check; cargo clippy --all-targets -- -D warnings'
 # The web build rewrites web/dist, which debug builds of the server read from disk: it comes after
 # cargo test, so no test sees a half-written folder, and so does the scratch test, which runs both.
-# The touch-fields test needs a Chrome or Chromium (CI's runner has one).
-part test "cargo test --lib --bins ${targets[*]}; cargo test --doc; (cd web && npm run build); node --test tools/scratch/scratch.test.ts tools/scratch/touch-fields.test.ts"
+# The touch-fields and parent-crumb tests need a Chrome or Chromium (CI's runner has one).
+part test "cargo test --lib --bins ${targets[*]}; cargo test --doc; (cd web && npm run build); node --test tools/scratch/scratch.test.ts tools/scratch/touch-fields.test.ts tools/scratch/parent-crumb.test.ts"
 for ((shard = 1; shard <= LAW_SHARDS; shard++)); do part "laws-$shard" "law_shard $shard"; done
 part web 'cd web && npm run typecheck && npm test'
 part zk-wait 'PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-wait/test_zk_wait.py'

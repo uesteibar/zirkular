@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -59,6 +59,9 @@ import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkColors
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlinx.coroutines.delay
+
+private val STATUS_TARGET = 38.dp
+private val TAP_GLYPH = 18.dp
 
 /** Lightweight ticking clock (every 30s) so active/stale claims and 24h Done summaries stay current. */
 @Composable
@@ -251,43 +254,14 @@ fun IssueRowItem(
             .padding(start = startPadding, end = ZkDimens.page, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onStatusClick != null) {
-            val actionLabel = if (isClosedStatus(issue.status)) "Mark not done" else "Mark done"
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = actionLabel, onClick = onStatusClick)
-                    .semantics { contentDescription = actionLabel },
-                contentAlignment = Alignment.Center,
-            ) {
-                StatusGlyph(
-                    status = status,
-                    size = 18.dp,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = statusScale
-                        scaleY = statusScale
-                    },
-                )
-            }
-        } else {
-            Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
-                StatusGlyph(status, size = 16.dp)
-            }
-        }
-        Row(
-            Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (showProjectIcon) {
-                ZkProjectIcon(project = project, size = 12.dp, tint = c.t3)
-            }
-            Row(
-                Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+        Column(Modifier.weight(1f)) {
+            if (parentTitle != null) ParentLine(parentTitle, tapCircle = onStatusClick != null)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RowStatus(status, isClosedStatus(issue.status), statusScale, onStatusClick)
+                if (showProjectIcon) {
+                    ZkProjectIcon(project = project, size = 12.dp, tint = c.t3)
+                    Spacer(Modifier.width(6.dp))
+                }
                 ZkText(
                     text = issue.title,
                     modifier = Modifier.weight(1f, fill = false),
@@ -295,16 +269,9 @@ fun IssueRowItem(
                     color = if (dimmed) c.t3 else c.t1,
                 )
                 if (showRecurring) {
+                    Spacer(Modifier.width(6.dp))
                     ZkIcon(ZkIcons.Repeat, tint = c.t3, size = 13.dp, contentDescription = "Recurring")
                 }
-            }
-            if (parentTitle != null) {
-                ZkText(
-                    text = "› $parentTitle",
-                    modifier = Modifier.widthIn(max = 220.dp),
-                    style = Zk.type.caption,
-                    color = c.t4,
-                )
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -338,6 +305,43 @@ fun IssueRowItem(
                 AssigneeAvatar(issue, view, nowMs, surface = c.behindRow(highlighted))
             }
         }
+    }
+}
+
+/** A sub-issue's parent, on the line above its circle and title as on the web's phone row: beside the title it left it no room. */
+@Composable
+private fun ParentLine(title: String, tapCircle: Boolean) {
+    // It starts where the circle's glyph does. A tap target leaves its own room under the line, a bare glyph does not.
+    val space = if (tapCircle) Modifier.padding(start = (STATUS_TARGET - TAP_GLYPH) / 2) else Modifier.padding(bottom = 4.dp)
+    ZkText("› $title", space, style = Zk.type.caption, color = Zk.colors.t4)
+}
+
+/** The status circle at the head of a row: a button that marks done where [onClick] is given, a bare glyph elsewhere. */
+@Composable
+private fun RowStatus(status: IssueStatus, closed: Boolean, scale: Float, onClick: (() -> Unit)?) {
+    if (onClick == null) {
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
+            StatusGlyph(status, size = 16.dp)
+        }
+        return
+    }
+    val actionLabel = if (closed) "Mark not done" else "Mark done"
+    Box(
+        Modifier
+            .size(STATUS_TARGET)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClickLabel = actionLabel, onClick = onClick)
+            .semantics { contentDescription = actionLabel },
+        contentAlignment = Alignment.Center,
+    ) {
+        StatusGlyph(
+            status = status,
+            size = TAP_GLYPH,
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        )
     }
 }
 

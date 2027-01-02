@@ -1328,7 +1328,8 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 .parent-crumb .sep{color:var(--t4);font-size:14px;line-height:1}
 .pc-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .row .key .parent-crumb{display:none}
-.r-title .parent-crumb{flex:0 1 auto;max-width:220px}
+/* The parent gives way before the title, down to a stub that still says the row is a sub-issue. */
+.r-title .parent-crumb{flex:0 99999 auto;min-width:48px;max-width:220px;overflow:hidden}
 /* marks never shrink to an ellipsis */
 .r-title > .rl-mark,.r-title > .paused-mark,.r-title > .waiting-mark{flex:none;overflow:visible}
 

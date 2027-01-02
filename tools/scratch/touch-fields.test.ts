@@ -2,25 +2,13 @@
 // touch emulation: every field that raises a keyboard is at least 16px, including fields the app has not made yet.
 // node --test tools/scratch/touch-fields.test.ts   (needs Chromium; ZK_CHROMIUM names another one)
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
 import { chromium, playwright, TOUCH } from "./browser.ts";
-import { ROOT } from "./server.ts";
+import { stylesheets } from "./stylesheets.ts";
 
 const MIN_TOUCH_PX = 16;
 const PHONE = { width: 390, height: 844 };
-const WEB = join(ROOT, "web/src");
-
-/** Every stylesheet of the web app, as the bundle has them: the same rules, the same cascade. */
-function stylesheets(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return stylesheets(path);
-    return entry.name.endsWith(".css") ? [readFileSync(path, "utf8")] : [];
-  });
-}
 
 /** Fields with no class of their own are what the app's future fields look like; the last three have one. */
 const FIELDS = [
@@ -61,7 +49,7 @@ before(async () => {
   browser = await driver.launch({ executablePath: chromium(), args: ["--no-sandbox", `--blink-settings=${TOUCH}`] });
   const context = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true });
   page = await context.newPage();
-  await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1" /><style>${stylesheets(WEB).join("\n")}</style></head><body></body></html>`);
+  await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1" /><style>${stylesheets()}</style></head><body></body></html>`);
   // The rule under test is scoped to touch: a page that is not touch proves nothing.
   assert.equal(await page.evaluate(() => matchMedia("(pointer:coarse)").matches), true);
 });
