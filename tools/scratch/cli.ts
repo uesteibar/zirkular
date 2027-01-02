@@ -16,7 +16,7 @@ const HELP = `just scratch <command>: a throwaway Zirkular on demo data, to look
 
   android up                   Start an emulator, install the debug app and sign it in to the server.
   android ui                   What is on the screen: bounds and labels.
-  android tap <label>          Wait for the label and tap it.
+  android tap <label>          Wait for the label and tap it. --nth <n>: the nth from the top, for a label there twice.
   android text <words>         Type where the cursor is.
   android key <name>           BACK, ENTER, DEL...
   android link <place>         Open an issue key or request/<id> in the app.
@@ -30,8 +30,15 @@ class Usage extends Error {}
 
 const options = {
   fresh: { type: "boolean" }, before: { type: "boolean" }, phone: { type: "boolean" }, desktop: { type: "boolean" }, dark: { type: "boolean" },
-  as: { type: "string" }, wait: { type: "string" }, click: { type: "string", multiple: true },
+  as: { type: "string" }, wait: { type: "string" }, click: { type: "string", multiple: true }, nth: { type: "string" },
 } as const;
+
+/** `--nth` as a count from 1, or nothing when it is not given. */
+function nth(value: string | undefined) {
+  if (value === undefined) return undefined;
+  if (!/^[1-9]\d*$/.test(value)) throw new Usage(`--nth takes a whole number from 1, not "${value}"`);
+  return Number(value);
+}
 type Option = keyof typeof options;
 
 function parse() {
@@ -105,7 +112,7 @@ const commands: Record<string, { words: number; takes?: Option[]; does: (words: 
   shot: { words: 2, takes: ["phone", "desktop", "dark", "as", "wait", "click", "before"], does: ([place, name], on) => shot(place!, name!, on) },
   "android up": { words: 0, does: async () => console.log(`${(await android.up(up())).serial} is signed in`) },
   "android ui": { words: 0, does: async () => { for (const n of await android.phone().ui()) console.log(`[${n.box}] ${n.type === "EditText" ? "(field) " : ""}${n.text}`); } },
-  "android tap": { words: 1, does: ([label]) => android.phone().tap(label!) },
+  "android tap": { words: 1, takes: ["nth"], does: ([label], on) => { const n = nth(on.nth); return android.phone().tap(label!, { nth: n }); } },
   "android text": { words: 1, does: ([words]) => android.phone().text(words!) },
   "android key": { words: 1, does: async ([name]) => { await android.phone().key(name!); } },
   "android link": { words: 1, does: ([place]) => android.phone().link(place!) },

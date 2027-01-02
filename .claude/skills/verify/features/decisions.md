@@ -51,6 +51,5 @@ Preconditions: the baseline; these three are pending.
 
 - Right after the answer the server still says `pending`: wait 7 seconds before you read it.
 - On an approval, the word `Approve` is on the screen twice. On the web, take the button by role, not
-  `p.click`. On Android `z tap "Approve"` takes the label at the top: tap the middle of the last `Approve` in
-  `z ui` with `adb -s emulator-<port> shell input tap <x> <y>`.
+  `p.click`. On Android the top one is a label and the button is the second: `z tap "Approve" --nth 2`.
 - `Inbox, 3 open, unread mentions` carries the count: it changes with each answer.

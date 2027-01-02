@@ -78,7 +78,8 @@ await android.down();
 
 ## Traps
 
-- A label can be there twice. `click` and `tap` take the first; for another, use `p.page.getByRole(...)` or a longer label.
+- A label can be there twice. `click` takes the first; for another, use `p.page.getByRole(...)` or a longer label. `tap`
+  takes the top one and says so; `tap "Approve" --nth 2` (`phone.tap("Approve", { nth: 2 })`) takes the second.
 - The demo data has no due dates and one workspace. Add what you need with `rest`.
 - `--before` copies the data of `up` each time, so change the data first. When the branch adds a migration, `origin/main`
   gets demo data of its own. It is the `origin/main` you fetched last.

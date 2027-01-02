@@ -125,3 +125,12 @@ test("the parser finds a label of the Android app: the whole one first, then a p
   assert.deepEqual(find(nodes, "unread mentions")?.box, [57, 2171, 214, 2292]);
   assert.equal(find(nodes, "Not there"), undefined);
 });
+
+test("the parser takes the nth of a label that is on the screen more than once", () => {
+  const node = (text: string, bounds: string) => `<node text="${text}" class="android.widget.TextView" bounds="${bounds}" />`;
+  const nodes = parseUi(`<?xml version="1.0"?><hierarchy>${node("Approve", "[350,1131][478,1179]")}${node("Approve the change-log schema", "[169,1184][775,1237]")}${node("Approve", "[60,2000][1020,2120]")}</hierarchy>`);
+  assert.deepEqual(find(nodes, "Approve")?.box, [350, 1131, 478, 1179]);
+  assert.deepEqual(find(nodes, "Approve", 2)?.box, [60, 2000, 1020, 2120]);
+  assert.equal(find(nodes, "Approve", 3), undefined);
+  assert.equal(find(nodes, "change-log", 2), undefined);
+});
