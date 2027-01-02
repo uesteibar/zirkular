@@ -84,7 +84,7 @@ returns and by a small model doing a one-line task with it (AGENTS.md).
 ```sh
 just scratch android link ZIR-7              # or request/<id>
 just scratch android ui                      # bounds and labels on the screen
-just scratch android tap "Add comment"       # waits for the label; takes the first of two
+just scratch android tap "Add comment"       # waits for the label; --nth 2 for the second of two
 just scratch android text "Seen on the phone"    # where the cursor is, ASCII only
 just scratch android key BACK
 just scratch android shot status --dark      # target/pr/status.png

@@ -41,9 +41,32 @@ export function parseUi(xml: string): Node[] {
   }).filter((n) => n.text || n.type === "EditText");
 }
 
-/** The node with this label: the whole label first, then a part of it in any case. */
-export const find = (nodes: Node[], label: string) =>
-  nodes.find((n) => n.text === label) ?? nodes.find((n) => n.text.toLowerCase().includes(label.toLowerCase()));
+/** The nodes with this label, from the top: the whole label if any has it, else a part of it in any case. */
+function matches(nodes: Node[], label: string) {
+  const whole = nodes.filter((n) => n.text === label);
+  return whole.length ? whole : nodes.filter((n) => n.text.toLowerCase().includes(label.toLowerCase()));
+}
+
+/** The `nth` node with this label, counted from 1 (see `matches`). */
+export const find = (nodes: Node[], label: string, nth = 1) => matches(nodes, label)[nth - 1];
+
+/** Reads the screen until the `nth` node with this label is there. Without `nth` it takes the top one, and says so when
+ * there are more: a label and a button can share the text. */
+async function seek(ui: () => Promise<Node[]>, label: string, nth?: number) {
+  let nodes: Node[] = [];
+  let all: Node[] = [];
+  for (const end = Date.now() + LABEL_MS; Date.now() < end && all.length < (nth ?? 1); ) {
+    nodes = await ui();
+    all = matches(nodes, label);
+  }
+  const node = all[(nth ?? 1) - 1];
+  if (!node) {
+    const seen = all.length ? `"${label}" is on the screen ${all.length} times, not ${nth}` : `nothing is called "${label}"`;
+    throw new Error(`${seen}. On the screen: ${nodes.map((n) => n.text).filter(Boolean).join(" | ")}`);
+  }
+  if (!nth && all.length > 1) console.error(`"${label}" is on the screen ${all.length} times: took the top one. Give nth for another.`);
+  return node;
+}
 
 /** Which share of two raw screens differs, by one pixel in 16. */
 function changed(a: Buffer, b: Buffer) {
@@ -72,15 +95,7 @@ function driver(serial: string, slug: string) {
     }
     throw new Error("the screen cannot be read: something on it keeps moving, or another uiautomator runs");
   }
-  async function waitFor(label: string) {
-    let nodes: Node[] = [];
-    for (const end = Date.now() + LABEL_MS; Date.now() < end; ) {
-      nodes = await ui();
-      const node = find(nodes, label);
-      if (node) return node;
-    }
-    throw new Error(`nothing is called "${label}". On the screen: ${nodes.map((n) => n.text).filter(Boolean).join(" | ")}`);
-  }
+  const waitFor = (label: string, nth?: number) => seek(ui, label, nth);
   /** Waits until the screen stops moving, and, given `old`, until it is another one. */
   async function still(old?: Buffer) {
     let last = await screen();
@@ -97,9 +112,9 @@ function driver(serial: string, slug: string) {
     /** The labels on the screen, with their bounds. */
     ui,
     waitFor,
-    /** Waits for a label and taps it. */
-    async tap(label: string) {
-      const [x1, y1, x2, y2] = (await waitFor(label)).box;
+    /** Waits for a label and taps it: the `nth` from the top when it is there more than once. */
+    async tap(label: string, { nth }: { nth?: number } = {}) {
+      const [x1, y1, x2, y2] = (await waitFor(label, nth)).box;
       await shell(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
     },
     /** Types where the cursor is. */
