@@ -1,9 +1,9 @@
 // What the scripts of others rely on. No browser and no emulator: node --test tools/scratch/scratch.test.ts
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { down, line, parseUi, find, rest, SCRATCH, tool, up, type Env, type Line } from "./lib.ts";
+import { doctor, down, line, parseUi, find, rest, SCRATCH, tool, up, type Env, type Line } from "./lib.ts";
 
 const DIR = join(SCRATCH, "test");
 let env: Env;
@@ -50,6 +50,43 @@ test("up again reuses the live server, and starts it on the same port and data a
   const again = await up({ dir: DIR });
   assert.equal(again.base, env.base);
   assert.match(JSON.stringify(await rest(again, "ane", "GET", "/api/issues/ZIR-1")), /Written before the crash/);
+});
+
+const failed = async () => (await doctor(DIR)).filter((c) => c.state === "fail").map((c) => c.name);
+
+test("doctor passes on the instance that up started", async () => {
+  await up({ dir: DIR });
+  assert.deepEqual(await failed(), []);
+});
+
+test("doctor reports a stopped server, and does not start it", async () => {
+  const before = await up({ dir: DIR });
+  await down(DIR);
+  assert.deepEqual(await failed(), ["server"]);
+  await assert.rejects(fetch(`${before.base}/api/health`));
+  env = await up({ dir: DIR });
+});
+
+/** Runs `check` while the record of the instance is changed by `edit`. */
+async function withRecord(edit: (record: Env) => void, check: () => Promise<void>) {
+  const file = join(DIR, "env.json");
+  const kept = readFileSync(file, "utf8");
+  const record = JSON.parse(kept);
+  edit(record);
+  writeFileSync(file, JSON.stringify(record));
+  try {
+    await check();
+  } finally {
+    writeFileSync(file, kept);
+  }
+}
+
+test("doctor fails when a newer build than the running one is there", async () => {
+  await withRecord((r) => void (r.built -= 1000), async () => assert.deepEqual(await failed(), ["build"]));
+});
+
+test("doctor fails when someone is not signed in", async () => {
+  await withRecord((r) => void (r.people.ane!.cookie = "zk_session=gone"), async () => assert.deepEqual(await failed(), ["sign-in"]));
 });
 
 test("the line passes the live stream, and cuts it", async () => {

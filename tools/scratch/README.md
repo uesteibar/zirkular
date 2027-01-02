@@ -17,6 +17,7 @@ just scratch android up                           # emulator, app, signed in
 just scratch android link ZIR-15
 just scratch android tap "In progress"
 just scratch android shot status --dark
+just scratch doctor                               # read only: current build, up, signed in; fails when not
 just scratch down                                 # the servers and the emulator; the data stays
 ```
 
@@ -82,5 +83,6 @@ await android.down();
 - `--before` copies the data of `up` each time, so change the data first. When the branch adds a migration, `origin/main`
   gets demo data of its own. It is the `origin/main` you fetched last.
 - The web app has no dark theme: `--dark` only asks for it.
+- A virtual device that already holds the app signed with another key gets it uninstalled first, in our emulator only.
 - Reading the phone's screen takes about 2 s, so a toast of 5 s is hard to tap. The keyboard moves what is under it.
 - `down` cannot find a server whose `target/scratch/` you deleted: run `down` first. One command at a time per checkout.

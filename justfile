@@ -54,6 +54,12 @@ worktree name:
     git worktree add -b {{name}} worktrees/{{name}}
     tools/warm-worktree.sh worktrees/{{name}}
 
+# Stop a worktree's scratch instances, then remove it with everything git ignores in it. Its branch
+# stays. git refuses while it has uncommitted or untracked files.
+worktree-rm name:
+    cd worktrees/{{name}} && just scratch down
+    git worktree remove worktrees/{{name}}
+
 # Release binary with the web app embedded.
 build: web-deps
     cd web && npm run build
